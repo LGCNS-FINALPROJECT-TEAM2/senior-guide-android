@@ -1,0 +1,88 @@
+name: Android CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  android-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          validate-wrappers: true
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Android SDK 설치
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Debug APK 빌드, 단위 테스트 및 Lint
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --continue --console=plain \
+            :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+
+      - name: 검사 결과 요약
+        if: ${{ !cancelled() }}
+        shell: python
+        run: |
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          build = Path("app/build")
+          apk = build / "outputs/apk/debug/app-debug.apk"
+          suites = [ET.parse(p).getroot() for p in
+                    (build / "test-results/testDebugUnitTest").glob("TEST-*.xml")]
+          tests = sum(int(s.get("tests")) for s in suites)
+          skipped = sum(int(s.get("skipped", 0)) for s in suites)
+          failed = sum(int(s.get("failures")) + int(s.get("errors")) for s in suites)
+          lint = build / "reports/lint-results-debug.xml"
+          issues = ET.parse(lint).findall("issue") if lint.is_file() else []
+          errors = sum(i.get("severity") in ("Error", "Fatal") for i in issues)
+          warnings = sum(i.get("severity") == "Warning" for i in issues)
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print("## Android CI", file=summary)
+              print("- Debug APK 생성" if apk.is_file() else "- Debug APK 없음", file=summary)
+              print(f"- 단위 테스트 {tests}건, 실패 {failed}건, 건너뜀 {skipped}건"
+                    if suites else "- 단위 테스트 결과 없음", file=summary)
+              print(f"- Lint 오류 {errors}건, 경고 {warnings}건"
+                    if lint.is_file() else "- Lint 결과 없음", file=summary)
+
+          if not apk.is_file() or tests <= skipped or failed or not lint.is_file() or errors:
+              raise SystemExit("필수 검사 결과를 확인하세요.")
+
+      - name: 실패 시 테스트 및 Lint 보고서 보관
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-check-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/TEST-*.xml
+            app/build/reports/lint-results-debug.*
+          if-no-files-found: warn
+          retention-days: 7
