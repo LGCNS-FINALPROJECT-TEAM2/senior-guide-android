@@ -18,6 +18,8 @@ git status -sb
 
 ## 2. JDK와 SDK 맞추기
 
+> **터미널에서 처음 빌드한다면** Android Studio로 프로젝트를 열기 전에는 `local.properties`가 없을 수 있다. `ANDROID_HOME` 등으로 Gradle이 SDK를 찾으면 파일을 만들 필요가 없다. SDK를 찾지 못하면 첫 빌드 전에 아래 안내대로 저장소 루트에 파일을 만든다.
+
 | 항목 | 설정과 확인 방법 |
 |---|---|
 | JDK | 17을 설치한다. 터미널에서 `java -version`과 `javac -version`을 확인하고 `JAVA_HOME`을 JDK 루트로 지정한다. |
@@ -26,7 +28,11 @@ git status -sb
 | 가상 기기 | 필요하면 Emulator와 시스템 이미지를 설치한다. 최소 지원 버전을 확인할 때는 API 30 기기를 사용한다. |
 | Gradle | 저장소 Wrapper가 9.7.1을 사용한다. 별도 전역 Gradle 설치는 필요 없다. 첫 실행에는 배포 파일과 의존성을 받을 네트워크가 필요하다. |
 
-SDK Manager에서 **Android SDK Location**을 확인한다. Android Studio가 생성한 루트 `local.properties`의 `sdk.dir`이 해당 경로와 같아야 한다. 파일이 없으면 아래 예시 중 자기 PC에 맞는 한 줄만 작성한다. 사용자 이름과 경로는 실제 설치 위치로 바꾼다.
+### SDK 경로 확인과 local.properties 설정
+
+SDK Manager의 **Android SDK Location** 또는 터미널에서 확인한 SDK 설치 경로를 사용한다. Windows PowerShell에서는 `$env:ANDROID_HOME`, macOS와 Linux에서는 `echo "$ANDROID_HOME"`으로 환경 변수 값을 확인할 수 있다.
+
+`settings.gradle.kts` 옆에 `local.properties`가 있으면 기존 `sdk.dir`을 확인한다. 직접 생성할 때는 확장자가 `.txt`로 끝나지 않도록 주의한다. 아래 예시 중 자기 운영체제에 맞는 한 줄을 골라 사용자 이름과 경로를 실제 설치 위치로 바꾼다.
 
 ```properties
 # Windows
@@ -45,14 +51,39 @@ sdk.dir=/home/USERNAME/Android/Sdk
 
 Windows에서는 드라이브 문자 뒤의 콜론을 `\:`로 적고 경로 구분에 `/`를 쓴다. `local.properties`는 [Git 제외 목록](../../.gitignore)에 있다. 개인 경로를 공유 Gradle 설정에 적지 않는다.
 
-Android Studio에서 **Sync Project with Gradle Files**를 실행한다. 아래에서 Gradle 9.7.1, JDK 17, 루트 `Dotori`와 `:app`을 확인한다.
+Android Studio를 사용하면 **Sync Project with Gradle Files**를 실행한다. 터미널에서는 아래 명령으로 Gradle 9.7.1, JDK 17, 루트 `Dotori`와 `:app`을 확인한다. macOS와 Linux에서는 `.\gradlew.bat` 대신 `./gradlew`를 쓴다.
 
 ```powershell
 .\gradlew.bat --version
 .\gradlew.bat projects
 ```
 
-## 3. 로컬에서 CI와 같은 검사 실행
+## 3. Python과 pre-commit 설치
+
+빌드와 앱 실행만 확인할 때는 4절로 이동한다. 커밋할 개발자는 각 저장소를 처음 복제한 뒤 Git 훅을 한 번 등록한다. [팀 설정](../../.pre-commit-config.yaml)에 따라 커밋 직전에 비밀값·개인 키·대용량 파일과 `main` 직접 커밋을 검사한다.
+
+1. [Python 3](https://www.python.org/downloads/)와 pip를 설치하고 새 터미널을 연다. 이미 설치했다면 아래 첫 두 명령으로 버전을 확인한다.
+2. `.pre-commit-config.yaml`이 있는 저장소 루트에서 아래 명령을 순서대로 실행한다. Windows에서는 `py`를 사용한다. 실제 Python이 `python` 또는 `python3`으로 실행되는 환경에서는 모든 줄의 `py`를 같은 명령으로 바꾼다. 가상환경을 쓴다면 훅이 참조하는 환경을 설치 후에도 유지한다.
+
+```powershell
+py --version
+py -m pip --version
+py -m pip install pre-commit
+py -m pre_commit install
+py -m pre_commit validate-config
+```
+
+3. 설치 출력에서 `.git/hooks/pre-commit` 등록을 확인한다. `validate-config`는 설정 문법만 확인하며 성공하면 출력 없이 끝날 수 있다. 작업 브랜치에서 아래 명령으로 커밋 없이 훅을 실행한다. 최초 실행에는 검사 도구를 내려받을 네트워크가 필요하다.
+
+```powershell
+py -m pre_commit run --all-files
+```
+
+`--all-files`는 Git이 추적하는 파일을 훅에 전달한다. 이 저장소의 Gitleaks는 스테이징된 변경만, 대용량 파일 검사는 새로 추가된 파일만 검사한다. 실제 커밋 전에는 `git add`로 커밋할 변경을 선택한 뒤 `py -m pre_commit run`으로 해당 변경을 확인한다.
+
+실패하면 출력된 검사 이름과 파일을 확인하고 원인을 해결한 뒤 다시 실행한다. 검증 전용 브랜치에서는 소스를 수정하지 않고 실패한 검사와 오류를 워크스페이스에 기록한다. 비밀값은 기록에서 제외한다.
+
+## 4. 로컬에서 CI와 같은 검사 실행
 
 저장소 루트에서 운영체제에 맞는 한 줄을 실행한다. `--continue`는 한 작업이 실패해도 실행 가능한 다른 검사를 계속한다. 종료 코드와 개별 결과를 모두 확인한다.
 
@@ -76,7 +107,18 @@ Android Studio에서 **Sync Project with Gradle Files**를 실행한다. 아래�
 
 한 작업만 다시 검사하려면 Wrapper 뒤에 표의 작업명 하나만 넣는다. 기존 결과를 재사용하지 않고 단위 테스트를 실행할 때는 `:app:testDebugUnitTest --rerun-tasks`를 쓴다. 이는 새 PC에서 의존성을 처음 내려받는 시험과 구분한다.
 
-## 4. 앱 실행과 확인
+### Lint 경고 판단 기준
+
+첫 PR 검증 당시 오류는 0건, 경고는 6건이었다. 새 버전이 공개되면 같은 코드에서도 경고 수가 달라질 수 있다. 개수만으로 통과 여부를 판단하지 말고 HTML 보고서에서 경고 ID와 영향 범위를 확인한다.
+
+| 구분 | 처리 방법 |
+|---|---|
+| 오류(`Error`·`Fatal`) | 원인을 해결하고 병합 전에 다시 검사한다. |
+| 도구·라이브러리 업데이트 안내 5건 | Gradle, Android Gradle Plugin, Compose BOM, Activity Compose, Kotlin Compose 플러그인은 [초기 설계 기준](../adr/ADR-001-android-bootstrap.md)을 유지한다. 버전 변경은 별도 작업에서 호환성과 빌드·테스트 결과를 확인한다. |
+| `OldTargetApi` 1건 | 첫 빌드를 PoC와 비교하기 위해 `targetSdk 35`를 유지한다. 접근성·오버레이 기능을 추가하거나 배포 방식이 바뀔 때 Android 호환성 동작을 다시 검토한다. |
+| 새 경고 | 경고 ID, 발생 위치, 원인과 영향을 확인해 팀에 공유한다. 근거 없이 경고를 숨기거나 버전을 일괄 변경하지 않는다. |
+
+## 5. 앱 실행과 확인
 
 Android Studio에서 `app` 구성과 기기를 선택하고 Run을 누른다. 실기기는 개발자 옵션에서 USB 디버깅을 켜고 연결한 PC를 승인한다. 터미널을 쓸 때는 SDK의 `platform-tools`를 PATH에 추가한 뒤 아래 명령을 실행한다.
 
@@ -93,10 +135,12 @@ adb shell am start -n kr.co.lgcns.dotori.debug/kr.co.lgcns.dotori.MainActivity
 - TalkBack이 제목과 문구를 읽는지 확인한다. 종료 후 재실행해 중복 안내나 비정상 종료가 없는지 본다.
 - 실기기와 에뮬레이터 결과를 구분해 기기 모델, API 수준, 검증한 커밋, 관찰 결과를 PR에 남긴다. 이 단계의 기본 화면에는 외부 앱 접근 권한이 필요 없다.
 
-## 문제 해결
+## 6. 문제 해결
 
 | 증상 | 먼저 확인할 항목 |
 |---|---|
+| Windows에서 `python` 실행 시 Microsoft Store가 열리거나 명령을 찾지 못함 | PowerShell에서 `Get-Command python`으로 경로를 확인한다. `py --version`이 동작하면 3절의 명령을 그대로 사용한다. 둘 다 실행되지 않으면 Python 설치 여부, PATH와 Windows 설정의 앱 실행 별칭을 확인하고 터미널을 다시 연다. |
+| `pip` 또는 `pre-commit` 명령을 찾지 못함 | 3절에서 사용한 Python으로 `py -m pip --version`과 `py -m pre_commit --version`을 확인한다. 가상환경을 사용했다면 같은 환경을 활성화하고 누락된 도구를 설치한다. |
 | `SDK location not found` 또는 `PropertyEscape` | SDK Location과 `sdk.dir`을 비교한다. Windows 예시의 `C\:/` 표기를 확인한다. |
 | `android-37.0` 또는 Build Tools를 찾지 못함 | SDK Manager에서 정확한 버전이 설치됐는지 확인한다. CI의 패키지명은 `platforms;android-37.0`과 `build-tools;36.0.0`이다. |
 | IDE와 터미널의 빌드 결과가 다름 | Gradle JDK, `JAVA_HOME`, Wrapper의 `--version` 결과를 비교한다. |
