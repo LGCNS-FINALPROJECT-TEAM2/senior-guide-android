@@ -1,0 +1,47 @@
+# 팀 하네스 기본 .gitignore (AGENTS.md 1절). 서비스 저장소는 이 줄들을 자기 .gitignore 맨 위에 둔다.
+# 비밀값
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+secrets/
+# 개인 에이전트 설정
+.claude/settings.local.json
+# 빌드 · 의존성
+node_modules/
+dist/
+build/
+target/
+.gradle/
+__pycache__/
+.venv/
+# 운영체제 · 편집기
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Android SDK 경로 및 개인 설정
+local.properties
+*.iml
+
+# Kotlin 캐시 및 Android 빌드 산출물
+.kotlin/
+.cxx/
+.externalNativeBuild/
+*.apk
+*.aab
+*.apks
+*.hprof
+
+# 앱 서명 및 비밀값
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+secrets.properties
