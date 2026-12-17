@@ -2,6 +2,7 @@ package kr.co.lgcns.dotori
 
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -43,6 +45,8 @@ class GuideActivity : ComponentActivity() {
 @Composable
 private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val connected by RailLink.connected
     val focus = LocalFocusManager.current
     val scroll = rememberScrollState()
     var base by remember { mutableStateOf(saved) }
@@ -107,10 +111,13 @@ private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) 
     }
     Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(scroll).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("도토리   /   안내 API 시험", style = MaterialTheme.typography.titleLarge)
+        Text("도토리 P1   /   안내 API 시험", style = MaterialTheme.typography.titleLarge)
         Text(if (demo) "모의 실행 · 네트워크 사용 안 함" else "홈서버 · C1 0.11.0  /  PR #24",
             color = MaterialTheme.colorScheme.primary)
         if (unlocked) {
+            TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                Text(if (connected) "코레일 접근성 연결됨 · 설정" else "접근성 설정 · 도토리 P1 코레일 안내")
+            }
             Row {
                 TextButton(onClick = { clear(); demo = !demo; info = ""; input = "모레 서울에서 대전 가는 기차표 두 장" }) {
                     Text(if (demo) "홈서버로 전환" else "모의 실행으로 전환")
@@ -159,6 +166,34 @@ private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) 
         }
         if (!busy && sid.isNotEmpty() && reply.status in listOf("OPEN_APP", "GUIDE", "PICK_BY_USER")
             && (reply.packageName == null || reply.packageName == RAIL)) {
+            Text("코레일톡 예매 홈에서 공개 버튼 이름과 위치만 읽습니다. 입력값과 사진은 제외합니다. 시험 후 이 앱으로 돌아오세요.")
+            Button(onClick = {
+                val service = RailLink.service.get() ?: return@Button
+                val api = flow ?: return@Button
+                val launch = context.packageManager.getLaunchIntentForPackage(RAIL)
+                if (launch == null) {
+                    info = "코레일톡 설치를 확인하세요."
+                    return@Button
+                }
+                focus.clearFocus()
+                reply = reply.copy(highlight = null, message = "")
+                info = "예매 홈 대기 중 · 팝업은 직접 닫아 주세요."
+                job = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        context.startActivity(launch)
+                        service.guide(api, sid) { info = it }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        info = (e as? GuideFailure)?.detail ?: "실제 화면 안내 실패 · 연결과 화면을 확인하세요."
+                    } finally {
+                        if (isActive) job = null
+                    }
+                }
+                job?.start()
+            }, enabled = connected && ready, modifier = Modifier.fillMaxWidth()) {
+                Text(if (demo) "실제 코레일톡 · 기기 안에서만 시험" else "실제 코레일톡 열고 1회 전송")
+            }
             Button(onClick = { send("next") { next(sid) } }, Modifier.fillMaxWidth()) {
                 Text("코레일 합성 화면 전송 · next")
             }

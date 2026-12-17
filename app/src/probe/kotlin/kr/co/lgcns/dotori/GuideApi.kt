@@ -88,7 +88,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
         if (session.isEmpty()) add("installedApps", com.google.gson.JsonArray().apply { add(RAIL) })
     }
 
-    fun next(session: String) = sample.deepCopy().apply {
+    fun next(session: String, frame: JsonObject = sample) = frame.deepCopy().apply {
         addProperty("sessionId", session)
         addProperty("snapshotId", id())
         addProperty("stuck", "NONE")
@@ -122,7 +122,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             if (route == "intent") {
                 require(r.str("sessionId") == sid && body.str("utteranceId") == r.str("utteranceId"))
             } else require(body.str("snapshotId") == r.str("snapshotId"))
-            if (status != "WAIT") return decode(sid, status, r)
+            if (status != "WAIT") return decode(sid, status, r, initial)
             val ms = (r.str("retryAfterMs")?.toLongOrNull() ?: 3000L).coerceAtLeast(250L)
             if (++polls > 6 || ms > 30000L - waited) throw GuideFailure("대기 한도에 도달했습니다. 세션을 종료하세요.")
             waited += ms
@@ -137,14 +137,17 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
         }
     }
 
-    private fun decode(sid: String, status: String, r: JsonObject): Reply {
+    private fun decode(sid: String, status: String, r: JsonObject, request: JsonObject): Reply {
         require(status in setOf("ASK","OPEN_APP","GUIDE","PICK_BY_USER","STOP","DONE"))
         val ask = r.getAsJsonObject("ask")
         val choices = ask?.getAsJsonArray("options")?.map { it.asString }.orEmpty()
         val target = r.getAsJsonObject("target")
         val idx = if (status == "GUIDE" && target != null) {
             val n = requireNotNull(target.str("idx")?.toIntOrNull())
-            require(elements.any { it["idx"].asInt == n && it["clickable"].asBoolean })
+            val sent = request.getAsJsonObject("screen").getAsJsonArray("elements")
+            val element = requireNotNull(sent.singleOrNull { it.asJsonObject["idx"].asInt == n }).asJsonObject
+            require(element["clickable"].asBoolean && element["enabled"]?.asBoolean != false)
+            require(target.str("text").isNullOrBlank() || target.str("text") == element.str("text"))
             n
         } else null
         val notices = r.getAsJsonArray("notices")?.mapNotNull { it.asJsonObject.str("text") }.orEmpty()
