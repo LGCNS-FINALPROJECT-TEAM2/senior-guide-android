@@ -80,6 +80,32 @@ jobs:
           if invalid:
               raise SystemExit("필수 검사 결과를 확인하세요.")
 
+      - name: P1 시험 APK와 사용 안내 준비
+        run: |
+          mkdir -p dist/p1
+          cp app/build/outputs/apk/probe/app-probe.apk dist/p1/Dotori-Guide-P1.apk
+          cp docs/development/guide-p1.md dist/p1/README.md
+          cp app/src/testProbe/resources/korail-home-next.json dist/p1/
+          cd dist/p1
+          sha256sum Dotori-Guide-P1.apk > SHA256SUMS
+
+      - name: P1 시험 APK 다운로드
+        id: p1
+        uses: actions/upload-artifact@v6
+        with:
+          name: Dotori-Guide-P1-${{ github.run_number }}-${{ github.run_attempt }}
+          path: dist/p1/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: 실행 요약에 다운로드 링크 표시
+        env:
+          APK_URL: ${{ steps.p1.outputs.artifact-url }}
+        run: |
+          echo "### [도토리 안내 P1 시험 APK와 설치 안내 다운로드]($APK_URL)" >> "$GITHUB_STEP_SUMMARY"
+          echo "ZIP 압축을 해제하고 README.md를 확인하세요. 보관 기간은 14일입니다." >> "$GITHUB_STEP_SUMMARY"
+
       - name: 실패 시 테스트 및 Lint 보고서 보관
         if: failure()
         uses: actions/upload-artifact@v6
