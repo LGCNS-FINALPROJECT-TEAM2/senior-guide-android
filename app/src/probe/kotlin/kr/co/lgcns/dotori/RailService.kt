@@ -99,7 +99,7 @@ class RailService : AccessibilityService() {
     }
 
     // One explicit launch permits a single snapshot and its WAIT polls. No background session.
-    internal suspend fun guide(flow: GuideFlow, sid: String, speak: (String) -> Unit, report: (String) -> Unit) {
+    internal suspend fun guide(flow: GuideFlow, sid: String?, onSession: (Reply) -> Unit, speak: (String) -> Unit, report: (String) -> Unit) {
         check(!monitoring)
         monitoring = true
         try {
@@ -117,12 +117,16 @@ class RailService : AccessibilityService() {
             } ?: throw GuideFailure("전송하지 않음 · 코레일톡 예매 홈과 접근성 권한을 확인하세요.")
             val stamp = generation
             fun current() = generation == stamp && readHome() == frame
-            val packet = flow.next(sid, frame.payload(info.versionName.orEmpty(), info.longVersionCode))
+            val payload = frame.payload(info.versionName.orEmpty(), info.longVersionCode)
+            val packet = if (sid == null) flow.startRailGoal(payload) else flow.next(sid, payload)
             val detail = "실제 화면 · 버튼 ${frame.buttons.size}개"
             report("$detail · 요청 중")
             val result = coroutineScope {
                 val task = async {
-                    flow.run("next", packet) { report("$detail · WAIT · ${it.message}") }
+                    flow.run("next", packet) {
+                        onSession(it)
+                        report("$detail · WAIT · ${it.message}")
+                    }.also(onSession)
                 }
                 while (!task.isCompleted) {
                     delay(250)

@@ -95,6 +95,14 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
         addProperty("stuck", "NONE")
     }
 
+    // C1 requires a nonempty lookup ID even when the server creates a session from goal.
+    fun startRailGoal(frame: JsonObject) = next(id(), frame).apply {
+        add("goal", JsonObject().apply {
+            addProperty("task", "book_ticket")
+            add("slots", JsonObject().apply { addProperty("arrival", "부산") })
+        })
+    }
+
     fun end(reply: Reply) = JsonObject().apply {
         addProperty("sessionId", reply.session)
         addProperty("endType", when {
@@ -114,7 +122,12 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             val r = post(route, body.deepCopy())
             val status = requireNotNull(r.str("status"))
             val sid = requireNotNull(r.str("sessionId") ?: body.str("sessionId"))
-            require(sid.isNotBlank() && (body.str("sessionId") ?: sid) == sid)
+            if (route == "next" && body.has("goal")) {
+                require(sid.isNotBlank() && sid.length <= 64 && r.str("sessionId") == sid && sid != body.str("sessionId"))
+                body.remove("goal")
+            } else {
+                require(sid.isNotBlank() && (body.str("sessionId") ?: sid) == sid)
+            }
             if (route == "end") {
                 require(status == "DONE" && r.str("sessionId") == sid)
                 return Reply(status = "DONE", message = r.str("say") ?: "세션 종료 완료")
