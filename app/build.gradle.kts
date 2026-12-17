@@ -22,7 +22,7 @@ android {
         }
         create("probe") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".probe.p0"
+            applicationIdSuffix = ".probe.p1"
             matchingFallbacks += "debug"
         }
     }
