@@ -33,7 +33,7 @@ class GuideActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     GuidePanel(prefs.getString("host", "").orEmpty(),
                         { prefs.edit().putString("host", it).apply() },
-                        { startActivity(Intent(this, ProbeActivity::class.java)) })
+                        { startActivity(Intent(this, ProbeActivity::class.java).putExtra("host", it)) })
                 }
             }
         }
@@ -41,7 +41,7 @@ class GuideActivity : ComponentActivity() {
 }
 
 @Composable
-private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: () -> Unit) {
+private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val scroll = rememberScrollState()
@@ -115,7 +115,7 @@ private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: () -> Uni
                 TextButton(onClick = { clear(); demo = !demo; info = ""; input = "모레 서울에서 대전 가는 기차표 두 장" }) {
                     Text(if (demo) "홈서버로 전환" else "모의 실행으로 전환")
                 }
-                TextButton(onClick = { token = ""; getTest() }) { Text("GET 연결 시험") }
+                TextButton(onClick = { token = ""; getTest(if (url != null) base.trim() else "") }) { Text("GET 연결 시험") }
             }
             if (!demo) {
                 OutlinedTextField(base, { base = it; token = ""; info = "" }, Modifier.fillMaxWidth(),
