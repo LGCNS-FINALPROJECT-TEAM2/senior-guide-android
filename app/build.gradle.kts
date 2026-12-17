@@ -22,7 +22,7 @@ android {
         }
         create("probe") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".probe"
+            applicationIdSuffix = ".probe.p0"
             matchingFallbacks += "debug"
         }
     }
@@ -56,5 +56,6 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     testImplementation(libs.junit)
     add("probeImplementation", libs.okhttp)
+    add("probeImplementation", libs.gson)
     add("testProbeImplementation", libs.mockwebserver)
 }

@@ -7,8 +7,8 @@ import org.junit.Test
 
 class ProbeTest {
     @Test fun preservesPrefixAndPort() {
-        assertEquals("https://example.org:8443/guide/actuator/health",
-            endpoint(" https://example.org:8443/guide/ ", "/actuator/health").toString())
+        assertEquals("https://example.org:8443/guide/v1/health",
+            endpoint(" https://example.org:8443/guide/ ", "/v1/health").toString())
         assertEquals("https://example.org/", endpoint("https://example.org", "").toString())
     }
 
@@ -17,6 +17,15 @@ class ProbeTest {
             "https://host#fragment", "bad").forEach { assertNull(endpoint(it, "/")) }
         listOf("//other", "https://other", "../ops", "%2e%2e/ops", "?token=x", "\\other")
             .forEach { assertNull(endpoint("https://example.org", it)) }
+    }
+
+    @Test fun externalHealthOnly() {
+        assertEquals("/v1/health", restoredPath(null))
+        assertEquals("/v1/health", restoredPath("/actuator/health"))
+        assertEquals("/other", restoredPath("/other"))
+        assertNull(endpoint("https://example.org", "/actuator/health"))
+        assertNull(endpoint("https://example.org/actuator/health", ""))
+        assertNull(endpoint("https://example.org/actuator", "/health"))
     }
 
     @Test fun mapsErrors() {
@@ -31,16 +40,20 @@ class ProbeTest {
             server.enqueue(MockResponse().setBody("""{"status":"UP"}"""))
             server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/login"))
             server.enqueue(MockResponse().setResponseCode(401))
-            fun runProbe() = Probe.execute(Probe.call(server.url("/guide/actuator/health")))
+            fun runProbe() = Probe.execute(Probe.call(server.url("/guide/v1/health")))
             val result = runProbe()
-            assertTrue(result.contains("HTTP 200") && result.contains("UP"))
+            assertTrue(result.contains("HTTP 200 · 서버 정상 (UP)"))
             val request = server.takeRequest()
             assertEquals("GET", request.method)
-            assertEquals("/guide/actuator/health", request.path)
+            assertEquals("/guide/v1/health", request.path)
             assertNull(request.getHeader("Authorization"))
             assertTrue(runProbe().contains("HTTP 302"))
             assertTrue(runProbe().contains("HTTP 401"))
-            assertEquals(3, server.requestCount)
+            server.enqueue(MockResponse().setBody("""{"status":"DOWN"}"""))
+            server.enqueue(MockResponse().setBody("<html>proxy</html>"))
+            server.enqueue(MockResponse().setResponseCode(503).setBody("""{"status":"UP"}"""))
+            repeat(3) { assertTrue(runProbe().contains("상태 확인 실패")) }
+            assertEquals(6, server.requestCount)
         }
     }
 }

@@ -1,5 +1,6 @@
 package kr.co.lgcns.dotori
 
+import com.google.gson.JsonParser
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -10,6 +11,16 @@ import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
+const val HEALTH_PATH = "/v1/health"
+
+fun restoredPath(saved: String?): String = when {
+    saved == null || saved.trim().trim('/').equals("actuator/health", true) -> HEALTH_PATH
+    else -> saved
+}
+
+private fun HttpUrl.internalHealth() = pathSegments.filter { it.isNotEmpty() }
+    .zipWithNext().any { (a, b) -> a.equals("actuator", true) && b.equals("health", true) }
+
 fun endpoint(base: String, path: String): HttpUrl? {
     val host = base.trim().trimEnd('/')
     val route = path.trim()
@@ -19,7 +30,7 @@ fun endpoint(base: String, path: String): HttpUrl? {
     val full = host + "/" + route.removePrefix("/")
     if (full.split('/').any { it == "." || it == ".." }) return null
     val parsed = host.toHttpUrlOrNull() ?: return null
-    return full.toHttpUrlOrNull()?.takeIf { it.host == parsed.host && it.port == parsed.port }
+    return full.toHttpUrlOrNull()?.takeIf { it.host == parsed.host && it.port == parsed.port && !it.internalHealth() }
 }
 
 // NetworkPoC GuideNet.mapStatus, with routing and redirect diagnostics.
@@ -44,7 +55,7 @@ object Probe {
         .build()
 
     fun call(url: HttpUrl) = client.newCall(
-        Request.Builder().url(url).header("Accept", "application/json")
+        Request.Builder().url(url.also { require(!it.internalHealth()) }).header("Accept", "application/json")
             .header("Cache-Control", "no-cache").get().build()
     )
 
@@ -54,7 +65,16 @@ object Probe {
             call.execute().use { response ->
                 val preview = response.peekBody(4097).string()
                 val body = preview.take(4096).ifBlank { "본문 없음" }
-                "HTTP ${response.code} · ${statusLabel(response.code)}\n\n" +
+                val health = call.request().url.encodedPath.trimEnd('/').endsWith(HEALTH_PATH)
+                val label = when {
+                    !health -> statusLabel(response.code)
+                    response.code != 200 -> statusLabel(response.code) + " · 상태 확인 실패"
+                    preview.length <= 4096 && runCatching {
+                        JsonParser.parseString(preview).asJsonObject.get("status")?.asString == "UP"
+                    }.getOrDefault(false) -> "서버 정상 (UP)"
+                    else -> "상태 확인 실패 · status 값과 JSON 본문 확인"
+                }
+                "HTTP ${response.code} · $label\n\n" +
                     body + if (preview.length > 4096) "…" else ""
             }
         } catch (e: IOException) {

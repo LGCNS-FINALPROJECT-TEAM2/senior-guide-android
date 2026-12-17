@@ -3,7 +3,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:allowBackup="false" android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" tools:node="remove" />
-        <activity android:name=".ProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+        <activity android:name=".ProbeActivity" android:exported="false" />
+        <activity android:name=".GuideActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
