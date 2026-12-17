@@ -1,0 +1,113 @@
+{
+  "app": {
+    "package": "com.korail.talk",
+    "versionName": "6.3.1",
+    "versionCode": 631
+  },
+  "device": {
+    "fontScale": 1.3,
+    "screenW": 1080,
+    "screenH": 2400
+  },
+  "screen": {
+    "activity": null,
+    "elements": [
+      {
+        "idx": 0,
+        "text": "승차권 예매",
+        "role": "TEXT",
+        "clickable": false,
+        "selected": false,
+        "editable": false,
+        "password": false,
+        "bounds": [
+          40,
+          200,
+          1040,
+          300
+        ],
+        "src": "A11Y"
+      },
+      {
+        "idx": 1,
+        "text": "편도",
+        "role": "TAB",
+        "clickable": true,
+        "selected": true,
+        "editable": false,
+        "password": false,
+        "bounds": [
+          40,
+          420,
+          520,
+          520
+        ],
+        "src": "A11Y"
+      },
+      {
+        "idx": 2,
+        "text": "왕복",
+        "role": "TAB",
+        "clickable": true,
+        "selected": false,
+        "editable": false,
+        "password": false,
+        "bounds": [
+          560,
+          420,
+          1040,
+          520
+        ],
+        "src": "A11Y"
+      },
+      {
+        "idx": 3,
+        "text": "출발",
+        "role": "BUTTON",
+        "clickable": true,
+        "selected": false,
+        "editable": false,
+        "password": false,
+        "bounds": [
+          40,
+          610,
+          520,
+          760
+        ],
+        "src": "A11Y"
+      },
+      {
+        "idx": 4,
+        "text": "도착",
+        "role": "BUTTON",
+        "clickable": true,
+        "selected": false,
+        "editable": false,
+        "password": false,
+        "bounds": [
+          560,
+          610,
+          1040,
+          760
+        ],
+        "src": "A11Y"
+      },
+      {
+        "idx": 5,
+        "text": "열차 조회",
+        "role": "BUTTON",
+        "clickable": true,
+        "selected": false,
+        "editable": false,
+        "password": false,
+        "bounds": [
+          40,
+          1900,
+          1040,
+          2040
+        ],
+        "src": "A11Y"
+      }
+    ]
+  }
+}
