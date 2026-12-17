@@ -11,6 +11,38 @@ import org.junit.Test
 class GuideApiTest {
     private val token = "test.only.fake"
 
+    @Test fun voiceSendsTranscriptOnlyAndPreservesButtonAndTextInputs() {
+        val flow = GuideFlow { _, _ -> error("unexpected network") }
+        val sentence = "서울에서 대전 가는 기차표 두 장"
+        val speech = flow.intent("", sentence, voice = true).getAsJsonObject("input")
+        assertEquals(setOf("type", "text"), speech.keySet())
+        assertEquals("VOICE", speech.str("type"))
+        assertEquals(sentence, speech.str("text"))
+        assertEquals("TEXT", flow.intent("", sentence).getAsJsonObject("input").str("type"))
+        val confirmation = flow.intent("s", "YES", button = true).getAsJsonObject("input")
+        assertEquals("BUTTON", confirmation.str("type"))
+        assertEquals("YES", confirmation.str("value"))
+        assertThrows(IllegalArgumentException::class.java) { flow.intent("", " ", voice = true) }
+        assertThrows(IllegalArgumentException::class.java) { flow.intent("", "가".repeat(501), voice = true) }
+    }
+
+    @Test fun voiceWaitDoesNotResendSpeech() = runBlocking {
+        val sent = mutableListOf<JsonObject>()
+        val flow = GuideFlow { _, req ->
+            sent.add(req)
+            echo(req).apply {
+                addProperty("status", if (sent.size == 1) "WAIT" else "ASK")
+                addProperty("retryAfterMs", 250)
+            }
+        }
+        flow.run("intent",flow.intent("", "기차표", voice = true)) {}
+        assertEquals(2, sent.size)
+        assertEquals("WAITING", sent.last().str("stuck"))
+        assertFalse(sent.last().has("input"))
+        assertEquals(sent.first().str("utteranceId"), sent.last().str("utteranceId"))
+        assertNotEquals(sent.first().str("requestId"), sent.last().str("requestId"))
+    }
+
     @Test fun protectCredentials() {
         assertNull(bearer("bad"))
         assertNull(bearer("a.b.c\nX: bad"))

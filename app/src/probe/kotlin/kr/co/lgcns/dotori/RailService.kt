@@ -99,7 +99,7 @@ class RailService : AccessibilityService() {
     }
 
     // One explicit launch permits a single snapshot and its WAIT polls. No background session.
-    internal suspend fun guide(flow: GuideFlow, sid: String, report: (String) -> Unit) {
+    internal suspend fun guide(flow: GuideFlow, sid: String, speak: (String) -> Unit, report: (String) -> Unit) {
         check(!monitoring)
         monitoring = true
         try {
@@ -137,6 +137,7 @@ class RailService : AccessibilityService() {
             val target = frame.buttons.keys.singleOrNull { it.idx == result.highlight }
             if (target == null) {
                 report("$detail · ${result.status} · ${result.message}")
+                speak(result.message)
                 return
             }
             val box = frame.buttons.getValue(target)
@@ -148,6 +149,7 @@ class RailService : AccessibilityService() {
                 -1,-1,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,flags,PixelFormat.TRANSLUCENT
             ).apply { gravity = Gravity.TOP or Gravity.START; title = "DotoriRailP1" })
             overlay = view
+            speak(hint)
             val status = "$detail · GUIDE · ${target.label} 강조"
             report(status)
             repeat(120) {

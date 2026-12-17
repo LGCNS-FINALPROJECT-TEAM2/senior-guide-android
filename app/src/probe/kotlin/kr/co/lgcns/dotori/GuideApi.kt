@@ -78,11 +78,12 @@ internal data class Reply(
 )
 
 internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonObject) {
-    fun intent(session: String, text: String, button: Boolean = false) = JsonObject().apply {
+    fun intent(session: String, text: String, button: Boolean = false, voice: Boolean = false) = JsonObject().apply {
+        require(text.isNotBlank() && text.length <= 500)
         addProperty("sessionId", session.ifEmpty { null })
         addProperty("utteranceId", id())
         add("input", JsonObject().apply {
-            addProperty("type", if (button) "BUTTON" else "TEXT")
+            addProperty("type", when { button -> "BUTTON"; voice -> "VOICE"; else -> "TEXT" })
             addProperty(if (button) "value" else "text", text)
         })
         if (session.isEmpty()) add("installedApps", com.google.gson.JsonArray().apply { add(RAIL) })
