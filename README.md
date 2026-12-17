@@ -8,6 +8,8 @@
 
 [첫 개발 작업](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-android/issues/3)에서는 앱을 실행하면 도토리 그림과 안내 문구가 나옵니다. Debug 빌드는 버전도 표시합니다. 서버, 계정, API 키, 접근성 권한 없이 첫 화면을 확인할 수 있습니다. 외부 앱 화면 인식, 오버레이, 음성 안내와 서버 연동은 후속 작업입니다.
 
+[홈 화면 검증 기록](docs/development/android-setup.md#홈-화면-검증)과 [서비스 홈 명세 비교](docs/architecture/android-overview.md#개발용-홈과-서비스-홈)를 구분해 확인하세요. [P0·P1 시험 결과와 후속 검증](docs/architecture/module-responsibilities.md#계약-병합-전-대조표)은 통신과 실제 화면 안내를 담당할 팀원이 참고할 자료입니다.
+
 ## 처음 빌드하기
 
 1. [개발 환경 가이드](docs/development/android-setup.md)에 따라 JDK 17, Android SDK Platform 37.0, Build Tools 36.0.0을 준비합니다.

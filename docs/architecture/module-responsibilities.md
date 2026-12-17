@@ -52,6 +52,8 @@
 
 ## 계약을 구현할 때
 
+아래 표는 첫 설계의 기준을 재현하기 위한 **과거 참조본**이다. 후속 계약 변경과 검증 조건은 [계약 병합 전 대조표](#계약-병합-전-대조표)에서 확인한다.
+
 2026-12-16 기준 백엔드 [PR #10](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/10)은 [PR #9](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/9)의 브랜치를 대상으로 열려 있다. [#16](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/16)과 [#18](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/18)은 #10 브랜치에 병합됐다. 아래 버전은 해당 커밋의 파일 기준이며 `main` 확정본으로 취급하지 않는다.
 
 | 참조 초안 | 앱에서 확인할 부분 |
@@ -59,7 +61,7 @@
 | [C1 0.11.0](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/070979ccf8b4326da55ed589b26d0be431fabcc8/contracts/c1-app-server.openapi.yaml) | 앱과 서버의 요청·응답. `GUIDE`의 대상과 스크롤을 구별하고, `ASK`는 질문, `PICK_BY_USER`는 사용자 선택으로 돌린다. `choices` 두 곳은 명시적 선택지다. 탐색이 모호하다는 이유로 임의의 두 후보를 만들지 않는다. |
 | [C2 0.5.0](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/070979ccf8b4326da55ed589b26d0be431fabcc8/contracts/c2-server-ai.openapi.yaml) | 서버와 AI 사이의 계약이다. 매진 등은 C1의 `STOP / SCREEN_BLOCKED`와 사유로 받는다. 권한을 잃은 앱 상태 `BLOCKED`와 구분한다. |
 | [C3 0.3.0](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/070979ccf8b4326da55ed589b26d0be431fabcc8/contracts/c3-maps.openapi.yaml) | M14가 지원 앱, 지도 버전, 대상 앱 버전별 호환성을 확인한다. |
-| [C4 0.2.2](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/070979ccf8b4326da55ed589b26d0be431fabcc8/contracts/c4-common.yaml) | 식별자, 오류, 시간 한도와 마스킹 정책을 대조한다. 결제·로그인은 [팀 결정과의 차이](android-overview.md)를 먼저 확인한다. |
+| [C4 0.2.2](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/070979ccf8b4326da55ed589b26d0be431fabcc8/contracts/c4-common.yaml) | 식별자, 오류, 시간 한도와 마스킹 정책을 대조한다. 결제·로그인은 [화면별 중단 기준](android-overview.md)를 먼저 확인한다. |
 
 ### M03과 M13이 함께 검사할 요청 구분
 
@@ -72,15 +74,31 @@
 
 `frameSig`는 화면 구조를 비교하는 단서다. 같은 모양으로 돌아와도 세션·발언·요청·화면이 모두 유효해야 결과를 적용한다. 화면 이동이나 취소가 먼저 발생하면 대기 중인 작업을 무효화한다.
 
-### 구현 전에 합의할 항목
+### 계약 병합 전 대조표
 
-| 담당 경계 | 남은 질문과 제안 |
-|---|---|
-| M04·M05 ↔ 플랫폼 | 입력 종류가 불명확할 때도 값은 보내지 않고 `desc`에는 안전하게 확인한 필드명만 남기는 규칙을 합의한다. C1의 `parentIdx`는 OCR 전용이다. 접근성 글자는 기기에서 클릭 가능한 부모와 연결하되 전송할 요소 번호 기준을 확인한다. |
-| M03·M15 ↔ 플랫폼 | APP-07-02의 화면 변화 기준과 C4의 새 판단별 ID 발급을 구분한다. 프로세스 종료 후 새 수집에는 두 ID를 새로 발급하고 과거 결제·송금 확인은 폐기하는 안을 검증한다. |
-| M14 ↔ 플랫폼·AI | `appVersion`별로 지도 내용이 달라도 초안의 ETag는 패키지와 지도 버전만 쓴다. 앱 버전 변경 시 조건 없이 다시 받을지, ETag에 버전을 넣을지 결정한다. |
-| 계정·M13 ↔ 플랫폼 | 폰 응답 대기와 refresh 재사용 유예가 모두 10초다. 응답 유실 시험으로 전용 타임아웃 또는 유예 조정을 정한다. |
-| M14~M16 ↔ 앱·플랫폼 | 완료 이력 보관 기간, 재개 정보 만료, 전송 허용 항목·중복 키·재시도 한도와 삭제 시점을 정한다. |
+아래는 [백엔드 #10](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/10)에 남긴 질문에 대한 후속 제안이다. 12월 18일 시험은 C1 0.11.0과 백엔드 #24를 유지한다. 병합 후 백엔드 `main/contracts/`의 버전과 예시를 다시 읽고 아래 조건을 검증한다.
+
+| 담당 모듈 | 후속 제안 | 검증할 사례 |
+|---|---|---|
+| M04·M05 | [#26](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/26)에서 종류가 모호한 입력값은 제외하고 안전한 필드명만 `desc`에 넣는다. | 필드명과 입력값이 섞이면 설명도 보내지 않는다. |
+| M03·M15 | [#26](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/26)에서 앱 재시작 후 새 화면에는 새 요청·화면 번호를 발급한다. | 이전 좌표와 결제·송금 확인은 폐기한다. |
+| M14 | [#20](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/20)에서 지도 캐시 식별자(ETag)에 대상 앱 버전을 포함한다. | 앱 업데이트 뒤 첫 조회에서 예전 식별자를 보내지 않는다. |
+| M05·M07·M08 | [#20](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/20)에서 직접 누를 수 없는 접근성 글자도 부모 번호를 가질 수 있다. | 같은 화면에 있는 유일한 부모만 찾아 실제 누를 수 있는 영역을 검사한다. |
+| M13·계정 | [#20](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/20)과 [#27](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/27)은 갱신 응답을 5초 기다리고 한 번 재시도한다. 앱은 첫 요청, 서버는 첫 발급부터 10초를 센다. | 응답이 두 번 유실되거나 재시도가 늦게 도착한 경우를 나눠 검증한다. |
+
+**아직 결정할 내용**. #27에서 가입 응답 유실 시 가입 재시도와 로그인 호출 순서, 휴대폰 인증표 유효시간을 맞춰야 한다. M02·M04·M11은 지도와 기기 중 하나라도 민감하면 전송과 표시를 중단하는 안을 검토한다. 입력칸 없는 결제 화면과 검색창 옆 가입 버튼을 따로 시험한다. 민감 화면의 대기는 화면을 보내지 않는다. 서버의 처리 대기 응답인 `WAIT`만 재조회한다.
+
+### P0·P1에서 확인한 범위와 남은 시험
+
+[3.7.4](https://team-workspace-phi.vercel.app/issues/TEAM-755)의 [P0](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-android/pull/9)와 [P1](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-android/pull/11)은 별도 시험 앱이다. 아래 결과는 #4의 기능 완료로 집계하지 않는다.
+
+| 모듈 | 12월 17일 확인한 동작 | 실개발 시 할 일 |
+|---|---|---|
+| M01~M03·M13 | P0 모의 서버에서 인증 요청과 대기 후 재조회, P1 홈서버에서 일반 안내와 목표 직접 전송 후 종료를 확인했다. | 요청 비교와 취소 테스트를 활용한다. 여러 단계의 상태 전이, 실제 서버 대기와 늦은 응답은 별도 시험한다. |
+| M04~M08 | P1에서 코레일톡 예매 홈의 허용 버튼 6개와 출발 대상 검사를 확인했다. | 고정 번호와 버튼 이름은 시험에만 둔다. 부모 탐색, 개인정보 보호, 가림과 중복을 다른 화면에서도 검증한다. |
+| M09·M10 | P1은 화면 사진과 글자 인식(OCR)을 사용하지 않았다. | 촬영 동의, 보호 창 차단, 인식 실패 시 자원 해제를 시험한다. |
+| M11·M12 | P1에서 한국어 발화 확인, 출발 강조, 화면 전환 시 제거와 읽기 완료를 확인했다. | 음성 후보 확인을 재사용하고 스크롤, 터치 통과, 통화 중단을 검증한다. |
+| M14~M16 | 고정 부산행 목표는 지도 조회나 재개 기능을 검증하지 않는다. | 앱 버전별 지도 교체, 최근 작업 복구, 만료와 동의 철회 시 대기 기록 삭제를 시험한다. |
 
 ## 재사용할 시험 근거
 

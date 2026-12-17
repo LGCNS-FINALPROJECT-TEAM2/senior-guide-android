@@ -10,6 +10,8 @@
 
 Android는 기능별 브랜치를 만들어 기본적으로 `main`에 PR을 보낸다. 현재 공통 통합 브랜치로 `develop`을 쓰지 않는다. 아래는 첫 작업을 처음 시작할 때의 예시다. 이미 브랜치가 있으면 다시 만들지 않는다.
 
+[공통 검사 #7](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-android/pull/7) 반영 후 신규 코드 작업에는 발급된 네 단계 작업 번호를 쓴다. 예를 들어 작업 번호가 `3.7.1.3`이면 브랜치는 `feat/3.7.1.3-home`, 제목은 `[3.7.1.3] 홈 화면 구현` 형식이다. 별도 검토가 필요한 하위 작업은 `3.7.1.3-1`처럼 쓴다. 기존 두세 단계 번호도 허용한다. 첫 PR #4는 3.7.1 브랜치를 유지하며 [3.7.1.3](https://team-workspace-phi.vercel.app/issues/TEAM-542)에서 검증한다.
+
 ```bash
 git status -sb
 git fetch origin
