@@ -97,7 +97,7 @@ flowchart TD
 
 ## 명세와 계약을 맞춰야 할 곳
 
-12월 19일 기준 [기능 명세 A-03](https://team-workspace-phi.vercel.app/outputs/analysis/features?part=p-app)의 앱 122건은 초안이다. [화면 설계서 D-11](https://team-workspace-phi.vercel.app/outputs/design/screen?item=SCR-10)은 작성 중이며 12월 17일 확정본을 [워크스페이스에 반영](https://team-workspace-phi.vercel.app/issues/TEAM-726)하고 [번호를 맞추는 작업](https://team-workspace-phi.vercel.app/issues/TEAM-728)이 남았다. 아래 화면 번호는 「도토리 화면 명세 확정본」 6~9쪽을 따른다.
+앱 파트는 Figma와 12월 17일 「도토리 화면 명세 확정본」, 기능 명세 문서에서 이번 개발 범위의 1차 확정 내용을 확인했다. 12월 19일 기준 워크스페이스 [기능 명세 A-03](https://team-workspace-phi.vercel.app/outputs/analysis/features?part=p-app)의 앱 122건은 초안으로 표시된다. [화면 설계서 D-11](https://team-workspace-phi.vercel.app/outputs/design/screen?item=SCR-10)은 작성 중이며 12월 17일 확정본을 [워크스페이스에 반영](https://team-workspace-phi.vercel.app/issues/TEAM-726)하고 [번호를 맞추는 작업](https://team-workspace-phi.vercel.app/issues/TEAM-728)이 남았다. 아래 화면 번호는 「도토리 화면 명세 확정본」 6~9쪽을 따른다.
 
 ### 개발용 홈과 서비스 홈
 
@@ -108,7 +108,7 @@ flowchart TD
 | 홈 음성 요청 | 확정본 8쪽 109와 [APP-10-09](https://team-workspace-phi.vercel.app/issues/TEAM-487)가 일치한다. ‘말하기’를 누르면 홈에서 듣고 대상 앱을 열어야 할 때 206으로 이동한다. 예전 SCR-10의 별도 SCR-12 이동은 적용하지 않는다. 외부 앱의 토리 버튼(201)으로 호출할 때는 202에서 듣는다. |
 | 권한과 입력 | 접근성이 꺼졌으면 복구 방법을 보여 준다. 마이크를 거절하면 ‘글자로 쓰기’를 주 동작으로 두고 203에서 입력받는다. 이미 대상 앱을 보고 있다면 204에서 목표를 확인한다. 206에서 앱 열기를 누른 뒤 204를 반복하지 않는다. |
 
-서비스 홈과 마이크, 계정, 서버 연결은 후속 구현 범위다. [최소 지원 기준](https://team-workspace-phi.vercel.app/outputs/manage?doc=A-03&item=APP-NF-02)은 `minSdk = 30`(Android 11)과 일치한다. [남은 결정](https://team-workspace-phi.vercel.app/issues/TEAM-709) 중 이어 하기 기간을 임의로 정하지 않는다.
+서비스 홈과 마이크, 계정, 서버 연결은 후속 구현 범위다. [최소 지원 기준](https://team-workspace-phi.vercel.app/outputs/manage?doc=A-03&item=APP-NF-02)은 `minSdk = 30`(Android 11)과 일치한다.
 
 ### 후속 구현 시 대조할 초안
 
@@ -117,7 +117,7 @@ flowchart TD
 | 민감 화면 | [APP-07-08](https://team-workspace-phi.vercel.app/issues/TEAM-252)에 따라 대상 앱 로그인·가입·인증·송금·결제 중에는 화면 전송과 강조를 멈춘다. 일반 화면으로 복귀하면 진행 결과를 확인한다. 결제 앱으로 전환한 동안은 대기를 유지한다. |
 | 도토리 계정 | [APP-01-13](https://team-workspace-phi.vercel.app/issues/TEAM-477)은 휴대폰 번호와 문자 인증번호 6자리로 가입·로그인하는 안이다. [번호 확인 표 만료와 가입 재시도 제안](module-responsibilities.md#계약-병합-전-대조표)은 서버 반영 후 검증한다. |
 | 화면 밖 버튼 | [APP-06-18](https://team-workspace-phi.vercel.app/issues/TEAM-364)은 방향만 알리고 사용자가 직접 스크롤한다. 움직이는 동안 표시를 숨기고 정지 후 위치를 다시 읽는다. |
-| 이력과 재개 | [APP-09-04](https://team-workspace-phi.vercel.app/issues/TEAM-266)는 일시 이탈과 종료를 구분한다. 못 끝낸 일은 최근 3개, 홈에는 1개를 제안한다. 완료 이력의 보관 기간과 재개 정보의 만료 조건은 별도로 확인한다. |
+| 이력과 재개 | [APP-09-04](https://team-workspace-phi.vercel.app/issues/TEAM-266)는 일시 이탈과 종료를 구분한다. 못 끝낸 일은 최근 3개까지 보관하고 홈에는 가장 최근 1개만 제안한다. [12월 19일 결정](https://team-workspace-phi.vercel.app/issues/TEAM-709)에 따라 화면 504에서는 중단한 시점부터 7일 이내에만 이어 할지 묻는다. 7일이 지나면 제안을 생략한다. 기록의 자동 삭제 여부와 시점은 별도로 확인한다. |
 
 ### 앱별 안내 예시
 
