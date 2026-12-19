@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">도토리</string>
+    <string name="home_intro">스마트폰 사용을\n한 단계씩 도와드려요.</string>
+    <string name="debug_version">개발용 빌드 %1$s</string>
+</resources>
