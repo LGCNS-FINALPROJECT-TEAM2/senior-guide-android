@@ -1,0 +1,15 @@
+{
+  "sessionId": "gs_sample_02",
+  "requestId": "sample-req-02",
+  "utteranceId": "sample-utt-02",
+  "status": "ASK",
+  "ask": {
+    "type": "QUESTION",
+    "text": "카카오톡에서 무엇을 도와드릴까요?",
+    "options": [
+      "메시지 보내기",
+      "사진 보내기"
+    ]
+  },
+  "say": "카카오톡에서 무엇을 도와드릴까요?"
+}

@@ -1,0 +1,15 @@
+{
+  "requestId": "6f0d2c1e-0005",
+  "snapshotId": "snap_0008",
+  "status": "WAIT",
+  "target": null,
+  "say": "잠깐만요",
+  "reason": "AI_TIMEOUT",
+  "retryAfterMs": 3000,
+  "source": "AI",
+  "confidence": 0,
+  "timing": {
+    "serverMs": 8004,
+    "aiMs": 8000
+  }
+}
