@@ -38,11 +38,12 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-37.0" "build-tools;36.0.0"
 
-      - name: Debug APK 빌드, 단위 테스트 및 Lint
+      - name: Debug와 Probe APK 빌드, 단위 테스트 및 Lint
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon --continue --console=plain \
-            :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+            :app:assembleDebug :app:testDebugUnitTest :app:lintDebug \
+            :app:assembleProbe :app:testProbeUnitTest :app:lintProbe
 
       - name: 검사 결과 요약
         if: ${{ !cancelled() }}
@@ -53,26 +54,30 @@ jobs:
           from pathlib import Path
 
           build = Path("app/build")
-          apk = build / "outputs/apk/debug/app-debug.apk"
-          suites = [ET.parse(p).getroot() for p in
-                    (build / "test-results/testDebugUnitTest").glob("TEST-*.xml")]
-          tests = sum(int(s.get("tests")) for s in suites)
-          skipped = sum(int(s.get("skipped", 0)) for s in suites)
-          failed = sum(int(s.get("failures")) + int(s.get("errors")) for s in suites)
-          lint = build / "reports/lint-results-debug.xml"
-          issues = ET.parse(lint).findall("issue") if lint.is_file() else []
-          errors = sum(i.get("severity") in ("Error", "Fatal") for i in issues)
-          warnings = sum(i.get("severity") == "Warning" for i in issues)
-
+          invalid = False
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
               print("## Android CI", file=summary)
-              print("- Debug APK 생성" if apk.is_file() else "- Debug APK 없음", file=summary)
-              print(f"- 단위 테스트 {tests}건, 실패 {failed}건, 건너뜀 {skipped}건"
-                    if suites else "- 단위 테스트 결과 없음", file=summary)
-              print(f"- Lint 오류 {errors}건, 경고 {warnings}건"
-                    if lint.is_file() else "- Lint 결과 없음", file=summary)
-
-          if not apk.is_file() or tests <= skipped or failed or not lint.is_file() or errors:
+              for variant in ("debug", "probe"):
+                  name = variant.capitalize()
+                  apk = build / f"outputs/apk/{variant}/app-{variant}.apk"
+                  results = build / f"test-results/test{name}UnitTest"
+                  suites = [ET.parse(p).getroot() for p in results.glob("TEST-*.xml")]
+                  tests = sum(int(s.get("tests")) for s in suites)
+                  skipped = sum(int(s.get("skipped", 0)) for s in suites)
+                  failed = sum(int(s.get("failures")) + int(s.get("errors")) for s in suites)
+                  lint = build / f"reports/lint-results-{variant}.xml"
+                  issues = ET.parse(lint).findall("issue") if lint.is_file() else []
+                  errors = sum(i.get("severity") in ("Error", "Fatal") for i in issues)
+                  warnings = sum(i.get("severity") == "Warning" for i in issues)
+                  print(f"### {name}", file=summary)
+                  print("- APK 생성" if apk.is_file() else "- APK 없음", file=summary)
+                  print(f"- 단위 테스트 {tests}건, 실패 {failed}건, 건너뜀 {skipped}건"
+                        if suites else "- 단위 테스트 결과 없음", file=summary)
+                  print(f"- Lint 오류 {errors}건, 경고 {warnings}건"
+                        if lint.is_file() else "- Lint 결과 없음", file=summary)
+                  if not apk.is_file() or tests <= skipped or failed or not lint.is_file() or errors:
+                      invalid = True
+          if invalid:
               raise SystemExit("필수 검사 결과를 확인하세요.")
 
       - name: 실패 시 테스트 및 Lint 보고서 보관
@@ -84,5 +89,8 @@ jobs:
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/TEST-*.xml
             app/build/reports/lint-results-debug.*
+            app/build/reports/tests/testProbeUnitTest/
+            app/build/test-results/testProbeUnitTest/TEST-*.xml
+            app/build/reports/lint-results-probe.*
           if-no-files-found: warn
           retention-days: 7
