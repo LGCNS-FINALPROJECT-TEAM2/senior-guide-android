@@ -1,0 +1,14 @@
+{
+  "requestId": "6f0d2c1e-0009",
+  "snapshotId": "snap_0008",
+  "status": "PICK_BY_USER",
+  "target": null,
+  "say": "직접 골라 주세요. 다시 해 볼까요?",
+  "reason": "AI_RETRY_EXHAUSTED",
+  "source": "AI",
+  "confidence": 0,
+  "timing": {
+    "serverMs": 5,
+    "aiMs": 0
+  }
+}

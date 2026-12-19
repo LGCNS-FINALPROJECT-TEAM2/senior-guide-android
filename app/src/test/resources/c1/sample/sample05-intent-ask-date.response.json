@@ -1,0 +1,15 @@
+{
+  "sessionId": "gs_sample_05",
+  "requestId": "sample-req-05",
+  "utteranceId": "sample-utt-05",
+  "status": "ASK",
+  "ask": {
+    "type": "QUESTION",
+    "text": "며칠에 가세요?",
+    "options": [
+      "오늘",
+      "내일"
+    ]
+  },
+  "say": "며칠에 가세요?"
+}

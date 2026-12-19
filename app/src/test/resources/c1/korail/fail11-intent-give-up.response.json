@@ -1,0 +1,12 @@
+{
+  "sessionId": "gs_8a1f",
+  "requestId": "6f0d2c1e-0004",
+  "utteranceId": "utt_0001",
+  "status": "ASK",
+  "reason": "AI_RETRY_EXHAUSTED",
+  "ask": {
+    "type": "QUESTION",
+    "text": "제가 잘 못 알아들었어요. 다시 한 번 말씀해 주세요"
+  },
+  "say": "다시 한 번 말씀해 주세요"
+}

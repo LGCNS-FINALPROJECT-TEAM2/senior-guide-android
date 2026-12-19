@@ -1,0 +1,20 @@
+{
+  "requestId": "b0000000-0001",
+  "snapshotId": "snap_b001",
+  "status": "ASK",
+  "ask": {
+    "type": "QUESTION",
+    "text": "소스를 골라야 해요. 어떤 소스로 할까요? 많이 팔린 건 랜치예요",
+    "options": [
+      "랜치",
+      "마요네즈"
+    ]
+  },
+  "say": "어떤 소스로 할까요?",
+  "source": "AI",
+  "confidence": 0.85,
+  "timing": {
+    "serverMs": 2300,
+    "aiMs": 2100
+  }
+}

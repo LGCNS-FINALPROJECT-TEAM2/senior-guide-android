@@ -1,0 +1,16 @@
+{
+  "sessionId": "gs_sample_01",
+  "requestId": "sample-req-01",
+  "utteranceId": "sample-utt-01",
+  "status": "ASK",
+  "ask": {
+    "type": "QUESTION",
+    "text": "어떤 앱을 도와드릴까요?",
+    "options": [
+      "코레일톡",
+      "카카오톡",
+      "배달의민족"
+    ]
+  },
+  "say": "어떤 앱을 도와드릴까요?"
+}
