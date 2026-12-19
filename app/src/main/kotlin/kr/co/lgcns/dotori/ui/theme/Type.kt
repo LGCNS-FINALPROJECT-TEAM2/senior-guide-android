@@ -6,7 +6,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 internal val DotoriTypography = Typography(
-    displaySmall = TextStyle(fontSize = 40.sp, lineHeight = 52.sp, fontWeight = FontWeight.Bold),
-    bodyLarge = TextStyle(fontSize = 22.sp, lineHeight = 34.sp),
-    bodyMedium = TextStyle(fontSize = 18.sp, lineHeight = 26.sp),
+    headlineMedium = TextStyle(fontSize = 28.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold),
+    bodyLarge = TextStyle(fontSize = 20.sp, lineHeight = 32.sp),
+    bodySmall = TextStyle(fontSize = 18.sp, lineHeight = 26.sp),
 )

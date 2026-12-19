@@ -8,15 +8,16 @@ import kr.co.lgcns.dotori.ui.theme.DotoriTypography
 import kr.co.lgcns.dotori.ui.theme.Forest
 import kr.co.lgcns.dotori.ui.theme.Ink
 import kr.co.lgcns.dotori.ui.theme.Moss
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeReadabilityTest {
     @Test
-    fun textSizesMeetHomeMinimums() {
-        assertTrue(DotoriTypography.displaySmall.fontSize >= 24.sp)
-        assertTrue(DotoriTypography.bodyLarge.fontSize >= 18.sp)
-        assertTrue(DotoriTypography.bodyMedium.fontSize >= 18.sp)
+    fun homeUsesLargeTitleDefaultBodyAndSupportingTextSizes() {
+        assertEquals(28.sp, DotoriTypography.headlineMedium.fontSize)
+        assertEquals(20.sp, DotoriTypography.bodyLarge.fontSize)
+        assertEquals(18.sp, DotoriTypography.bodySmall.fontSize)
     }
 
     @Test
