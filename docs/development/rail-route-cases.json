@@ -1,0 +1,24 @@
+{
+  "source": {
+    "schema_version": "c3/0.4.0",
+    "map_version": 4,
+    "feature": "book_ticket",
+    "commit": "fad839148cd5110671b1487c2fea17bec1386712"
+  },
+  "routes": [
+    {"scenario":"departure","screen":"K1_MAIN","expected":{"edge":"e02-departure","action":"TAP","next":"K2_STATION"}},
+    {"scenario":"departure","screen":"K2_STATION","expected":{"edge":"e03-pick-departure","action":"PICK_BY_USER","next":"K1_MAIN"}},
+    {"scenario":"arrival","screen":"K1_MAIN","expected":{"edge":"e03b-arrival","action":"TAP","next":"K2_STATION"}},
+    {"scenario":"arrival_visible","screen":"K2_STATION","expected":{"edge":"e03c-pick-arrival","action":"TAP","next":"K1_MAIN"}},
+    {"scenario":"arrival_offscreen","screen":"K2_STATION","expected":{"edge":"e03d-scroll-station","action":"SCROLL","next":"K2_STATION"}},
+    {"scenario":"unregistered","screen":"MOCK_UNKNOWN","expected":{"edge":null,"action":"SERVER","next":null}}
+  ],
+  "loginCases": [
+    {"loginRequired":true,"loginState":"LOGGED_IN","expected":"CONTINUE"},
+    {"loginRequired":true,"loginState":"LOGGED_OUT","expected":"SHOW_314"},
+    {"loginRequired":true,"loginState":"UNKNOWN","expected":"CONTINUE"},
+    {"loginRequired":false,"loginState":"LOGGED_IN","expected":"CONTINUE"},
+    {"loginRequired":false,"loginState":"LOGGED_OUT","expected":"CONTINUE"},
+    {"loginRequired":false,"loginState":"UNKNOWN","expected":"CONTINUE"}
+  ]
+}

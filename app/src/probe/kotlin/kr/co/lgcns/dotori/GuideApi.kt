@@ -97,10 +97,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
 
     // C1 requires a nonempty lookup ID even when the server creates a session from goal.
     fun startRailGoal(frame: JsonObject) = next(id(), frame).apply {
-        add("goal", JsonObject().apply {
-            addProperty("task", "book_ticket")
-            add("slots", JsonObject().apply { addProperty("arrival", "부산") })
-        })
+        add("goal", fixedRailGoal())
     }
 
     fun end(reply: Reply) = JsonObject().apply {
@@ -113,13 +110,20 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
     }
 
     // C1 0.11.0: poll the same AI job, with a fresh request ID on every WAIT.
-    suspend fun run(route: String, initial: JsonObject, progress: (Reply) -> Unit): Reply {
+    suspend fun run(
+        route: String,
+        initial: JsonObject,
+        audit: RailAudit? = null,
+        progress: (Reply) -> Unit,
+    ): Reply {
         val body = initial.deepCopy()
         var polls = 0
         var waited = 0L
         while (true) {
             body.addProperty("requestId", id())
-            val r = post(route, body.deepCopy())
+            val outgoing = body.deepCopy()
+            if (route == "next") verifyNext(outgoing, audit)
+            val r = post(route, outgoing)
             val status = requireNotNull(r.str("status"))
             val sid = requireNotNull(r.str("sessionId") ?: body.str("sessionId"))
             if (route == "next" && body.has("goal")) {
