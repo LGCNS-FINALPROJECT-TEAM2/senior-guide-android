@@ -44,15 +44,15 @@
 | 모듈 · 패키지 | 입력 | 책임과 출력 | 경계 및 최소 검증 |
 |---|---|---|---|
 | M13 Guide API Client · `data.remote` | M04를 통과한 요청, M03 식별자, 계정 인증 정보 | C1 요청을 보내고 응답·대기·만료·취소·장애를 구분한다. M03·M06의 검증을 거쳐 M01에 전달한다. | 응답으로 직접 화면을 그리지 않는다. 전송 본문, 늦은 응답, 시간 초과와 사용자 취소의 차이를 확인한다. |
-| M14 Route Repository · `data.route` | 목표, 현재 화면, 대상 앱 패키지·버전, 개인 이력, C3 사본 | 호환되는 다음 행동 후보를 M06에 주거나 경로 없음·버전 불일치를 M01에 알린다. 개인 이력과 공용 지도를 분리한다. | 완료 기록만으로 경로를 만들지 않는다. 대상 앱 업데이트 뒤 옛 지도가 재사용되지 않는지 시험한다. |
-| M15 Checkpoint / Recovery · `data.recovery` | 중단 시각과 사유, 최소 목표·단계 정보, 현재 앱·세션·화면, 사용자 의사 | [화면 504](https://team-workspace-phi.vercel.app/issues/TEAM-709)에서 중단 후 7일 이내에만 이어 하기를 제안하도록 M01에 알린다. 복귀 시 M03·M04를 다시 거쳐 재판단·폐기 결과를 M01에 알린다. | 제안 기간과 서버 세션 유효시간(마지막 요청 후 30분), 기록 삭제 조건을 따로 판단한다. 만료·손상된 자료를 버린다. 잠깐 이탈과 프로세스 종료를 구분하고 과거 표시나 확인을 자동 재생하지 않는다. |
+| M14 Route Repository · `data.route` | 목표, 현재 화면, 대상 앱 패키지·버전, 개인 이력, C3 사본 | 호환되는 일반 행동 후보는 M06에, 사용자 확인이 필요한 후보는 M01에 전달한다. 경로 없음·버전 불일치도 M01에 알린다. 개인 이력과 공용 지도를 분리한다. | 완료 기록만으로 경로를 만들지 않는다. 대상 앱 업데이트 뒤 옛 지도가 재사용되지 않는지 시험한다. |
+| M15 Checkpoint / Recovery · `data.recovery` | 중단 시각과 사유, 최소 목표·단계 정보, 현재 앱·세션·화면, 사용자 의사 | [홈 109와 화면 504](https://team-workspace-phi.vercel.app/issues/TEAM-266)에서 중단 후 7일 이내에만 이어 하기를 제안하도록 M01에 알린다. 복귀 시 M03·M04를 다시 거쳐 재판단·폐기 결과를 M01에 알린다. | 제안 기간과 서버 세션 유효시간(마지막 요청 후 30분), 기록 삭제 조건을 따로 판단한다. 만료·손상된 자료를 버린다. 잠깐 이탈과 프로세스 종료를 구분하고 과거 표시나 확인을 자동 재생하지 않는다. |
 | M16 Outbox · `data.outbox` | 재전송 허용 기록, 중복 방지 키, 만료와 동의 상태 | 대기 기록이 있을 때만 전송을 예약한다. 성공·재시도·폐기를 기록하고 동의 철회와 삭제를 반영한다. | 실시간 안내 요청을 적재하지 않는다. 응답 유실 뒤 중복 접수, 전송 중 삭제와 재시작을 시험한다. |
 
 관련 기능은 APP-08·09·11이다. [APP-11-02 커넥톰 사본](https://team-workspace-phi.vercel.app/issues/TEAM-343)과 [APP-08-10 결과·종료](https://team-workspace-phi.vercel.app/issues/TEAM-368)를 참고한다. 초안에서 `guideFeedback`은 응답을 기다리거나 네트워크 실패로 재전송하지 않는다. `guideEnd`는 응답 유실 시 한 번 재호출하며 로컬 단계 수를 함께 알린다. `traces`의 같은 `traceId` 중복 방지와 개별 실시간 요청의 재시도는 분리한다. 저장 PoC의 `learning_summary`를 전송 대상으로 그대로 확정하지 않는다.
 
 ## 계약을 구현할 때
 
-12월 19일에 [워크스페이스 D-16](https://team-workspace-phi.vercel.app/outputs/design/interface?doc=D-16)과 백엔드 저장소의 실제 파일을 비교했다. [#10](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/10)은 병합됐다. #4에는 통신 구현이 없다. 연동 담당자는 [병합된 코드](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/tree/f51f0a86db055165499567329519f6309c395d82/contracts)를 기준으로 시작하고 [#30의 변경안](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/30)은 서버 반영 여부를 확인한 뒤 적용한다. 아래 버전은 각 파일의 `version` 값이다.
+12월 19일에 [워크스페이스 D-16](https://team-workspace-phi.vercel.app/outputs/design/interface?doc=D-16)과 백엔드 저장소의 실제 파일을 비교했다. [#10](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/10)은 병합됐다. #4에는 통신 구현이 없다. 아래 표는 당시의 비교 기록이다. 연동할 때는 해당 시점의 백엔드 main과 실제 시험 서버의 계약 버전을 다시 확인한다. 12월 19일에는 [병합된 코드](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/tree/f51f0a86db055165499567329519f6309c395d82/contracts)를 기준으로 삼았다. [#30의 변경안](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/30)은 서버 반영 여부를 확인한 뒤 적용한다. 아래 버전은 각 파일의 `version` 값이다.
 
 | 계약과 담당 범위 | D-16 표 | main f51f0a8 | #30 977cac6 (미병합) |
 |---|---|---|---|
@@ -62,6 +62,10 @@
 | C4 공통 정책 (상태·보호·시간 제한) | 0.1.0 | [0.2.3](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/f51f0a86db055165499567329519f6309c395d82/contracts/c4-common.yaml) | [0.2.10](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/977cac68a409108150042d684a1e4779ef562f17/contracts/c4-common.yaml) |
 
 ### M03과 M13이 함께 검사할 요청 구분
+
+`guide`가 요청 번호와 재조회 시점을 관리한다. `data.remote`는 전달받은 번호로 검사한 본문을 한 번 전송하고 원래 요청 정보와 함께 결과를 돌려준다. 통신 코드에 별도 대기 반복문을 두지 않는다. 취소하면 예약한 재조회와 진행 중인 통신을 중단한다. 이미 도착한 응답도 표시 직전에 다시 검사한다.
+
+`data.route`는 기기 안의 화면 지도와 목표를 비교해 후보나 판단할 수 없는 이유를 반환한다. M01이 서버 요청 여부를 결정한다. 지도 갱신에 필요한 통신은 M13을 통해 처리한다. 앱별 화면 키와 경로는 지도에 두고 공통 엔진에 시험용 화면 번호나 고정 목표를 넣지 않는다.
 
 | 상황 | `requestId` | `snapshotId`와 처리 |
 |---|---|---|
