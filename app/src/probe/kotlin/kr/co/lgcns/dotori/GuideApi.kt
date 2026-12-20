@@ -2,7 +2,9 @@ package kr.co.lgcns.dotori
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -110,6 +112,8 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
         while (true) {
             body.addProperty("requestId", id())
             val r = post(route, body.deepCopy())
+            // 취소한 뒤 도착한 답은 화면에 알리거나 다시 묻는 데 쓰지 않는다.
+            currentCoroutineContext().ensureActive()
             val status = requireNotNull(r.str("status"))
             val sid = requireNotNull(r.str("sessionId") ?: body.str("sessionId"))
             if (route == "next" && body.has("goal")) {
