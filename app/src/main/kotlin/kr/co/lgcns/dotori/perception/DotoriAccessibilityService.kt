@@ -4,14 +4,17 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import kr.co.lgcns.dotori.DotoriApplication
+import kr.co.lgcns.dotori.perception.privacy.SafeRailReader
 
-/** Connection only. Screen reading is gated by the privacy work in 3.3.1.2. */
+/** No passive collection on accessibility events. */
 internal class DotoriAccessibilityService : AccessibilityService() {
     private val app get() = application as DotoriApplication
 
+    private val reader = SafeRailReader(this) { app.connected && app.activeSource != null }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
-        app.serviceChanged(true)
+        app.serviceChanged(true, reader::readHome)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit

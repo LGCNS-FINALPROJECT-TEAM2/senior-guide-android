@@ -29,7 +29,8 @@ internal fun bearer(raw: String): String? = raw.trim().replace(Regex("(?i)^Beare
 internal class GuideTransport(private val connection: () -> Connection?) {
     // No default server, stored credential or automatic retry.
     fun newCall(route: String, body: RequestBody): Call? =
-        connection()?.let { client.newCall(it.request(route, body)) }
+        // Screen requests need a typed, validated snapshot (3.5.2.3). Reject raw bodies here.
+        if (route == "next") null else connection()?.let { client.newCall(it.request(route, body)) }
 
     class Connection private constructor(private val base: String, private val token: String) {
         companion object {

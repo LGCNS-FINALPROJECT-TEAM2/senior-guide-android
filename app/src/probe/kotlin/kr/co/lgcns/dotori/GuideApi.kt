@@ -15,7 +15,7 @@ import kr.co.lgcns.dotori.data.remote.GuideTransport
 import kotlin.coroutines.resumeWithException
 
 private fun id() = UUID.randomUUID().toString()
-internal const val RAIL = "com.korail.talk"
+internal const val RAIL = kr.co.lgcns.dotori.perception.privacy.PrivacyGuard.RAIL
 internal val sample by lazy {
     val file = checkNotNull(GuideApi::class.java.getResourceAsStream("/korail-p0.json"))
     file.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
@@ -70,7 +70,8 @@ internal data class Reply(
 )
 
 internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonObject) {
-    fun intent(session: String, text: String, button: Boolean = false, voice: Boolean = false) = JsonObject().apply {
+    fun intent(session: String, text: String, button: Boolean = false, voice: Boolean = false,
+               railInstalled: Boolean = false) = JsonObject().apply {
         require(text.isNotBlank() && text.length <= 500)
         addProperty("sessionId", session.ifEmpty { null })
         addProperty("utteranceId", id())
@@ -78,7 +79,9 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             addProperty("type", when { button -> "BUTTON"; voice -> "VOICE"; else -> "TEXT" })
             addProperty(if (button) "value" else "text", text)
         })
-        if (session.isEmpty()) add("installedApps", com.google.gson.JsonArray().apply { add(RAIL) })
+        if (session.isEmpty()) add("installedApps", com.google.gson.JsonArray().apply {
+            if (railInstalled) add(RAIL)
+        })
     }
 
     fun next(session: String, frame: JsonObject = sample) = frame.deepCopy().apply {
@@ -106,16 +109,31 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
         route: String,
         initial: JsonObject,
         audit: RailAudit? = null,
+        diagnostics: ProbeDiagnostics? = null,
         progress: (Reply) -> Unit,
     ): Reply {
         val body = initial.deepCopy()
         var polls = 0
         var waited = 0L
+        var previousRequest: String? = null
+        var expectedSession: String? = null
+        val key = if (route == "next") "snapshotId" else "utteranceId"
+        val originalKey = body.str(key)
         while (true) {
             body.addProperty("requestId", id())
             val outgoing = body.deepCopy()
-            if (route == "next") verifyNext(outgoing, audit)
             currentCoroutineContext().ensureActive()
+            if (route == "next") verifyNext(outgoing, audit)
+            if (polls > 0) {
+                val matches = outgoing.str("requestId") != previousRequest &&
+                    outgoing.str("sessionId") == expectedSession &&
+                    !originalKey.isNullOrBlank() && outgoing.str(key) == originalKey
+                diagnostics?.retry(matches)
+                if (!matches) throw GuideFailure("재조회 번호 불일치 · 전송 중단")
+            }
+            previousRequest = outgoing.str("requestId")
+            currentCoroutineContext().ensureActive()
+            if (route == "end") diagnostics?.sentEnd()
             val r = post(route, outgoing)
             currentCoroutineContext().ensureActive()
             val status = requireNotNull(r.str("status"))
@@ -138,6 +156,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             val ms = (r.str("retryAfterMs")?.toLongOrNull() ?: 3000L).coerceAtLeast(250L)
             if (++polls > 6 || ms > 30000L - waited) throw GuideFailure("대기 한도에 도달했습니다. 세션을 종료하세요.")
             waited += ms
+            expectedSession = sid
             progress(Reply(sid, "WAIT", "${ms}ms 후 재조회 · $polls/6", reason = r.str("reason")))
             delay(ms)
             body.addProperty("sessionId", sid)

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.google.gson.JsonObject
 import kotlinx.coroutines.*
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
+import kr.co.lgcns.dotori.guide.session.GuideCloseGate
 import java.io.IOException
 
 class GuideActivity : ComponentActivity() {
@@ -87,6 +88,16 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
     var ending by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf("") }
     val sid = reply.session
+    var diagnostics by remember { mutableStateOf(ProbeDiagnostics()) }
+    var closeGate by remember { mutableStateOf(GuideCloseGate()) }
+    var interrupted by remember { mutableStateOf(false) }
+    var mockPair by remember(demo) { mutableStateOf(false) }
+    fun installed() = context.packageManager.getLaunchIntentForPackage(RAIL) != null
+    fun newGuide() {
+        closeGate = GuideCloseGate()
+        diagnostics = ProbeDiagnostics()
+        interrupted = false
+    }
     val busy = job != null
     val unlocked = !busy && sid.isEmpty()
     val url = endpoint(base, if (direct) "/v1/guide/next" else "/v1/guide/intent")
@@ -115,6 +126,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
     fun send(route: String, build: GuideFlow.() -> JsonObject) {
         val api = flow ?: return
         if (job != null) return
+        if (route == "intent" && sid.isEmpty()) newGuide()
         voice.cancelInput()
         voice.silence()
         focus.clearFocus()
@@ -124,7 +136,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
         reply = reply.copy(highlight = null, message = "")
         val task = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val result = api.run(route, api.build()) {
+                val result = api.run(route, api.build(), diagnostics = diagnostics) {
                     reply = it
                     info = "$route · WAIT"
                 }
@@ -153,6 +165,8 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
     // 예약한 재조회와 진행 중인 요청을 멈춘다. 주소, 토큰, 세션은 남겨 세션 종료를 보낼 수 있게 한다.
     fun cancelGuide() {
         val running = job ?: return
+        if (ending || !running.isActive) return
+        diagnostics.cancelled()
         running.cancel()
         job = null
         voice.cancelInput()
@@ -160,12 +174,32 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
         reply = Reply(session = reply.session, status = "CANCELLED")
         info = "안내를 취소했습니다. 서버에 다시 묻지 않습니다."
     }
+    fun interruptGuide() {
+        if (ending || interrupted || reply.session.isBlank()) return
+        closeGate.claim(GuideCloseGate.Event.INTERRUPTED, reply.session)
+        job?.cancel()
+        job = null
+        voice.cancelInput()
+        voice.silence()
+        interrupted = true
+        reply = Reply(session = reply.session, status = "INTERRUPTED")
+        info = "503 · 안내를 멈췄습니다. 닫기 전에는 종료하지 않습니다."
+    }
+    fun closeSession() {
+        val last = reply
+        if (flow == null || !closeGate.claim(GuideCloseGate.Event.CLOSE, last.session)) return
+        job?.cancel()
+        job = null
+        interrupted = false
+        send("end") { end(last) }
+    }
     fun clear() {
         voice.cancelInput()
         voice.silence()
         fromVoice = false
         job?.cancel()
         job = null
+        newGuide()
         token = ""
         reply = Reply()
         info = "기기에서 초기화했습니다. 서버에는 종료를 전송하지 않습니다."
@@ -214,13 +248,21 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                     else "주소만 저장합니다. 시험 계정과 가상 발화를 사용하세요.")
             }
         }
+        Text(diagnostics.summary())
+        if (demo && unlocked) {
+            TextButton(onClick = { mockPair = !mockPair }) {
+                Text(if (mockPair) "실제 설치 조건 보기" else "07 · 모의 두 앱 후보 보기")
+            }
+        }
+        Text(candidateSummary(demo && mockPair, installed()))
         if (info.isNotBlank()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
                     Text(info, style = MaterialTheme.typography.titleMedium)
-                    listOfNotNull(reply.reason, reply.packageName, reply.message).filter { it.isNotBlank() }.forEach { Text(it) }
                 }
             }
+            // User-facing guidance is separate from the count-only diagnostic card.
+            if (reply.message.isNotBlank()) Text(reply.message)
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (busy && !ending) {
@@ -268,7 +310,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                 }
                 Button(onClick = {
                     if (!demo) save(base.trim())
-                    send("intent") { intent(sid, input.trim(), voice = fromVoice) }
+                    send("intent") { intent(sid, input.trim(), voice = fromVoice, railInstalled = installed()) }
                 }, enabled = ready && !voice.listening && input.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                     Text("발화 전송 · intent")
                 }
@@ -292,6 +334,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                     return@Button
                 }
                 focus.clearFocus()
+                if (sid.isEmpty()) newGuide()
                 reply = reply.copy(highlight = null, message = "")
                 ending = false
                 info = "예매 홈 대기 중 · 팝업은 직접 닫아 주세요."
@@ -299,7 +342,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                     try {
                         if (!demo && direct) save(base.trim())
                         context.startActivity(launch)
-                        service.guide(api, if (direct && sid.isEmpty()) null else sid, { result ->
+                        service.guide(api, if (direct && sid.isEmpty()) null else sid, diagnostics, ::cancelGuide, { result ->
                             if (direct) reply = result.copy(highlight = null, message = "")
                         }, voice::speak) { info = it }
                     } catch (e: CancellationException) {
@@ -334,11 +377,13 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
             }
         }
         if (sid.isNotEmpty()) {
-            OutlinedButton(onClick = {
-                job?.cancel()
-                job = null
-                send("end") { end(reply) }
-            }, modifier = Modifier.fillMaxWidth()) { Text("세션 종료 · end") }
+            if (!interrupted && !ending) {
+                TextButton(onClick = ::interruptGuide) { Text("503 · 중단 진입") }
+            }
+            OutlinedButton(onClick = ::closeSession, enabled = !ending,
+                modifier = Modifier.fillMaxWidth()) {
+                Text(if (interrupted) "닫기" else "세션 종료 · end")
+            }
         }
         TextButton(onClick = { clear(); base = ""; save("") }) { Text("요청 중단 및 기기 초기화") }
     }

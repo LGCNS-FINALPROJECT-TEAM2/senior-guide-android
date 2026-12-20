@@ -2,4 +2,5 @@
     <string name="app_name">도토리 안내 P1</string>
     <string name="rail_service">도토리 P1 코레일 안내</string>
     <string name="rail_info">직접 시험을 시작하면 코레일톡 예매 홈의 공개 버튼 종류와 위치를 읽고 안내 대상을 표시합니다. 실제 전송 모드에서는 선택한 시험 서버로 보냅니다. 입력값이나 화면 사진을 보내지 않으며 자동으로 누르지 않습니다.</string>
+    <string name="cancel_rail_wait">안내 취소</string>
 </resources>

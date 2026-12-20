@@ -207,7 +207,7 @@ class GuideApiTest {
             }
         }
         val waits = mutableListOf<Reply>()
-        val job = launch(start = CoroutineStart.UNDISPATCHED) { result = flow.run("next", flow.next("s"), waits::add) }
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { result = flow.run("next", flow.next("s"), progress = waits::add) }
         assertEquals(1, waits.size)
         job.cancel()
         delay(600) // 예약 시간(250ms)이 지나도 다시 묻지 않아야 한다.
@@ -227,7 +227,7 @@ class GuideApiTest {
                 withContext(NonCancellable) { answer.await() }
                 echo(q).apply { addProperty("status", late); addProperty("retryAfterMs", 250) }
             }
-            val job = launch(start = CoroutineStart.UNDISPATCHED) { result = flow.run("next", flow.next("s"), waits::add) }
+            val job = launch(start = CoroutineStart.UNDISPATCHED) { result = flow.run("next", flow.next("s"), progress = waits::add) }
             job.cancel()
             answer.complete(Unit)
             job.join()

@@ -1,6 +1,7 @@
 package kr.co.lgcns.dotori
 
 import android.app.Application
+import kr.co.lgcns.dotori.perception.privacy.RailFrame
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,7 +19,12 @@ internal open class DotoriApplication : Application() {
         private set
     private var complete: (() -> Unit)? = null
 
-    fun serviceChanged(available: Boolean) {
+    private var read: (() -> RailFrame?)? = null
+
+    fun readCurrentHome(): RailFrame? = if (connected && activeSource != null) read?.invoke() else null
+
+    fun serviceChanged(available: Boolean, reader: (() -> RailFrame?)? = null) {
+        read = if (available) reader else null
         connected = available
         if (!available) closeGuide()
     }
