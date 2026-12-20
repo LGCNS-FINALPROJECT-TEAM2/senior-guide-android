@@ -2,7 +2,7 @@ package kr.co.lgcns.dotori
 
 import com.google.gson.JsonParser
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import kr.co.lgcns.dotori.data.remote.internalHealth
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -18,20 +18,8 @@ fun restoredPath(saved: String?): String = when {
     else -> saved
 }
 
-private fun HttpUrl.internalHealth() = pathSegments.filter { it.isNotEmpty() }
-    .zipWithNext().any { (a, b) -> a.equals("actuator", true) && b.equals("health", true) }
-
-fun endpoint(base: String, path: String): HttpUrl? {
-    val host = base.trim().trimEnd('/')
-    val route = path.trim()
-    if (!host.startsWith("https://", ignoreCase = true) || route.startsWith("//") ||
-        "://" in route || '@' in host || (host + route).any { it.isWhitespace() || it in "?#\\%" }
-    ) return null
-    val full = host + "/" + route.removePrefix("/")
-    if (full.split('/').any { it == "." || it == ".." }) return null
-    val parsed = host.toHttpUrlOrNull() ?: return null
-    return full.toHttpUrlOrNull()?.takeIf { it.host == parsed.host && it.port == parsed.port && !it.internalHealth() }
-}
+fun endpoint(base: String, path: String): HttpUrl? =
+    kr.co.lgcns.dotori.data.remote.endpoint(base, path)
 
 // NetworkPoC GuideNet.mapStatus, with routing and redirect diagnostics.
 fun statusLabel(code: Int) = when (code) {
