@@ -43,3 +43,11 @@
 - **PoC 재사용**. [PoC](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-android-poc/tree/6ec9e7867e30abfab38fb9589ec5ce6d554232ff/projects)에서 순수 로직과 회귀 시험을 함께 검토한다. 시연용 앱을 통째로 옮기면 고정 목표와 시험용 설정까지 들어온다. 실제 화면·서버·세션 연결부는 본앱 기준으로 다시 시험한다.
 
 [앱 구조](../architecture/android-overview.md) · [모듈 책임과 계약 쟁점](../architecture/module-responsibilities.md) · [검증 절차](../development/android-setup.md) · [협업 규칙](../development/collaboration.md)
+
+## 12/21 추가: Compose 미리보기 도구는 Debug 빌드에만 넣는다
+
+- 결정: `ui-tooling`을 `debugImplementation`으로 추가한다. `ui-tooling-preview`는 그대로 `implementation`으로 둔다.
+- 이유: `@Preview` 선언만으로는 Android Studio가 미리보기를 그리지 못한다. 실제로 그리는 `ui-tooling`이 있어야 공통 카드와 글자 배율별 화면을 확인할 수 있다.
+- Debug에만 넣는 이유: 미리보기는 개발할 때만 쓰는 도구라 P1 시험 앱(probe)과 배포용(release)에는 넣지 않는다.
+- 버전: Compose BOM이 맞춘다. 버전 목록에 따로 적지 않는다.
+- 관련: PR #14 리뷰, WBS 3.4.1.1
