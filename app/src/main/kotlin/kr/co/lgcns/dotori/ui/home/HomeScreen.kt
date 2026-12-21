@@ -48,7 +48,7 @@ internal fun HomeScreen(state: HomeUiState) {
                     text = stringResource(R.string.app_name),
                     modifier = Modifier.semantics { heading() },
                     color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.headlineMedium,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(16.dp))
@@ -62,7 +62,7 @@ internal fun HomeScreen(state: HomeUiState) {
                 Text(
                     text = stringResource(R.string.debug_version, state.debugVersion),
                     modifier = Modifier.padding(top = 24.dp),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
