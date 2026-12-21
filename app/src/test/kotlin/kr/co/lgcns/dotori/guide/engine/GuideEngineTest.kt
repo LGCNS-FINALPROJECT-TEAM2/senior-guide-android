@@ -114,15 +114,27 @@ class GuideEngineTest {
         val engine = GuideEngine { RouteMap.of("korail", 4, listOf(
             RouteEdge("a", "S1", "g", RouteAction.TAP, "S2"),
             RouteEdge("b", "S2", "g", RouteAction.TAP, "S3", important = false, needsApproval = true),
-            RouteEdge("c", "S3", "g", RouteAction.PICK_BY_USER, "S4", important = false),
-            RouteEdge("d", "S4", "g", RouteAction.INPUT, "S1", important = false),
+            RouteEdge("c", "S3", "g", RouteAction.INPUT, "S4", important = false),
+            RouteEdge("d", "S4", "g", RouteAction.PICK_BY_USER, "S1", important = false),
         )) }
         engine.start("g")
         engine.onScreen("S1")
 
-        assertTrue((engine.onScreen("S2") as GuideCommand.Show).bubble)
-        assertTrue((engine.onScreen("S3") as GuideCommand.Show).bubble)
-        assertTrue((engine.onScreen("S4") as GuideCommand.Show).bubble)
+        assertTrue("승인 단계", (engine.onScreen("S2") as GuideCommand.Show).bubble)
+        assertTrue("직접 입력", (engine.onScreen("S3") as GuideCommand.Show).bubble)
+        assertTrue("직접 고르기", (engine.onScreen("S4") as GuideCommand.Show).bubble)
+    }
+
+    @Test
+    fun scrollFollowsImportant() {
+        val engine = GuideEngine { RouteMap.of("korail", 4, listOf(
+            RouteEdge("a", "S1", "g", RouteAction.TAP, "S2"),
+            RouteEdge("b", "S2", "g", RouteAction.SCROLL, "S1", important = false),
+        )) }
+        engine.start("g")
+        engine.onScreen("S1")
+
+        assertFalse("밀기는 기준에 없어 important를 따른다", (engine.onScreen("S2") as GuideCommand.Show).bubble)
     }
 
     // ---------- 서버 판단 · 손상 지도 ----------

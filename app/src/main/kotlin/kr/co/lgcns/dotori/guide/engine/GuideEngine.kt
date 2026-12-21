@@ -101,9 +101,13 @@ internal class GuideEngine(private val loadMap: () -> RouteMap?) {
     }
 
     /**
-     * 말풍선을 띄울지. important가 false인 일반 누르기만 테두리만 그린다.
-     * 첫 단계, 직접 고르기 · 쓰기 · 밀기, 확인받는 단계는 말풍선을 유지한다(화면 명세 1219).
+     * 말풍선을 띄울지. important가 false면 테두리만 그린다(없으면 true).
+     * - 안내의 첫 단계는 값과 상관없이 말풍선을 띄운다(화면 명세 1219 「안내와 피드백」).
+     * - 승인 단계와 직접 입력(쓰기)은 유지한다(3.5.1.1 완료 기준).
+     * - 직접 고르기도 유지한다(rail-screen-check.md 3번 「직접 선택과 승인 단계는 생략하지 않습니다」).
+     * 밀기는 기준에 없어 important를 그대로 따른다.
      */
     private fun needsBubble(edge: RouteEdge, firstStep: Boolean): Boolean =
-        firstStep || edge.isImportant || edge.needsApproval || edge.action != RouteAction.TAP
+        firstStep || edge.isImportant || edge.needsApproval ||
+            edge.action == RouteAction.INPUT || edge.action == RouteAction.PICK_BY_USER
 }
