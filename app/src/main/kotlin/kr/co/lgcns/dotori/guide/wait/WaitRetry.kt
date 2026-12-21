@@ -84,9 +84,13 @@ class WaitRetry(
         }
     }
 
-    /** 다시 보낸 요청이 통신 오류나 시간 초과로 실패했을 때 보내는 쪽이 부른다. */
-    fun onSendFailed(detail: String) {
-        if (state != State.AWAITING) return
+    /**
+     * 다시 보낸 요청이 통신 오류나 시간 초과로 실패했을 때 보내는 쪽이 부른다.
+     * [requestId]는 실패한 요청의 번호표다. 지금 기다리는 번호표와 다르면 옛날 요청의 실패라서 무시한다.
+     * (A 취소 → B 대기 중 A 실패가 늦게 와도 B는 계속 기다린다)
+     */
+    fun onSendFailed(requestId: String, detail: String) {
+        if (state != State.AWAITING || requestId != awaitedRequestId) return
         clear()
         listener.onProblem(detail)
     }

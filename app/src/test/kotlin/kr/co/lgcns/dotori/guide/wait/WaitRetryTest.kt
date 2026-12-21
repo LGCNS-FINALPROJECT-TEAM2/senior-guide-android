@@ -213,10 +213,53 @@ class WaitRetryTest {
         retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
         timer.fire()
 
-        retry.onSendFailed("10초 안에 답 없음")
+        retry.onSendFailed("r1", "10초 안에 답 없음")
 
         assertEquals(listOf("waiting", "problem"), listener.events)
         assertEquals(WaitRetry.State.IDLE, retry.state)
+    }
+
+    @Test
+    fun lateFailureOfCancelledRequestKeepsNewRequest() {
+        val retry = retry("a1", "b1")
+        // A 요청: 재조회를 보내고 답을 기다리다 취소
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+        timer.fire()
+        retry.cancel()
+        // B 요청: 새로 재조회를 보내고 답을 기다림
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+        timer.fire()
+
+        // 취소한 A의 실패 알림이 늦게 도착
+        retry.onSendFailed("a1", "10초 안에 답 없음")
+
+        assertEquals(WaitRetry.State.AWAITING, retry.state)
+        assertEquals(listOf("waiting", "stopped", "waiting"), listener.events)
+
+        // B의 정상 응답은 그대로 처리
+        retry.onResponse(nextBody("b1", "GUIDE", ""","target":{"idx":3}"""))
+
+        assertEquals(listOf("waiting", "stopped", "waiting", "result"), listener.events)
+        assertTrue(listener.results.single() is GuideAction.Highlight)
+        assertEquals(listOf("a1", "b1"), sender.sent.map { it.requestId })
+        assertEquals(WaitRetry.State.IDLE, retry.state)
+    }
+
+    @Test
+    fun failureWhileCountingIsIgnored() {
+        val retry = retry("a1", "b1")
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+        timer.fire()
+        retry.cancel()
+        // B는 아직 시간을 세는 중(보내기 전)
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+
+        retry.onSendFailed("a1", "10초 안에 답 없음")
+        timer.fire()
+
+        assertEquals(listOf("waiting", "stopped", "waiting"), listener.events)
+        assertEquals(listOf("a1", "b1"), sender.sent.map { it.requestId })
+        assertEquals(WaitRetry.State.AWAITING, retry.state)
     }
 
     // ---------- 취소 후 재호출 없음 ----------
