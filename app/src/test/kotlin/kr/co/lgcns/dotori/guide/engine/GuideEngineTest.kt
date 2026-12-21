@@ -151,6 +151,17 @@ class GuideEngineTest {
     }
 
     @Test
+    fun missingScreenKeyGoesToServerOnce() {
+        engine.start("departure")
+
+        val ask = engine.onScreen("")
+        val repeat = engine.onScreen("")
+
+        assertEquals("화면 키가 비어 있으면 짐작하지 않고 서버 판단", GuideCommand.AskServer(RouteDecision.Reason.UNKNOWN_SCREEN), ask)
+        assertNull(repeat)
+    }
+
+    @Test
     fun damagedMapIsNeverUsed() {
         val damaged = RailRouteCases.edges() + RouteEdge("bad", "K1_MAIN", "date", RouteAction.TAP, "K9_NOWHERE")
         val engine = GuideEngine { RouteMap.of("korail", 4, damaged) }
