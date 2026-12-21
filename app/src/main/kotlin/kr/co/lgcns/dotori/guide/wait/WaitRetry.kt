@@ -54,19 +54,24 @@ class WaitRetry(
         schedule(wait.retryAfterMs)
     }
 
-    /** 다시 물은 요청의 답이 오면 보내는 쪽이 부른다. */
-    fun onResponse(response: InterpretedResponse) {
-        // 다시 묻고 답을 기다리는 중이 아니면 늦게 온 답이다.
-        if (state != State.AWAITING) return
-        // 읽지 못한 답은 번호표도 없다. 기다리는 요청이 하나뿐이니 멈추고 알린다.
+    /**
+     * 다시 물은 요청의 답이 오면 보내는 쪽이 부른다.
+     * [requestId]는 보낼 때 쓴 번호표다([RetryRequest.requestId]). 응답을 읽지 못하면 응답 안의 번호표가 없으므로
+     * 이 번호로 어느 요청의 답인지 구분한다. 지금 기다리는 번호표와 다르면 옛날 요청의 답이라서 무시한다.
+     * (A 취소 → B 대기 중 A의 읽지 못한 답이 늦게 와도 B는 계속 기다린다)
+     */
+    fun onResponse(requestId: String, response: InterpretedResponse) {
+        // 다시 묻고 답을 기다리는 중이 아니거나 지금 기다리는 요청이 아니면 늦게 온 답이다.
+        if (state != State.AWAITING || requestId != awaitedRequestId) return
+        // 지금 요청의 답인데 읽지 못했다. 응답 안에 번호표가 없으니 멈추고 알린다.
         val unreadable = response.action as? GuideAction.Reject
         if (unreadable != null && response.requestId == null) {
             clear()
             listener.onProblem(unreadable.detail)
             return
         }
-        // 번호표가 다르면 옛날 요청의 답이다.
-        if (response.requestId != awaitedRequestId || response.key != key) return
+        // 응답에 적힌 번호표나 화면 번호가 다르면 버린다.
+        if (response.requestId != requestId || response.key != key) return
 
         when (val action = response.action) {
             is GuideAction.Wait -> {
