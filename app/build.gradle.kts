@@ -20,6 +20,11 @@ android {
         debug {
             applicationIdSuffix = ".debug"
         }
+        create("probe") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".probe"
+            matchingFallbacks += "debug"
+        }
     }
 
     buildFeatures {
@@ -30,6 +35,12 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType("probe")) { variant ->
+        variant.hostTests[com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
     }
 }
 
@@ -44,4 +55,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     testImplementation(libs.junit)
+    add("probeImplementation", libs.okhttp)
+    add("testProbeImplementation", libs.mockwebserver)
 }
