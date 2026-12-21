@@ -1,0 +1,130 @@
+package kr.co.lgcns.dotori
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.*
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class GuideApiTest {
+    private val token = "test.only.fake"
+
+    @Test fun protectCredentials() {
+        assertNull(bearer("bad"))
+        assertNull(bearer("a.b.c\nX: bad"))
+        val api = GuideApi("http://example.org", token)
+        assertThrows(IllegalArgumentException::class.java) { api.request("intent", JsonObject()) }
+        val secure = GuideApi("https://example.org/gw/", "Bearer $token")
+        val req = secure.request("intent", JsonObject())
+        assertEquals("https://example.org/gw/v1/guide/intent", req.url.toString())
+        assertEquals("Bearer $token", req.header("Authorization"))
+    }
+
+    @Test fun roundTripAndWait() = runBlocking {
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val q = JsonParser.parseString(request.body.clone().readUtf8()).asJsonObject
+                    val response = echo(q)
+                    when {
+                        request.path!!.endsWith("end") -> response.addProperty("status", "DONE")
+                        q.has("snapshotId") && q.str("stuck") == "WAITING" -> {
+                            response.remove("sessionId")
+                            response.addProperty("status", "GUIDE")
+                            response.add("target", JsonObject().apply { addProperty("idx", 3) })
+                        }
+                        q.has("snapshotId") || q["sessionId"].isJsonNull -> {
+                            response.addProperty("status", "WAIT")
+                            response.addProperty("retryAfterMs", 250)
+                        }
+                        q.str("stuck") == "WAITING" -> {
+                            response.addProperty("status", "ASK")
+                            response.add("ask", JsonParser.parseString("""{"text":"맞나요?","options":["YES","NO"]}"""))
+                        }
+                        else -> response.addProperty("status", "OPEN_APP")
+                    }
+                    return MockResponse().setBody(response.toString())
+                }
+            }
+            server.start()
+            val client = OkHttpClient.Builder().addInterceptor {
+                val req = it.request()
+                it.proceed(req.newBuilder().url(server.url(req.url.encodedPath)).build())
+            }.build()
+            val flow = GuideFlow(GuideApi("https://example.org", token, client)::post)
+            val sent = mutableListOf<JsonObject>()
+            val waits = mutableListOf<String>()
+            val run: suspend (String, JsonObject) -> Reply = { route, body ->
+                flow.run(route, body) { waits.add(it.status) }
+            }
+            val ask = run("intent", flow.intent("", "대전"))
+            assertEquals(listOf("YES","NO"), ask.options)
+            val open = run("intent", flow.intent(ask.session, "YES", true))
+            assertEquals("OPEN_APP", open.status)
+            val guide = run("next", flow.next(open.session))
+            assertEquals(3, guide.highlight)
+            assertEquals("", run("end", flow.end(guide)).session)
+            assertEquals(listOf("WAIT", "WAIT"), waits)
+            assertEquals(6, server.requestCount)
+            for (route in listOf("intent","intent","intent","next","next","end")) {
+                val req = server.takeRequest()
+                assertEquals("POST", req.method)
+                assertEquals("/v1/guide/$route", req.path)
+                assertEquals("Bearer $token", req.getHeader("Authorization"))
+                sent.add(JsonParser.parseString(req.body.readUtf8()).asJsonObject)
+            }
+            assertEquals(6, sent.map { it.str("requestId") }.distinct().size)
+            assertTrue(sent.first()["sessionId"].isJsonNull)
+            assertTrue(sent.drop(1).all { it.str("sessionId") == "s" })
+            assertFalse(sent[1].has("input"))
+            assertEquals(sent[0].str("utteranceId"), sent[1].str("utteranceId"))
+            assertNotEquals(sent[1].str("utteranceId"), sent[2].str("utteranceId"))
+            assertEquals(sent[3].str("snapshotId"), sent[4].str("snapshotId"))
+            assertEquals("USER_STOP", sent.last().str("endType"))
+        }
+    }
+
+    private fun echo(q: JsonObject) = JsonObject().apply {
+        addProperty("sessionId", "s")
+        for (key in listOf("requestId","snapshotId","utteranceId")) if (q.has(key)) add(key,q[key])
+    }
+
+    @Test fun rejectStaleOrUnknownTargets() {
+        for ((key,value) in listOf("requestId" to "old","snapshotId" to "old","sessionId" to "other",
+            "status" to "UNKNOWN","idx" to "70","idx" to "0")) {
+            val flow = GuideFlow { _, q -> echo(q).apply {
+                addProperty("status","GUIDE")
+                if (key == "idx") add("target", JsonObject().apply { addProperty("idx",value.toInt()) })
+                else addProperty(key,value)
+            }}
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { flow.run("next",flow.next("s")) {} } }
+        }
+    }
+
+    @Test fun cancelDuringWait() = runBlocking {
+        var count = 0
+        val flow = GuideFlow { _, q -> count++; echo(q).apply { addProperty("status","WAIT") } }
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { flow.run("intent",flow.intent("", "시험")) {} }
+        job.cancelAndJoin()
+        assertEquals(1,count)
+    }
+
+    @Test fun neverEchoErrorsOrFollowRedirect() {
+        MockWebServer().use { server ->
+            server.start()
+            val client = OkHttpClient.Builder().followRedirects(false).addInterceptor {
+                it.proceed(it.request().newBuilder().url(server.url("/")).build())
+            }.build()
+            val api = GuideApi("https://example.org",token,client)
+            for (code in listOf(401,302,503)) {
+                server.enqueue(MockResponse().setResponseCode(code).setHeader("Location","/other").setBody(token))
+                val error = assertThrows(GuideFailure::class.java) { runBlocking { api.post("intent",JsonObject()) } }
+                assertTrue(error.detail.contains(code.toString()))
+                assertFalse(error.detail.contains(token))
+            }
+            assertEquals(3,server.requestCount)
+        }
+    }
+}

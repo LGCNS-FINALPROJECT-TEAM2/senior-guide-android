@@ -25,8 +25,8 @@ class ProbeActivity : ComponentActivity() {
         setContent {
             DotoriTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    var base by remember { mutableStateOf(prefs.getString("base", "").orEmpty()) }
-                    var path by remember { mutableStateOf(prefs.getString("path", "/actuator/health").orEmpty()) }
+                    var base by remember { mutableStateOf(prefs.getString("base", intent.getStringExtra("host")).orEmpty()) }
+                    var path by remember { mutableStateOf(restoredPath(prefs.getString("path", null))) }
                     var result by remember { mutableStateOf("") }
                     var active by remember { mutableStateOf<okhttp3.Call?>(null) }
                     val focus = LocalFocusManager.current
@@ -46,13 +46,13 @@ class ProbeActivity : ComponentActivity() {
                     ) {
                         Text("도토리  /  통합 시험", color = MaterialTheme.colorScheme.primary)
                         Text("홈서버 연결", style = MaterialTheme.typography.headlineMedium)
-                        Text("주소와 경로는 요청 시 이 기기에 저장됩니다. 테스트 서버만 사용하세요.")
+                        Text("서버 상태는 /v1/health로 확인합니다. 토큰 없이 요청하며 주소와 경로만 저장합니다.")
                         OutlinedTextField(base, { base = it; result = "" }, Modifier.fillMaxWidth(),
                             enabled = idle, singleLine = true, label = { Text("HTTPS 기본 주소") },
                             placeholder = { Text("https://example.org/guide") })
                         OutlinedTextField(path, { path = it; result = "" }, Modifier.fillMaxWidth(),
                             enabled = idle, singleLine = true, label = { Text("GET 요청 경로") })
-                        Text(url?.let { "GET  $it" } ?: "HTTPS 주소를 입력하세요. 계정 정보와 쿼리 문자열은 제외하세요.")
+                        Text(url?.let { "GET  $it" } ?: "HTTPS 기본 주소와 외부 공개 경로를 확인하세요.")
                         Button(
                             onClick = {
                                 if (url != null) {
@@ -72,7 +72,7 @@ class ProbeActivity : ComponentActivity() {
                         TextButton(enabled = idle, onClick = {
                             prefs.edit().clear().apply()
                             base = ""
-                            path = "/actuator/health"
+                            path = HEALTH_PATH
                             result = ""
                         }) { Text("저장한 주소와 결과 지우기") }
                     }
