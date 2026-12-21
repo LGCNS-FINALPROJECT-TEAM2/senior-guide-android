@@ -14,7 +14,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        app.serviceChanged(true, reader::readHome)
+        app.serviceChanged(true, reader::readHome, reader::readTargets)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit

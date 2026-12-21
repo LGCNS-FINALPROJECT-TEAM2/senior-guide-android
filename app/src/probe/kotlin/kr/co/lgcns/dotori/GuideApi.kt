@@ -123,7 +123,9 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             body.addProperty("requestId", id())
             val outgoing = body.deepCopy()
             currentCoroutineContext().ensureActive()
-            if (route == "next") verifyNext(outgoing, audit)
+            if (route == "next") {
+                if (audit != null) audit.evidence.check(outgoing, audit) else verifyNext(outgoing, null)
+            }
             if (polls > 0) {
                 val matches = outgoing.str("requestId") != previousRequest &&
                     outgoing.str("sessionId") == expectedSession &&
@@ -148,6 +150,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
                 require(status == "DONE" && r.str("sessionId") == sid)
                 return Reply(status = "DONE", message = r.str("say") ?: "세션 종료 완료")
             }
+            if (route == "next") audit?.evidence?.compare(outgoing, r)
             require(body.str("requestId") == r.str("requestId"))
             if (route == "intent") {
                 require(r.str("sessionId") == sid && body.str("utteranceId") == r.str("utteranceId"))
