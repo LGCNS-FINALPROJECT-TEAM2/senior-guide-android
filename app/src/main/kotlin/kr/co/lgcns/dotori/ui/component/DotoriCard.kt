@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -23,6 +24,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
@@ -41,8 +43,8 @@ enum class Choice { Primary, Secondary }
  * 공통 카드. 제목(24sp)과 본문(20sp), 아래쪽 버튼 영역으로 이뤄진다.
  * 204 확인, 206 앱 열기, 313 예매 확인, 배민 카드가 같은 틀을 쓴다. 색과 모서리는 [DotoriTokens]의 임시값이다.
  *
- * [maxHeight]를 주면 카드가 그 높이를 넘지 않게 본문만 카드 안에서 스크롤한다(공통 규칙 14, 3.4.1.2). 제목과 버튼은 늘 다 보인다.
- * 본문은 줄 단위로 잘리고 최소 한 줄은 보인다. 그 한 줄 때문에 상한을 넘으면 카드가 한 줄만큼 커진다(명세 확인 필요).
+ * [maxHeight]를 주면 카드가 그 높이를 넘지 않게 본문만 카드 안에서 스크롤한다(공통 규칙 14, 화면 명세 6-1, 3.4.1.2).
+ * 제목과 버튼은 상한을 넘어도 줄이지 않는다(12/22 해원님 확인). 본문은 줄 단위로 잘리고 최소 한 줄은 보인다.
  * 제목은 단어 단위로 줄을 바꾼다(「맞으세 / 요?」처럼 단어 중간에서 끊지 않게, Android 13 이상).
  * [leading]은 제목 왼쪽에 둘 그림이다(공통 규칙: 왼쪽 위 마스코트 40dp, 앱 열기 카드는 앱 아이콘 56dp).
  */
@@ -131,7 +133,8 @@ fun DotoriCard(
 
 /**
  * 두 가지 선택 버튼(예: 「수정하기」 · 「네, 맞아요」). 두 버튼 모두 높이 72dp, 사이 20dp다.
- * 글자가 버튼 한 줄에 들어가지 않으면(폰 글자를 키운 경우 등) 위아래로 놓고 사이를 12dp로 줄인다.
+ * 기본은 한 줄에 나란히 둔다. 「코레일+ 열기」처럼 긴 글은 버튼 안에서 두 줄까지 쓰고 높이 72dp는 그대로다(화면 명세 4-3).
+ * 폰 글자를 키워 두 줄로도 안 들어가는 버튼이 있을 때만 위아래로 놓고 사이를 12dp로 줄인다(12/22 해원님 확인).
  * 빠르게 여러 번 눌러도 [onChoice]는 한 번만 부른다. 다음 질문으로 바뀌면 [resetKey]를 바꾼다.
  */
 @Composable
@@ -147,6 +150,8 @@ fun ChoiceButtons(
     val shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp)
     val label = TextStyle(fontSize = DotoriTokens.LABEL_LARGE_SP.sp, fontWeight = FontWeight.Bold)
     val choose = { choice: Choice -> if (gate.tryFire()) onChoice(choice) }
+    val measurer = rememberTextMeasurer()
+    val padding = ButtonDefaults.ContentPadding
 
     Layout(
         modifier = modifier.fillMaxWidth(),
@@ -168,11 +173,25 @@ fun ChoiceButtons(
         val stackGap = DotoriTokens.STACKED_BUTTON_GAP_DP.dp.roundToPx()
         val heightPx = minHeight.roundToPx()
         val half = (width - gap) / 2
-        val sideBySide = measurables.all { it.maxIntrinsicWidth(heightPx) <= half }
+        // 버튼 안쪽 여백을 뺀 글자 폭에서 두 글 모두 두 줄 이하이면 나란히 둔다.
+        val sidePadding = padding.calculateLeftPadding(layoutDirection).roundToPx() +
+            padding.calculateRightPadding(layoutDirection).roundToPx()
+        val textWidth = (half - sidePadding).coerceAtLeast(0)
+        val sideBySide = listOf(secondaryLabel, primaryLabel).all { text ->
+            measurer.measure(
+                text = text,
+                style = label,
+                constraints = Constraints(maxWidth = textWidth),
+                layoutDirection = layoutDirection,
+                density = this,
+            ).lineCount <= MAX_LABEL_LINES
+        }
 
         if (sideBySide) {
+            // 한쪽만 두 줄이어도 두 버튼 높이를 맞춘다(최소 72dp).
+            val rowHeight = maxOf(heightPx, measurables.maxOf { it.maxIntrinsicHeight(half) })
             val (secondary, primary) = measurables.map {
-                it.measure(Constraints(minWidth = half, maxWidth = half, minHeight = heightPx))
+                it.measure(Constraints(minWidth = half, maxWidth = half, minHeight = rowHeight))
             }
             val height = maxOf(secondary.height, primary.height)
             layout(width, height) {
@@ -191,6 +210,9 @@ fun ChoiceButtons(
     }
 }
 
+/** 나란히 놓인 버튼 안에서 글이 쓸 수 있는 최대 줄 수(화면 명세 4-3). */
+private const val MAX_LABEL_LINES = 2
+
 @Preview(name = "204 기본", widthDp = 360)
 @Preview(name = "204 폰 글자 200%", widthDp = 360, fontScale = 2f)
 @Composable
@@ -199,5 +221,14 @@ private fun ChoiceCardPreview() {
         DotoriCard(title = "기차표 예매, 맞으세요?", body = "대전 · 내일 17일(목)") {
             ChoiceButtons(secondaryLabel = "수정하기", primaryLabel = "네, 맞아요", onChoice = {})
         }
+    }
+}
+
+@Preview(name = "긴 버튼 글 100% (두 줄, 나란히)", widthDp = 360)
+@Preview(name = "긴 버튼 글 200% (위아래)", widthDp = 360, fontScale = 2f)
+@Composable
+private fun LongLabelPreview() {
+    DotoriTheme {
+        ChoiceButtons(secondaryLabel = "수정하기", primaryLabel = "코레일+ 열기", onChoice = {})
     }
 }
