@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.input.AnswerPrompt
+import kr.co.lgcns.dotori.guide.input.AnswerView
 import kr.co.lgcns.dotori.guide.input.GoalText
 import kr.co.lgcns.dotori.guide.input.TextReason
 import kr.co.lgcns.dotori.ui.component.SingleFire
@@ -151,6 +152,8 @@ internal fun TextInputBar(
  * 짐작해서 고르지 않는다. 사용자가 누른 후보 하나만 한 번 보낸다. 다음 질문([AnswerPrompt.key])이 오면 다시 고를 수 있다.
  * 후보가 없으면 「직접 말하기」와 「글자로 쓰기」를 둔다. 후보가 없는 질문은 사용자가 직접 답해야 해서,
  * 말이 어려운 분도 바로 글자 입력(203)으로 갈 수 있게 한다(12/22 실서버 06 오후 09-A: 후보 없이 직접 입력).
+ * 되묻기 한도에 닿으면([AnswerPrompt.view], 12/22 안건 2-01) 후보가 있으면 후보 버튼만, 없으면 「잘 알아듣지 못했어요」만 보인다.
+ * 그 뒤 안내를 끝내는 일은 부르는 쪽이 한다(서버 연결 #36 · #38과 함께).
  */
 @Composable
 internal fun AnswerCandidates(
@@ -162,29 +165,34 @@ internal fun AnswerCandidates(
 ) {
     val gate = remember(prompt.key) { SingleFire() }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DotoriTokens.STACKED_BUTTON_GAP_DP.dp)) {
+        val view = prompt.view
         Text(
-            text = prompt.question,
+            text = if (view == AnswerView.END) stringResource(R.string.answer_limit_end) else prompt.question,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             style = TextStyle(fontSize = DotoriTokens.TITLE_SP.sp, lineHeight = DotoriTokens.TITLE_LINE_SP.sp, fontWeight = FontWeight.Bold),
         )
-        prompt.options.forEach { option ->
-            OutlinedButton(
-                onClick = { if (gate.tryFire()) onAnswer(option) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp),
-                shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
-            ) { Text(option, style = buttonStyle, textAlign = TextAlign.Center) }
+        if (view != AnswerView.END) {
+            prompt.options.forEach { option ->
+                OutlinedButton(
+                    onClick = { if (gate.tryFire()) onAnswer(option) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp),
+                    shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
+                ) { Text(option, style = buttonStyle, textAlign = TextAlign.Center) }
+            }
         }
-        Button(
-            onClick = { if (gate.tryFire()) onSpeak() },
-            modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.SECONDARY_BUTTON_HEIGHT_DP.dp),
-            shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
-        ) { Text(stringResource(R.string.answer_by_voice), style = buttonStyle) }
-        if (!prompt.hasOptions) {
-            OutlinedButton(
-                onClick = { if (gate.tryFire()) onType() },
+        if (view == AnswerView.NORMAL) {
+            Button(
+                onClick = { if (gate.tryFire()) onSpeak() },
                 modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.SECONDARY_BUTTON_HEIGHT_DP.dp),
                 shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
-            ) { Text(stringResource(R.string.voice_to_text), style = buttonStyle) }
+            ) { Text(stringResource(R.string.answer_by_voice), style = buttonStyle) }
+            if (!prompt.hasOptions) {
+                OutlinedButton(
+                    onClick = { if (gate.tryFire()) onType() },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.SECONDARY_BUTTON_HEIGHT_DP.dp),
+                    shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
+                ) { Text(stringResource(R.string.voice_to_text), style = buttonStyle) }
+            }
         }
     }
 }
@@ -221,6 +229,32 @@ private fun AnswerCandidatesPreview() {
     DotoriTheme {
         AnswerCandidates(
             prompt = AnswerPrompt("preview", "어떤 앱을 도와드릴까요?", listOf("코레일톡", "카카오톡", "배달의민족")),
+            onAnswer = {},
+            onSpeak = {},
+            onType = {},
+        )
+    }
+}
+
+@Preview(name = "한도 도달 · 후보 있음(후보만)", widthDp = 360)
+@Composable
+private fun AnswerLimitPickPreview() {
+    DotoriTheme {
+        AnswerCandidates(
+            prompt = AnswerPrompt("preview-limit", "어떤 앱을 도와드릴까요?", listOf("코레일톡", "배달의민족"), limitReached = true),
+            onAnswer = {},
+            onSpeak = {},
+            onType = {},
+        )
+    }
+}
+
+@Preview(name = "한도 도달 · 후보 없음(잘 알아듣지 못했어요)", widthDp = 360)
+@Composable
+private fun AnswerLimitEndPreview() {
+    DotoriTheme {
+        AnswerCandidates(
+            prompt = AnswerPrompt("preview-end", "어떤 앱을 도와드릴까요?", emptyList(), limitReached = true),
             onAnswer = {},
             onSpeak = {},
             onType = {},
