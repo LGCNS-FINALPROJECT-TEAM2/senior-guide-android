@@ -12,6 +12,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val lightBar = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = lightBar, navigationBarStyle = lightBar)
-        setContent { DotoriApp() }
+        val app = application as DotoriApplication
+        setContent { DotoriApp(app) }
     }
 }

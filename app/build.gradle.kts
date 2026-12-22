@@ -58,7 +58,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
-    add("probeImplementation", libs.okhttp)
+    implementation(libs.okhttp)
     add("probeImplementation", libs.gson)
     add("testProbeImplementation", libs.mockwebserver)
 }

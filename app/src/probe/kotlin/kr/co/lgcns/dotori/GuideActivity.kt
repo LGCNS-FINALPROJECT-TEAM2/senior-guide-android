@@ -63,6 +63,7 @@ class GuideActivity : ComponentActivity() {
 private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit, getTest: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val runtime = (context.applicationContext as DotoriApplication).runtime
     val connected by RailLink.connected
     val focus = LocalFocusManager.current
     val scroll = rememberScrollState()
@@ -97,9 +98,23 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
             else -> null
         }
     }
+    fun startRequest(task: Job) {
+        // Continuing an existing session (including end) is not a second start.
+        if (sid.isNotEmpty()) {
+            job = task
+            task.start()
+            return
+        }
+        val accepted = runtime.dispatch(GuideSource.PROBE) { _, finish ->
+            job = task
+            task.invokeOnCompletion { finish() }
+            task.start()
+        }
+        if (!accepted) task.cancel()
+    }
     fun send(route: String, build: GuideFlow.() -> JsonObject) {
         val api = flow ?: return
-        if (busy) return
+        if (job != null) return
         voice.cancelInput()
         voice.silence()
         focus.clearFocus()
@@ -107,7 +122,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
         ending = route == "end"
         info = "$route · 요청 중"
         reply = reply.copy(highlight = null, message = "")
-        job = scope.launch(start = CoroutineStart.LAZY) {
+        val task = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val result = api.run(route, api.build()) {
                     reply = it
@@ -133,7 +148,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                 if (isActive) job = null
             }
         }
-        job?.start()
+        startRequest(task)
     }
     // 예약한 재조회와 진행 중인 요청을 멈춘다. 주소, 토큰, 세션은 남겨 세션 종료를 보낼 수 있게 한다.
     fun cancelGuide() {
@@ -268,6 +283,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
             }
             Text("코레일톡 예매 홈에서 공개 버튼 이름과 위치만 읽습니다. 입력값과 사진은 제외합니다. 시험 후 이 앱으로 돌아오세요.")
             Button(onClick = {
+                if (job != null) return@Button
                 val service = RailLink.service.get() ?: return@Button
                 val api = flow ?: return@Button
                 val launch = context.packageManager.getLaunchIntentForPackage(RAIL)
@@ -279,7 +295,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                 reply = reply.copy(highlight = null, message = "")
                 ending = false
                 info = "예매 홈 대기 중 · 팝업은 직접 닫아 주세요."
-                job = scope.launch(start = CoroutineStart.LAZY) {
+                val task = scope.launch(start = CoroutineStart.LAZY) {
                     try {
                         if (!demo && direct) save(base.trim())
                         context.startActivity(launch)
@@ -294,7 +310,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                         if (isActive) job = null
                     }
                 }
-                job?.start()
+                startRequest(task)
             }, enabled = connected && ready, modifier = Modifier.fillMaxWidth()) {
                 Text(when {
                     demo -> "실제 코레일톡 · 기기 안에서만 시험"
