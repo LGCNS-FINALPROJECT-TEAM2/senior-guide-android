@@ -28,6 +28,7 @@ class RailService : AccessibilityService() {
     private val wm by lazy { getSystemService(WindowManager::class.java) }
     private var generation = 0L
     private var monitoring = false
+    private var contentChanged = false
     private var overlay: View? = null
 
     override fun onServiceConnected() {
@@ -37,6 +38,7 @@ class RailService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (!monitoring || event.packageName != RAIL) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) contentChanged = true
         if (event.eventType in listOf(AccessibilityEvent.TYPE_VIEW_SCROLLED,
                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_VIEW_CLICKED)) {
             generation++
@@ -63,12 +65,15 @@ class RailService : AccessibilityService() {
         overlay = null
     }
 
-    private fun readHome(): RailFrame? {
+    private fun activeRailRoot(): AccessibilityNodeInfo? {
         if (RailLink.service.get() !== this ||
             getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
             !getSystemService(PowerManager::class.java).isInteractive) return null
-        val root = rootInActiveWindow ?: return null
-        if (root.packageName != RAIL) return null
+        return rootInActiveWindow?.takeIf { it.packageName == RAIL }
+    }
+
+    private fun readHome(): RailFrame? {
+        val root = activeRailRoot() ?: return null
         val found = mutableMapOf<RailControl, List<Int>>()
         var remaining = 600
         fun visit(node: AccessibilityNodeInfo, button: List<Int>?, depth: Int): Boolean {
@@ -119,16 +124,27 @@ class RailService : AccessibilityService() {
                 stable
             } ?: throw GuideFailure("전송하지 않음 · 코레일톡 예매 홈과 접근성 권한을 확인하세요.")
             val stamp = generation
-            fun current() = generation == stamp && readHome() == frame
+            val watch = RailWatch(frame, ::readHome)
+            contentChanged = false
+            // A timer tick or WAIT alone must not traverse the tree again. Recheck the
+            // foreground window every time, and verify the full frame before drawing.
+            fun current(full: Boolean = false): Boolean {
+                if (generation != stamp || activeRailRoot()?.windowId != frame.window) return false
+                val changed = contentChanged
+                contentChanged = false
+                return watch.current(full, changed)
+            }
             val payload = frame.payload(info.versionName.orEmpty(), info.longVersionCode)
+            val audit = RailAudit(frame, info.versionName.orEmpty(), info.longVersionCode) { current() }
             val packet = if (sid == null) flow.startRailGoal(payload) else flow.next(sid, payload)
-            val detail = "실제 화면 · 버튼 ${frame.buttons.size}개"
-            report("$detail · 요청 중")
+            val counts = screenCounts(packet)
+            fun summary() = "실제 화면 · ${counts.summary()} · 요청 중 추가 수집 ${watch.reads}회"
+            report("${summary()} · 요청 중")
             val result = coroutineScope {
                 val task = async {
-                    flow.run("next", packet) {
+                    flow.run("next", packet, audit) {
                         onSession(it)
-                        report("$detail · WAIT · ${it.message}")
+                        report("${summary()} · WAIT · ${it.message}")
                     }.also(onSession)
                 }
                 while (!task.isCompleted) {
@@ -140,10 +156,11 @@ class RailService : AccessibilityService() {
                 }
                 task.await()
             }
-            if (!current()) throw GuideFailure("대상이 변경되어 표시를 중단했습니다.")
+            val detail = summary()
+            if (!current(full = true)) throw GuideFailure("대상이 변경되어 표시를 중단했습니다.")
             val target = frame.buttons.keys.singleOrNull { it.idx == result.highlight }
             if (target == null) {
-                report("$detail · ${result.status} · ${result.message}")
+                report("$detail · ${result.status}")
                 speak(result.message)
                 return
             }
@@ -161,7 +178,7 @@ class RailService : AccessibilityService() {
             report(status)
             repeat(120) {
                 delay(250)
-                if (!current()) {
+                if (!current(full = true)) {
                     report("$status · 화면 변경으로 제거")
                     return
                 }

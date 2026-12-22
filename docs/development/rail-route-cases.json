@@ -1,0 +1,27 @@
+{
+  "source": {
+    "schema_version": "c3/0.4.0",
+    "map_version": 5,
+    "feature": "book_ticket",
+    "file": "ok01-korail-map_v5.json",
+    "status": "draft",
+    "sha256": "21aa2009275b7df4e9e9bde0701ed5565f5263a4d2b1e0c2e14ab70c0510a622",
+    "app_version_range": {"from":"7.1.5","to":null}
+  },
+  "routes": [
+    {"scenario":"departure","screen":"K1_MAIN","expected":{"edge":"e02-departure","action":"TAP","next":"K2_STATION"}},
+    {"scenario":"departure","screen":"K2_STATION","expected":{"edge":"e03-pick-departure","action":"PICK_BY_USER","next":"K1_MAIN"}},
+    {"scenario":"arrival","screen":"K1_MAIN","expected":{"edge":"e03b-arrival","action":"TAP","next":"K2_STATION","important":false}},
+    {"scenario":"arrival_visible","screen":"K2_STATION","expected":{"edge":"e03c-pick-arrival","action":"TAP","next":"K1_MAIN","important":false}},
+    {"scenario":"arrival_offscreen","screen":"K2_STATION","expected":{"edge":"e03d-scroll-station","action":"SCROLL","next":"K2_STATION"}},
+    {"scenario":"unregistered","screen":"MOCK_UNKNOWN","expected":{"edge":null,"action":"SERVER","next":null}}
+  ],
+  "loginCases": [
+    {"loginRequired":true,"loginState":"LOGGED_IN","expected":"CONTINUE"},
+    {"loginRequired":true,"loginState":"LOGGED_OUT","expected":"SHOW_314"},
+    {"loginRequired":true,"loginState":"UNKNOWN","expected":"CONTINUE"},
+    {"loginRequired":false,"loginState":"LOGGED_IN","expected":"CONTINUE"},
+    {"loginRequired":false,"loginState":"LOGGED_OUT","expected":"CONTINUE"},
+    {"loginRequired":false,"loginState":"UNKNOWN","expected":"CONTINUE"}
+  ]
+}
