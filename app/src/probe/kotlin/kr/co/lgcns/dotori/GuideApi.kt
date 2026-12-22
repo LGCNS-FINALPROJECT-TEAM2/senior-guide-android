@@ -121,6 +121,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
         val originalKey = body.str(key)
         while (true) {
             body.addProperty("requestId", id())
+            currentCoroutineContext().ensureActive()
             val outgoing = body.deepCopy()
             currentCoroutineContext().ensureActive()
             if (route == "next") verifyNext(outgoing, audit)
@@ -135,6 +136,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             currentCoroutineContext().ensureActive()
             if (route == "end") diagnostics?.sentEnd()
             val r = post(route, outgoing)
+            // 취소한 뒤 도착한 답은 화면에 알리거나 다시 묻는 데 쓰지 않는다.
             currentCoroutineContext().ensureActive()
             val status = requireNotNull(r.str("status"))
             val sid = requireNotNull(r.str("sessionId") ?: body.str("sessionId"))
