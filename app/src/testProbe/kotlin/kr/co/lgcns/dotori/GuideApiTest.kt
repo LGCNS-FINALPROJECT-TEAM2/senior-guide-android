@@ -35,12 +35,23 @@ class GuideApiTest {
                 addProperty("retryAfterMs", 250)
             }
         }
-        flow.run("intent",flow.intent("", "기차표", voice = true)) {}
+        flow.run("intent",flow.intent("", "기차표", voice = true, installed = GUIDE_APPS)) {}
         assertEquals(2, sent.size)
         assertEquals("WAITING", sent.last().str("stuck"))
         assertFalse(sent.last().has("input"))
+        assertEquals(sent.first()["installedApps"], sent.last()["installedApps"])
         assertEquals(sent.first().str("utteranceId"), sent.last().str("utteranceId"))
         assertNotEquals(sent.first().str("requestId"), sent.last().str("requestId"))
+    }
+
+    @Test fun sendsInstalledAppsWithEveryUtterance() {
+        val flow = GuideFlow { _, req -> req }
+        fun apps(session: String, installed: List<String>?) =
+            flow.intent(session, "배달의민족", button = true, installed = installed).getAsJsonArray("installedApps")?.map { it.asString }
+        assertEquals(listOf("com.korail.talk", "com.sampleapp"), apps("", GUIDE_APPS))
+        assertEquals(listOf("com.sampleapp"), apps("s", listOf("com.sampleapp")))
+        assertEquals(emptyList<String>(), apps("s", emptyList()))
+        assertNull(apps("s", null))
     }
 
     @Test fun protectCredentials() {
