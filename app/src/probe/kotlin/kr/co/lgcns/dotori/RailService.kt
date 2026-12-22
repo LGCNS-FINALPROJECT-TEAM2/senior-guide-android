@@ -15,6 +15,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.*
 import java.lang.ref.WeakReference
+import kr.co.lgcns.dotori.interaction.overlay.Box
+import kr.co.lgcns.dotori.interaction.overlay.HighlightGeometry
+import kr.co.lgcns.dotori.ui.design.DotoriTokens
 
 internal object RailLink {
     val connected = mutableStateOf(false)
@@ -185,14 +188,20 @@ private class RailMark(service: RailService, private val rect: Rect, private val
     override fun onDraw(canvas: Canvas) {
         val origin = IntArray(2)
         getLocationOnScreen(origin)
-        val box = RectF(rect).apply { offset(-origin[0].toFloat(), -origin[1].toFloat()) }
+        val target = RectF(rect).apply { offset(-origin[0].toFloat(), -origin[1].toFloat()) }
+        // 대상보다 사방 10dp 바깥에 6dp 선과 바깥 흰 줄 1dp. 색과 모서리는 임시값(DotoriTokens).
+        val shape = HighlightGeometry.shape(
+            Box(target.left, target.top, target.right, target.bottom), dp, width.toFloat(), height.toFloat())
+        val corner = DotoriTokens.HIGHLIGHT_CORNER_DP * dp
         paint.style = Paint.Style.STROKE
-        paint.color = Color.WHITE
-        paint.strokeWidth = 8 * dp
-        canvas.drawRoundRect(box, 12*dp, 12*dp, paint)
-        paint.color = 0xFFD93D00.toInt()
-        paint.strokeWidth = 5 * dp
-        canvas.drawRoundRect(box, 12*dp, 12*dp, paint)
+        paint.color = DotoriTokens.HIGHLIGHT_OUTER_ARGB.toInt()
+        paint.strokeWidth = shape.outerWidth
+        canvas.drawRoundRect(shape.outer.toRectF(), corner + shape.strokeWidth, corner + shape.strokeWidth, paint)
+        paint.color = DotoriTokens.HIGHLIGHT_ARGB.toInt()
+        paint.strokeWidth = shape.strokeWidth
+        canvas.drawRoundRect(shape.stroke.toRectF(), corner, corner, paint)
+        // 말풍선은 테두리 바깥 기준으로 놓아 테두리와 겹치지 않게 한다.
+        val box = shape.outer.toRectF()
         val pad = 12 * dp
         val w = minOf(width - 4 * pad, 290 * dp).toInt().coerceAtLeast(1)
         val layout = StaticLayout.Builder.obtain(message, 0, message.length, type, w)
@@ -207,3 +216,5 @@ private class RailMark(service: RailService, private val rect: Rect, private val
         layout.draw(canvas)
     }
 }
+
+private fun Box.toRectF() = RectF(left, top, right, bottom)
