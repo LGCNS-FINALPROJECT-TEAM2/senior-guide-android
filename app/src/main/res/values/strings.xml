@@ -25,7 +25,6 @@
     <string name="text_mic">말로 하기</string>
     <string name="goal_sent">「%1$s」라고 전했어요.</string>
     <string name="answer_by_voice">직접 말하기</string>
-<<<<<<< HEAD
     <!-- 204 · 206 시작 카드 (3.4.1.2). 화면 명세 확정본 204 · 206 문구, 학습 안내는 12/22 확정 문구 -->
     <string name="start_confirm_title">%1$s, 맞으세요?</string>
     <string name="start_edit_title">무엇을 바꿀까요?</string>
@@ -35,7 +34,5 @@
     <string name="start_open">%1$s 열기</string>
     <string name="start_learning">이건 아직 익히는 중이에요. 같이 찾아볼게요</string>
     <string name="start_opening">%1$s를 열고 있어요</string>
-=======
     <string name="answer_limit_end">잘 알아듣지 못했어요</string>
->>>>>>> feat/3.2.1.2-voice-text-input
 </resources>
