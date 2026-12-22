@@ -98,7 +98,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
             else -> null
         }
     }
-    fun installedApps() = installedGuideApps { context.packageManager.getLaunchIntentForPackage(it) != null }
+    fun installedApps() = GUIDE_APPS.filter { context.packageManager.getLaunchIntentForPackage(it) != null }
     fun startRequest(task: Job) {
         // Continuing an existing session (including end) is not a second start.
         if (sid.isNotEmpty()) {
