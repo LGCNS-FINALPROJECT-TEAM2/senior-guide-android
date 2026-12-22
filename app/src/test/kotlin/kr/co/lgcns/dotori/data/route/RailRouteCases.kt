@@ -11,12 +11,19 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * 석주가 준비한 코레일톡 표본(docs/development/rail-route-cases.json, 예시 지도 4판)을 읽는다.
- * 모의 입력이라 서버 요청에는 쓰지 않는다. 12/22 실제 지도와 대조하기 전까지 실측으로 세지 않는다.
+ * 코레일톡 경로 표본(docs/development/rail-route-cases.json)을 읽는다.
+ * v5 초안과 대조한 모의 입력이며 실제 기기나 서버 검증 결과와 구분한다.
  */
 internal object RailRouteCases {
 
-    data class RouteCase(val scenario: String, val screen: String, val edge: String?, val action: String, val next: String?) {
+    data class RouteCase(
+        val scenario: String,
+        val screen: String,
+        val edge: String?,
+        val action: String,
+        val next: String?,
+        val important: Boolean?,
+    ) {
         /** 「arrival_visible」 → 목표 arrival, 화면에 보임 */
         val goal: String get() = scenario.substringBefore('_')
         val targetVisible: Boolean?
@@ -48,6 +55,7 @@ internal object RailRouteCases {
                 edge = expected["edge"]?.jsonPrimitive?.contentOrNull,
                 action = expected.getValue("action").jsonPrimitive.content,
                 next = expected["next"]?.jsonPrimitive?.contentOrNull,
+                important = expected["important"]?.jsonPrimitive?.boolean,
             )
         }
     }
@@ -63,10 +71,7 @@ internal object RailRouteCases {
         }
     }
 
-    /**
-     * 표본의 길로 만든 시험용 지도. 도착역 진입(e03b)은 important false로 둔다(rail-screen-check.md 3번).
-     * 나머지는 important를 비워 둔다(없으면 true).
-     */
+    /** 표본의 중요도 값을 그대로 전달한다. 생략한 경우의 기본값은 엔진이 적용한다. */
     fun map(): RouteMap = requireNotNull(RouteMap.of("korail", mapVersion, edges())) { "표본 지도가 손상됨" }
 
     fun edges(): List<RouteEdge> = routes.filter { it.edge != null }.map { case ->
@@ -76,7 +81,7 @@ internal object RailRouteCases {
             goal = case.goal,
             action = RouteAction.valueOf(case.action),
             next = case.next,
-            important = if (case.edge == "e03b-arrival") false else null,
+            important = case.important,
             targetVisible = case.targetVisible,
         )
     }

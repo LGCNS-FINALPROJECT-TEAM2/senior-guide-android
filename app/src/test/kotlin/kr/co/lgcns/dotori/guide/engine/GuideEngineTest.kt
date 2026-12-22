@@ -46,6 +46,8 @@ class GuideEngineTest {
         assertEquals("e03b-arrival", home.edge.id)
         assertEquals("e03d-scroll-station", offscreen.edge.id)
         assertEquals("e03c-pick-arrival", visible.edge.id)
+        assertTrue("첫 단계에서는 중요도와 관계없이 말풍선을 표시한다", home.bubble)
+        assertFalse("두 번째 이후 도착역 선택은 important=false이므로 테두리만 표시한다", visible.bubble)
     }
 
     @Test
