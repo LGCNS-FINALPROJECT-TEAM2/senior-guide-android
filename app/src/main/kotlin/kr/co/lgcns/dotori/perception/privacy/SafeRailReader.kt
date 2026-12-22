@@ -37,14 +37,18 @@ internal class SafeRailReader(private val service: AccessibilityService, private
 
     fun readTargets(): RailTargets? = try { collect() } catch (_: SecurityException) { null }
 
+    // Only the general app needs a screen marker. Never export search text or station names.
+    fun readScreen(): RailTargets? = try { collect(detectStation = true) } catch (_: SecurityException) { null }
+
     private data class Owner(val id: Int, val box: PixelBox, val visible: Boolean, val list: ScrollArea?)
 
     private fun Rect.box() = PixelBox(left, top, right, bottom)
     private fun AccessibilityNodeInfo.box() = Rect().also(::getBoundsInScreen).box()
 
-    private fun collect(): RailTargets? {
+    private fun collect(detectStation: Boolean = false): RailTargets? {
         val root = activeRoot() ?: return null
         val hits = mutableListOf<ButtonHit>()
+        var station = false
         var remaining = 600
         fun visit(node: AccessibilityNodeInfo, button: Owner?, area: ScrollArea?, depth: Int): Boolean {
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return false
@@ -65,6 +69,7 @@ internal class SafeRailReader(private val service: AccessibilityService, private
                 for (value in listOfNotNull(node.text, node.contentDescription)) {
                     val label = value.toString()
                     if (protectedLabel(label)) return false
+                    if (detectStation && owner == null && node.isVisibleToUser && isStationTitle(label)) station = true
                     val control = RailControl.match(label) ?: continue
                     if (owner == null) continue
                     val visible = owner.visible && node.isVisibleToUser &&
@@ -86,7 +91,7 @@ internal class SafeRailReader(private val service: AccessibilityService, private
             .intersect(service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.box())
         val covers = windows.filter { it.layer > active.layer }
             .map { Rect().also(it::getBoundsInScreen).box() }
-        return RailTargets(root.windowId, viewport, hits, covers)
+        return RailTargets(root.windowId, viewport, if (station) emptyList() else hits, covers, station = station)
     }
 }
 

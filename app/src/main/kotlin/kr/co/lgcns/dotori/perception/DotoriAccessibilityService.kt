@@ -2,31 +2,46 @@ package kr.co.lgcns.dotori.perception
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import kr.co.lgcns.dotori.DotoriApplication
 import kr.co.lgcns.dotori.perception.privacy.SafeRailReader
 
-/** No passive collection on accessibility events. */
+/** No screen reads outside an explicit guide session. */
 internal class DotoriAccessibilityService : AccessibilityService() {
     private val app get() = application as DotoriApplication
 
     private val reader = SafeRailReader(this) { app.connected && app.activeSource != null }
+    private val refresh = Handler(Looper.getMainLooper())
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        app.serviceChanged(true, reader::readHome, reader::readTargets)
+        app.serviceChanged(reader)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-    override fun onInterrupt() = app.closeGuide()
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (app.activeSource == null) return
+        refresh.removeCallbacksAndMessages(null)
+        // Never retain the event or inspect its text/source. Other packages only invalidate.
+        val update = app.screenChanged(event?.packageName) ?: return
+        refresh.postDelayed({ update() }, 80L)
+    }
+
+    override fun onInterrupt() {
+        refresh.removeCallbacksAndMessages(null)
+        app.closeGuide()
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        app.serviceChanged(false)
+        refresh.removeCallbacksAndMessages(null)
+        app.serviceChanged(null)
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        app.serviceChanged(false)
+        refresh.removeCallbacksAndMessages(null)
+        app.serviceChanged(null)
         super.onDestroy()
     }
 }
