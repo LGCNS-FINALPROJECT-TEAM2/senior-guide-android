@@ -18,6 +18,22 @@ class RailScreenTrackerTest {
     private val from = C1Target(3)
     private fun update() = checkNotNull(tracker.changed(PrivacyGuard.RAIL))
 
+    @Test fun onlyTheLatestHomePublishesARequestFrame() {
+        val frames = mutableListOf<kr.co.lgcns.dotori.perception.privacy.RailFrame>()
+        fun schedule() = checkNotNull(tracker.changed(PrivacyGuard.RAIL) { frames.add(it) })
+        val stale = schedule()
+        schedule().invoke()
+        stale()
+        assertEquals(1, reads)
+        val frame = frames.single()
+        assertEquals(Position.Highlight(PositionSamples.parent), tracker.resolve(from, frame))
+        input = PositionSamples.screen.copy(station = true)
+        schedule().invoke()
+        assertEquals(RailScreen.STATION, state)
+        assertEquals(1, frames.size)
+        assertEquals(Position.Hold.STALE, tracker.resolve(from, frame))
+    }
+
     @Test fun explicitStartRequired() {
         active = false
         assertNull(tracker.changed(PrivacyGuard.RAIL))

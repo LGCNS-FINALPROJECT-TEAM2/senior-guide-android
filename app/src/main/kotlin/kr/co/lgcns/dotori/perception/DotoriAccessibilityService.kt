@@ -17,11 +17,13 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        app.serviceChanged(reader)
+        app.serviceChanged(reader, this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (app.activeSource == null) return
+        // Adding our own border is not navigation. Unknown windows still invalidate.
+        if (event != null && event.windowId >= 0 && app.isGuideOverlay(event.windowId)) return
         refresh.removeCallbacksAndMessages(null)
         // Never retain the event or inspect its text/source. Other packages only invalidate.
         val update = app.screenChanged(event?.packageName) ?: return

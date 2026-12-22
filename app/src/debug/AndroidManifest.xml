@@ -1,4 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <queries>
+        <package android:name="com.korail.talk" />
+        <package android:name="com.sampleapp" />
+    </queries>
     <application android:name=".DebugGuideConfig" tools:replace="android:name" />
 </manifest>

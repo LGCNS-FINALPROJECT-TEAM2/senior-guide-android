@@ -33,12 +33,15 @@ internal class RailScreenTracker(
         publish(RailScreen.NONE)
     }
 
-    fun changed(packageName: CharSequence?): (() -> Unit)? {
+    fun changed(packageName: CharSequence?, onHome: (RailFrame) -> Unit = {}): (() -> Unit)? {
         clear()
         if (!active() || packageName?.toString() != PrivacyGuard.RAIL) return null
         val expected = generation
         return {
-            if (expected == generation && active()) refresh()
+            if (expected == generation && active()) {
+                refresh()
+                current?.let(onHome)
+            }
         }
     }
 

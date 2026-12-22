@@ -37,8 +37,12 @@ internal open class DotoriApplication : Application() {
         target: C1Target, expected: RailFrame, show: (Position.Highlight) -> Unit, hide: () -> Unit,
     ): Position = tracker?.showHighlight(target, expected, show, hide) ?: Position.Hold.STALE
 
-    fun serviceChanged(reader: SafeRailReader?) {
+    protected var guideService: android.accessibilityservice.AccessibilityService? = null
+        private set
+
+    fun serviceChanged(reader: SafeRailReader?, service: android.accessibilityservice.AccessibilityService? = null) {
         closeGuide()
+        guideService = service
         connected = reader != null
         tracker = reader?.let {
             RailScreenTracker({ connected && activeSource != null }, it::readScreen) { screen ->
@@ -47,7 +51,16 @@ internal open class DotoriApplication : Application() {
         }
     }
 
-    fun screenChanged(packageName: CharSequence?) = tracker?.changed(packageName)
+    fun screenChanged(packageName: CharSequence?): (() -> Unit)? {
+        onScreenInvalidated()
+        return tracker?.changed(packageName, ::onHomeReady)
+    }
+
+    protected open fun onScreenInvalidated() {}
+    protected open fun onHomeReady(frame: RailFrame) {}
+    open fun isGuideOverlay(windowId: Int): Boolean = false
+    @androidx.compose.runtime.Composable
+    open fun GuideControls() {}
 
     // Engine handoff point. Starting the UI alone must never open a network session.
     fun startGuide(source: GuideSource): Boolean =
@@ -56,7 +69,7 @@ internal open class DotoriApplication : Application() {
             activeSource = event
         }
 
-    fun closeGuide() {
+    open fun closeGuide() {
         tracker?.clear()
         complete?.invoke()
         complete = null

@@ -25,6 +25,7 @@ internal fun DotoriApp(app: DotoriApplication) {
         if (granted) app.startGuide(GuideSource.VOICE)
     }
     DotoriTheme {
+        if (app.activeSource != null) app.GuideControls()
         HomeScreen(
             state = HomeUiState.initial(
                 isDebug = BuildConfig.DEBUG,
