@@ -196,6 +196,47 @@ class GuideApiTest {
         assertEquals(1,count)
     }
 
+    @Test fun cancelDuringWaitStopsScheduledRetry() = runBlocking {
+        var count = 0
+        var result: Reply? = null
+        val flow = GuideFlow { _, q ->
+            count++
+            echo(q).apply {
+                addProperty("status", if (count == 1) "WAIT" else "GUIDE")
+                addProperty("retryAfterMs", 250)
+            }
+        }
+        val waits = mutableListOf<Reply>()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { result = flow.run("next", flow.next("s"), waits::add) }
+        assertEquals(1, waits.size)
+        job.cancel()
+        delay(600) // 예약 시간(250ms)이 지나도 다시 묻지 않아야 한다.
+        assertEquals(1, count)
+        assertNull(result)
+    }
+
+    @Test fun lateAnswerAfterCancelIsIgnored() = runBlocking {
+        for (late in listOf("WAIT", "GUIDE")) {
+            val answer = CompletableDeferred<Unit>()
+            var count = 0
+            var result: Reply? = null
+            val waits = mutableListOf<Reply>()
+            // 취소를 무시하고 끝까지 답을 돌려주는 통신을 흉내 낸다.
+            val flow = GuideFlow { _, q ->
+                count++
+                withContext(NonCancellable) { answer.await() }
+                echo(q).apply { addProperty("status", late); addProperty("retryAfterMs", 250) }
+            }
+            val job = launch(start = CoroutineStart.UNDISPATCHED) { result = flow.run("next", flow.next("s"), waits::add) }
+            job.cancel()
+            answer.complete(Unit)
+            job.join()
+            assertEquals(1, count)
+            assertTrue(waits.isEmpty())
+            assertNull(result)
+        }
+    }
+
     @Test fun neverEchoErrorsOrFollowRedirect() {
         MockWebServer().use { server ->
             server.start()
