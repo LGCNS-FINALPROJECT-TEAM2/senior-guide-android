@@ -51,7 +51,7 @@ class RailFrameTest {
             }
         }
         val request = flow.next("s",RailFrame(1,controls).payload("7.1.5",70100500))
-        flow.run("next",request) {}
+        flow.run("next", request, RailAudit(RailFrame(1, controls), "7.1.5", 70100500) { true }) {}
     }
 
     @Test fun validateAgainstActualFrameOnly() {
@@ -82,6 +82,7 @@ class RailFrameTest {
             }
         }
         val body = flow.next("REPLACE_WITH_ACTIVE_SESSION_ID", RailFrame(1,measured).payload("7.1.5",70100500))
-        assertEquals(3,flow.run("next",body) {}.highlight)
+        val audit = RailAudit(RailFrame(1, measured), "7.1.5", 70100500) { true }
+        assertEquals(3,flow.run("next", body, audit) {}.highlight)
     }
 }

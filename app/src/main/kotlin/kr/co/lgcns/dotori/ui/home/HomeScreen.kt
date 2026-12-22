@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import kr.co.lgcns.dotori.R
 
 @Composable
-internal fun HomeScreen(state: HomeUiState) {
+internal fun HomeScreen(state: HomeUiState, actions: @Composable () -> Unit = {}) {
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -58,6 +58,7 @@ internal fun HomeScreen(state: HomeUiState) {
                     textAlign = TextAlign.Center,
                 )
             }
+            actions()
             if (state.debugVersion != null) {
                 Text(
                     text = stringResource(R.string.debug_version, state.debugVersion),

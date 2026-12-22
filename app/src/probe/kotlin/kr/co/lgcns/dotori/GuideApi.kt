@@ -11,7 +11,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.TimeUnit
+import kr.co.lgcns.dotori.data.remote.GuideTransport
 import kotlin.coroutines.resumeWithException
 
 private fun id() = UUID.randomUUID().toString()
@@ -25,27 +25,17 @@ internal val sample by lazy {
 internal val elements get() = sample.getAsJsonObject("screen").getAsJsonArray("elements").map { it.asJsonObject }
 internal fun JsonObject.str(name: String) = get(name)?.takeUnless { it.isJsonNull }?.asString
 
-internal fun bearer(raw: String): String? = raw.trim().replace(Regex("(?i)^Bearer +"), "")
-    .takeIf { Regex("[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+").matches(it) }
+internal fun bearer(raw: String) = kr.co.lgcns.dotori.data.remote.bearer(raw)
 
 internal class GuideFailure(val detail: String) : IOException(detail)
 
-internal class GuideApi(private val base: String, raw: String, private val calls: Call.Factory = client) {
+internal class GuideApi(base: String, raw: String, private val calls: Call.Factory = GuideTransport.client) {
     private val token = requireNotNull(bearer(raw))
 
-    private companion object {
-        val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-            .retryOnConnectionFailure(false).callTimeout(13, TimeUnit.SECONDS)
-            .connectTimeout(5, TimeUnit.SECONDS).readTimeout(11, TimeUnit.SECONDS).build()
-    }
+    private val connection by lazy { requireNotNull(GuideTransport.Connection.create(base, token)) }
 
-    fun request(route: String, body: JsonObject): Request {
-        require(route in setOf("intent", "next", "end"))
-        val url = requireNotNull(endpoint(base, "/v1/guide/$route"))
-        return Request.Builder().url(url).header("Authorization", "Bearer $token")
-            .header("Cache-Control", "no-store").header("Accept", "application/json")
-            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
-    }
+    fun request(route: String, body: JsonObject): Request =
+        connection.request(route, body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
 
     suspend fun post(route: String, body: JsonObject): JsonObject = suspendCancellableCoroutine { cont ->
         val call = calls.newCall(request(route, body))
@@ -103,10 +93,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
 
     // C1 requires a nonempty lookup ID even when the server creates a session from goal.
     fun startRailGoal(frame: JsonObject) = next(id(), frame).apply {
-        add("goal", JsonObject().apply {
-            addProperty("task", "book_ticket")
-            add("slots", JsonObject().apply { addProperty("arrival", "부산") })
-        })
+        add("goal", fixedRailGoal())
     }
 
     fun end(reply: Reply) = JsonObject().apply {
@@ -119,13 +106,22 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
     }
 
     // C1 0.11.0: poll the same AI job, with a fresh request ID on every WAIT.
-    suspend fun run(route: String, initial: JsonObject, progress: (Reply) -> Unit): Reply {
+    suspend fun run(
+        route: String,
+        initial: JsonObject,
+        audit: RailAudit? = null,
+        progress: (Reply) -> Unit,
+    ): Reply {
         val body = initial.deepCopy()
         var polls = 0
         var waited = 0L
         while (true) {
             body.addProperty("requestId", id())
-            val r = post(route, body.deepCopy())
+            currentCoroutineContext().ensureActive()
+            val outgoing = body.deepCopy()
+            if (route == "next") verifyNext(outgoing, audit)
+            currentCoroutineContext().ensureActive()
+            val r = post(route, outgoing)
             // 취소한 뒤 도착한 답은 화면에 알리거나 다시 묻는 데 쓰지 않는다.
             currentCoroutineContext().ensureActive()
             val status = requireNotNull(r.str("status"))
