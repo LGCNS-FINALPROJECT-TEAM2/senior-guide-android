@@ -83,6 +83,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
     var demo by remember { mutableStateOf(false) }
     var reply by remember { mutableStateOf(Reply()) }
     var job by remember { mutableStateOf<Job?>(null) }
+    var ending by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf("") }
     val sid = reply.session
     val busy = job != null
@@ -103,6 +104,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
         voice.silence()
         focus.clearFocus()
         val start = System.nanoTime()
+        ending = route == "end"
         info = "$route · 요청 중"
         reply = reply.copy(highlight = null, message = "")
         job = scope.launch(start = CoroutineStart.LAZY) {
@@ -132,6 +134,16 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
             }
         }
         job?.start()
+    }
+    // 예약한 재조회와 진행 중인 요청을 멈춘다. 주소, 토큰, 세션은 남겨 세션 종료를 보낼 수 있게 한다.
+    fun cancelGuide() {
+        val running = job ?: return
+        running.cancel()
+        job = null
+        voice.cancelInput()
+        voice.silence()
+        reply = Reply(session = reply.session, status = "CANCELLED")
+        info = "안내를 취소했습니다. 서버에 다시 묻지 않습니다."
     }
     fun clear() {
         voice.cancelInput()
@@ -196,6 +208,9 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
             }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy && !ending) {
+            Button(onClick = { cancelGuide() }, Modifier.fillMaxWidth()) { Text("안내 취소") }
+        }
         if (!direct && !busy && (unlocked || reply.status == "ASK")) {
             if (reply.options.isNotEmpty()) {
                 reply.options.forEach { choice ->
@@ -262,6 +277,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                 }
                 focus.clearFocus()
                 reply = reply.copy(highlight = null, message = "")
+                ending = false
                 info = "예매 홈 대기 중 · 팝업은 직접 닫아 주세요."
                 job = scope.launch(start = CoroutineStart.LAZY) {
                     try {
@@ -336,7 +352,7 @@ private suspend fun localExample(route: String, body: JsonObject): JsonObject = 
                 add("target", JsonObject().apply { addProperty("idx", 3) })
             } else {
                 addProperty("status", "WAIT")
-                addProperty("retryAfterMs", 1000)
+                addProperty("retryAfterMs", 3000)
             }
         }
         "end" -> addProperty("status", "DONE")

@@ -1,0 +1,17 @@
+{
+  "requestId": "6f0d2c1e-0006",
+  "snapshotId": "snap_0008",
+  "status": "GUIDE",
+  "target": {
+    "idx": 3,
+    "text": "출발"
+  },
+  "say": "'출발'을 누르세요",
+  "source": "AI",
+  "confidence": 0.81,
+  "expectNext": "역 고르기",
+  "timing": {
+    "serverMs": 6,
+    "aiMs": 9420
+  }
+}
