@@ -18,6 +18,9 @@ private fun id() = UUID.randomUUID().toString()
 internal const val RAIL = "com.korail.talk"
 // shortcut: 12월 서버 등록 앱 2개를 고정한다. GET /v1/maps를 받게 되면 그 목록으로 바꾼다.
 internal val GUIDE_APPS = listOf(RAIL, "com.sampleapp")
+// 조회가 실패하면 "깔린 앱 없음"([])과 구분되게 null을 준다.
+internal fun installedGuideApps(canOpen: (String) -> Boolean): List<String>? =
+    try { GUIDE_APPS.filter(canOpen) } catch (_: RuntimeException) { null }
 internal val sample by lazy {
     val file = checkNotNull(GuideApi::class.java.getResourceAsStream("/korail-p0.json"))
     file.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
