@@ -149,13 +149,15 @@ internal fun TextInputBar(
 /**
  * 서버가 되물은 질문의 후보 버튼(07 앱 후보 · 08 할 일 후보 · 09 추가 답변).
  * 짐작해서 고르지 않는다. 사용자가 누른 후보 하나만 한 번 보낸다. 다음 질문([AnswerPrompt.key])이 오면 다시 고를 수 있다.
- * 후보가 없으면 질문만 보이고 [onSpeak]로 다시 말하기 · 글자로 답하게 한다.
+ * 후보가 없으면 「직접 말하기」와 「글자로 쓰기」를 둔다. 후보가 없는 질문은 사용자가 직접 답해야 해서,
+ * 말이 어려운 분도 바로 글자 입력(203)으로 갈 수 있게 한다(12/22 실서버 06 오후 09-A: 후보 없이 직접 입력).
  */
 @Composable
 internal fun AnswerCandidates(
     prompt: AnswerPrompt,
     onAnswer: (String) -> Unit,
     onSpeak: () -> Unit,
+    onType: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val gate = remember(prompt.key) { SingleFire() }
@@ -177,6 +179,13 @@ internal fun AnswerCandidates(
             modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.SECONDARY_BUTTON_HEIGHT_DP.dp),
             shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
         ) { Text(stringResource(R.string.answer_by_voice), style = buttonStyle) }
+        if (!prompt.hasOptions) {
+            OutlinedButton(
+                onClick = { if (gate.tryFire()) onType() },
+                modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.SECONDARY_BUTTON_HEIGHT_DP.dp),
+                shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
+            ) { Text(stringResource(R.string.voice_to_text), style = buttonStyle) }
+        }
     }
 }
 
@@ -214,6 +223,21 @@ private fun AnswerCandidatesPreview() {
             prompt = AnswerPrompt("preview", "어떤 앱을 도와드릴까요?", listOf("코레일톡", "카카오톡", "배달의민족")),
             onAnswer = {},
             onSpeak = {},
+            onType = {},
+        )
+    }
+}
+
+@Preview(name = "후보 없는 질문(직접 말하기 · 글자로 쓰기)", widthDp = 360)
+@Preview(name = "후보 없는 질문 폰 글자 200%", widthDp = 360, fontScale = 2f)
+@Composable
+private fun AnswerNoOptionsPreview() {
+    DotoriTheme {
+        AnswerCandidates(
+            prompt = AnswerPrompt("preview-none", "어떤 앱을 도와드릴까요?", emptyList()),
+            onAnswer = {},
+            onSpeak = {},
+            onType = {},
         )
     }
 }
