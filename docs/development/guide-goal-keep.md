@@ -2,7 +2,7 @@
 
 되묻기에 답하거나 조건을 고친 뒤에도 같은 세션에서 기존 목표와 고치지 않은 조건이 유지되는지 판정합니다. 앱은 목표를 새로 만들지 않고 서버 intent 응답의 `goal`만 비교합니다. 기준 계약은 C1 0.11.0입니다.
 
-코드: `guide/session/GoalKeeper.kt` · `guide/state/GoalConversation.kt` · 시험: `GoalKeeperTest` 20개 · `GoalConversationTest` 5개 · `GoalReplayTest` 9개
+코드: `guide/session/GoalKeeper.kt` · `guide/state/GoalConversation.kt` · 시험: `GoalKeeperTest` 18개 · `GoalConversationTest` 4개 · `GoalReplayTest` 9개
 
 ## 판정 방법
 
@@ -12,8 +12,8 @@
 |---|---|---|
 | KEPT | 바뀐 값 없음 | 반영 |
 | CHANGED | 물어본 범위의 값만 바뀌거나 비어 있던 값이 채워짐 | 반영 |
-| BROKEN | 고치지 않은 조건이 사라지거나 물어보지 않은 값이 바뀜, 고칠 값이 확인됐는데 그 밖의 값이 바뀜, 앱 열기 대상이 확인한 목표 앱과 다름 | 이전 목표 유지 |
-| UNVERIFIED | 응답에 goal이 없음, 고칠 값의 근거 없이 조건이 두 개 이상 한꺼번에 바뀜 | 이전 목표 유지 |
+| BROKEN | 고치지 않은 조건이 사라지거나 물어보지 않은 값이 바뀜, 앱 열기 대상이 확인한 목표 앱과 다름 | 이전 목표 유지 |
+| UNVERIFIED | 응답에 goal이 없음 | 이전 목표 유지 |
 | WAITING | WAIT. 같은 발화 번호로 다시 묻기 | 반영 안 함 |
 | DUPLICATE | 이미 처리한 발화 번호 | 반영 안 함 |
 | REJECTED | 다른 세션이거나 모르는 status | 실행 안 함 |
@@ -30,14 +30,20 @@
 
 단순 확인(CONFIRM)과 되묻기(QUESTION)는 `asked` 칸으로 구분합니다.
 
-조건 수정에서 사용자가 무엇을 고치라 했는지(`fixTarget`, 예 `slots.arrival`)는 앱이 답변 문장을 해석해 정하지 않습니다. 근거를 어디서 받을지는 석주님이 플랫폼과 협의합니다. 그전까지 근거가 있을 때와 없을 때를 나눠 둡니다.
+CHANGED는 값이 바뀌었다는 뜻이고, 사용자 요청과 일치하는지까지 보장하지 않습니다. 12/22 석주님 · 우진님 협의에 따라 역할을 나눕니다.
 
-| 고칠 값 근거 | 바뀐 조건 | 판정 |
-|---|---|---|
-| 있음(도착역) | 도착역만 | CHANGED |
-| 있음(도착역) | 도착역과 날짜 | BROKEN, 이전 목표 유지 |
-| 없음 | 조건 하나 | CHANGED |
-| 없음 | 조건 둘 이상 | UNVERIFIED(조건 보존 미검증), 이전 목표 유지 |
+- 앱: 기존 목표와 C1 응답의 새 goal을 비교해 항목마다 변경 · 유지 · 누락을 기록합니다. 발화를 해석하거나 여러 항목이 바뀌었다는 이유만으로 막지 않습니다
+- AI · 플랫폼: 사용자가 실제로 요청한 내용과 목표 변경 내역이 일치하는지 검증합니다
+- C1 계약은 그대로 두고 changes 필드는 추가하지 않습니다
+
+「도착지만 부산으로」라고 답한 모의 사례 두 가지입니다. 기존 목표는 서울 → 대전, 12월 24일, 2명입니다.
+
+| 모의 서버 응답 | changed | 유지 | 판정 | 요청과 일치 |
+|---|---|---|---|---|
+| 부산 · 12월 24일 | slots.arrival | package, task, 출발, 날짜, 인원 | CHANGED | 일치 |
+| 부산 · 12월 25일 | slots.arrival, slots.date | package, task, 출발, 인원 | CHANGED | 어긋남(날짜도 바뀜). 앱은 기록만 하고 AI · 플랫폼이 검증 |
+
+실제 서버에서 도착역만 고쳤을 때 출발역 · 날짜 · 인원이 유지되는지는 **실서버 미검증**입니다. 우진님과 공동 시험에서 앱은 유지 여부를, 플랫폼은 같은 요청과 AI 응답을 대조합니다.
 
 취소(DONE + USER_CANCELLED)와 중단(STOP + USER_DECLINED)은 goal이 없어도 세션 · 중복 · 유효성 검사를 통과하면 원래 동작과 사유를 PassOn으로 다음 처리기에 넘깁니다. 취소는 종료, 확인 거절은 세션을 두고 진행만 멈춥니다.
 
@@ -56,9 +62,7 @@ OPEN_APP의 `app.package`가 확인한 목표 앱(`goal.package`)과 다르면 B
 | 08 | 할 일 답 뒤 앱이 배민으로 바뀜 | TASK | package | 없음 | BROKEN |
 | 09 | 서울 → 대전에서 도착지만 부산으로 | CONFIRM | slots.arrival | package, task, 출발, 날짜, 인원 | CHANGED |
 | 09 | 도착지를 고쳤는데 날짜가 사라짐 | CONFIRM | slots.arrival | 나머지 | BROKEN |
-| 09 | 도착지만 부산으로 했는데 날짜도 25일로 바뀜, 고칠 값 근거 없음 | CONFIRM | slots.arrival, slots.date | 이전 목표 유지 | UNVERIFIED |
-| 09 | 같은 경우, 고칠 값이 도착역으로 확인됨 | CONFIRM | slots.arrival, slots.date | 이전 목표 유지 | BROKEN |
-| 09 | 고칠 값이 도착역으로 확인되고 도착역만 바뀜 | CONFIRM | slots.arrival | 나머지 | CHANGED |
+| 09 | 도착지만 부산으로 했는데 서버가 날짜도 25일로 바꿈 | CONFIRM | slots.arrival, slots.date | package, task, 출발, 인원 | CHANGED(요청과 어긋남, AI · 플랫폼 검증) |
 | 앱 열기 | 코레일톡 확인 뒤 app.package만 다른 앱 | CONFIRM | 없음 | 이전 목표 유지 | BROKEN, 앱 열기 보류 |
 | 확인 | 확인 질문에 네 | CONFIRM | 없음 | 전부 | KEPT |
 | 중복 | 09 응답을 한 번 더 넣음 | CONFIRM | 없음 | 전부 | DUPLICATE |
@@ -106,7 +110,6 @@ OPEN_APP의 `app.package`가 확인한 목표 앱(`goal.package`)과 다르면 B
 | 취소 | 확인 질문에 「그만할래」 → DONE + USER_CANCELLED | PassOn(Done). 종료, 이전 질문에 답하지 않음 |
 | 확인 거절 | 확인 질문에 「아니요」 → STOP + USER_DECLINED | PassOn(Stop). 진행만 멈추고 세션 · 목표 유지 |
 | 앱 불일치 | 코레일톡 확인 뒤 OPEN_APP의 app.package가 다른 앱 | Hold(BROKEN). 앱 열기 보류 |
-| 조건 동시 변경 | 도착역만 고치라 했는데 날짜도 바뀜 | Hold(BROKEN). 이전 목표 유지 |
 
 늦게 도착한 응답(현재 기다리는 발화 번호와 다른 응답)은 호출부가 `receive()` 전에 버리는지 석주님이 서버 연결 때 확인합니다. 같은 발화 번호의 WAIT 재시도는 허용합니다.
 

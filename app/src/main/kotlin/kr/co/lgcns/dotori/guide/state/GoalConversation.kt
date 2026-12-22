@@ -70,13 +70,9 @@ class GoalConversation {
     /** 서버로 내보낸 답 수. 새 요청을 끼워 넣지 않았는지 이 수로 본다. */
     val answersSent: Int get() = lines.count { it is GoalLogLine.Answered }
 
-    /**
-     * 응답 하나를 받는다. [fixTarget]은 사용자가 고치라고 한 값(예 `slots.arrival`)이며,
-     * 근거가 있을 때만 넣는다([GoalKeeper.accept]).
-     */
     @Synchronized
-    fun receive(r: C1IntentResponse, fixTarget: Set<String>? = null): GoalStep {
-        val judgement = keeper.accept(r, fixTarget)
+    fun receive(r: C1IntentResponse): GoalStep {
+        val judgement = keeper.accept(r)
         val step = stepFor(r, judgement)
         if (judgement.applied) session = r.sessionId
         if (step is GoalStep.Question || step is GoalStep.Confirm) {

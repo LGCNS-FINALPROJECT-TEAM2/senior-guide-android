@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * #38 리뷰 반영: 취소 · 중단 응답 전달, 확인한 앱과 열 앱의 일치, 고칠 값 밖의 조건 변경.
+ * #38 리뷰 반영: 취소 · 중단 응답 전달, 확인한 앱과 열 앱의 일치.
  * 응답은 앱 파트가 C1 0.11.0 모양을 따라 만든 [모의] 값이고 실제 서버 응답이 아니다.
  */
 class GoalConversationTest {
@@ -89,23 +89,5 @@ class GoalConversationTest {
         val held = step as GoalStep.Hold
         assertEquals(GoalVerdict.BROKEN, held.verdict)
         assertEquals("이전 목표 유지", "com.korail.talk", value(chat, "package"))
-    }
-
-    // ---------- 고칠 값 밖의 조건 변경 ----------
-
-    @Test
-    fun arrivalFixThatAlsoMovesDateIsHeld() {
-        val chat = confirming()
-        chat.answer("도착지만 부산으로")
-        val moved = rail.replace("대전", "부산").replace("2026-12-24", "2026-12-25")
-
-        val step = chat.receive(
-            intent("utt-2", extra = ""","ask":{"type":"CONFIRM","text":"맞으세요?","options":["YES","NO"]},"goal":$moved"""),
-            fixTarget = setOf("slots.arrival"),
-        )
-
-        assertEquals(GoalVerdict.BROKEN, (step as GoalStep.Hold).verdict)
-        assertEquals("대전", value(chat, "slots.arrival"))
-        assertEquals("2026-12-24", value(chat, "slots.date"))
     }
 }

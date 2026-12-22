@@ -214,46 +214,18 @@ class GoalKeeperTest {
         assertEquals("\"대전\"", keeper.goal!!.values["slots.arrival"].toString())
     }
 
-    // 09 도착역만 고쳤는데 날짜까지 바뀌는 경우(#38 리뷰). 고칠 값의 근거는 플랫폼과 협의 중이라 [모의]로 넣는다.
-    private val arrivalOnly = setOf("slots.arrival")
-
+    // 09 「도착지만 부산으로」라고 답했는데 서버가 날짜까지 바꿔 보낸 경우(#38 리뷰 ③).
+    // 앱은 항목별 변경만 기록하고 막지 않는다. 요청과 일치하는지는 AI · 플랫폼이 검증한다. 실서버는 미검증.
     @Test
-    fun case09ArrivalAndDateBothChangedWithoutEvidenceIsUnverified() {
+    fun case09ArrivalAndDateBothChangedAreBothRecorded() {
         val keeper = GoalKeeper()
         keeper.accept(intent("utt-09-1", ask = confirm, goal = rail()))
 
         val answer = keeper.accept(intent("utt-09-2", ask = confirm, goal = rail(arrival = "부산", date = "2026-12-25")))
-        assertEquals(GoalVerdict.UNVERIFIED, answer.verdict)
         assertEquals(setOf("slots.arrival", "slots.date"), answer.changed)
-        assertNull(answer.fixTarget)
-        assertEquals("\"대전\"", keeper.goal!!.values["slots.arrival"].toString())
-        assertEquals("\"2026-12-24\"", keeper.goal!!.values["slots.date"].toString())
-    }
-
-    @Test
-    fun case09ArrivalTargetButDateAlsoChangedIsBroken() {
-        val keeper = GoalKeeper()
-        keeper.accept(intent("utt-09-1", ask = confirm, goal = rail()))
-
-        val answer = keeper.accept(
-            intent("utt-09-2", ask = confirm, goal = rail(arrival = "부산", date = "2026-12-25")),
-            fixTarget = arrivalOnly,
-        )
-        assertEquals(GoalVerdict.BROKEN, answer.verdict)
-        assertEquals(arrivalOnly, answer.fixTarget)
-        assertEquals("\"대전\"", keeper.goal!!.values["slots.arrival"].toString())
-        assertEquals("\"2026-12-24\"", keeper.goal!!.values["slots.date"].toString())
-    }
-
-    @Test
-    fun case09ArrivalTargetAndOnlyArrivalChangedIsChanged() {
-        val keeper = GoalKeeper()
-        keeper.accept(intent("utt-09-1", ask = confirm, goal = rail()))
-
-        val answer = keeper.accept(intent("utt-09-2", ask = confirm, goal = rail(arrival = "부산")), fixTarget = arrivalOnly)
-        assertEquals(GoalVerdict.CHANGED, answer.verdict)
-        assertEquals("\"부산\"", keeper.goal!!.values["slots.arrival"].toString())
-        assertEquals("\"2026-12-24\"", keeper.goal!!.values["slots.date"].toString())
+        assertEquals(setOf("package", "task", "slots.departure", "slots.passengers"), answer.kept)
+        assertTrue(answer.lost.isEmpty())
+        assertEquals("CHANGED는 값이 바뀌었다는 뜻일 뿐 요청과의 일치를 보장하지 않는다", GoalVerdict.CHANGED, answer.verdict)
     }
 
     // OPEN_APP의 실행 대상이 확인한 목표 앱과 다르면 막는다(#38 리뷰)
