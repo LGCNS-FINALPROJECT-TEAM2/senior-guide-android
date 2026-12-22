@@ -48,8 +48,14 @@ internal class RouteMap private constructor(
     val screens: Set<String> = edges.mapTo(mutableSetOf()) { it.from }
 
     companion object {
-        fun of(app: String, version: Int, edges: List<RouteEdge>): RouteMap? =
-            if (problems(app, version, edges).isEmpty()) RouteMap(app, version, edges) else null
+        /**
+         * 받은 목록을 먼저 복사하고, 복사본으로 검사하고 보관한다.
+         * 만든 뒤에 밖에서 원본 목록을 바꿔도 검사를 통과한 지도는 바뀌지 않는다(「손상 커넥톰 사용 0건」).
+         */
+        fun of(app: String, version: Int, edges: List<RouteEdge>): RouteMap? {
+            val copy = edges.toList()
+            return if (problems(app, version, copy).isEmpty()) RouteMap(app, version, copy) else null
+        }
 
         /** 지도가 손상된 이유. 비어 있으면 쓸 수 있는 지도다. */
         fun problems(app: String, version: Int, edges: List<RouteEdge>): List<String> {

@@ -97,4 +97,20 @@ class RouteDeciderTest {
         assertNull("판 번호 0", RouteMap.of("korail", 0, good))
         assertNull("앱 이름 없음", RouteMap.of(" ", 4, good))
     }
+
+    @Test
+    fun changingSourceListAfterCreationDoesNotChangeMap() {
+        val source = good.toMutableList()
+        val checked = requireNotNull(RouteMap.of("korail", 4, source))
+        val before = RouteDecider.decide(checked, "departure", "K1_MAIN")
+
+        // 검사를 통과한 뒤 밖에서 원본 목록의 다음 화면을 지도에 없는 화면으로 바꾼다.
+        val index = source.indexOfFirst { it.id == "e02-departure" }
+        source[index] = source[index].copy(next = "UNKNOWN")
+        val after = RouteDecider.decide(checked, "departure", "K1_MAIN") as RouteDecision.Step
+
+        assertEquals(before, after)
+        assertEquals("K2_STATION", after.edge.next)
+        assertEquals(good.size, checked.edges.size)
+    }
 }
