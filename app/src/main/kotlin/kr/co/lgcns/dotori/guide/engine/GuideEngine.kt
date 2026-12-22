@@ -105,9 +105,11 @@ internal class GuideEngine(private val loadMap: () -> RouteMap?) {
      * - 안내의 첫 단계는 값과 상관없이 말풍선을 띄운다(화면 명세 1219 「안내와 피드백」).
      * - 승인 단계와 직접 입력(쓰기)은 유지한다(3.5.1.1 완료 기준).
      * - 직접 고르기도 유지한다(rail-screen-check.md 3번 「직접 선택과 승인 단계는 생략하지 않습니다」).
-     * 밀기는 기준에 없어 important를 그대로 따른다.
+     * - 화면 밖 버튼을 찾는 밀기도 유지한다. 방향 화살표와 함께 「아래에 있어요. 화면을 밀어 주세요」 같은
+     *   문구가 있어야 한다(화면 명세 확정본 화면 305 「화면 밖」 · 「중요하지 않은 단계 표시」, APP-06-05).
      */
     private fun needsBubble(edge: RouteEdge, firstStep: Boolean): Boolean =
         firstStep || edge.isImportant || edge.needsApproval ||
-            edge.action == RouteAction.INPUT || edge.action == RouteAction.PICK_BY_USER
+            edge.action == RouteAction.INPUT || edge.action == RouteAction.PICK_BY_USER ||
+            edge.action == RouteAction.SCROLL
 }

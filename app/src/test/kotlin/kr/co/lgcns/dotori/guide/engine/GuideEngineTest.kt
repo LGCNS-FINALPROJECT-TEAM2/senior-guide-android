@@ -126,7 +126,7 @@ class GuideEngineTest {
     }
 
     @Test
-    fun scrollFollowsImportant() {
+    fun offscreenScrollKeepsBubbleEvenIfNotImportant() {
         val engine = GuideEngine { RouteMap.of("korail", 4, listOf(
             RouteEdge("a", "S1", "g", RouteAction.TAP, "S2"),
             RouteEdge("b", "S2", "g", RouteAction.SCROLL, "S1", important = false),
@@ -134,7 +134,25 @@ class GuideEngineTest {
         engine.start("g")
         engine.onScreen("S1")
 
-        assertFalse("밀기는 기준에 없어 important를 따른다", (engine.onScreen("S2") as GuideCommand.Show).bubble)
+        val scroll = engine.onScreen("S2") as GuideCommand.Show
+        assertFalse("첫 단계가 아니다", scroll.firstStep)
+        assertTrue("화면 밖 버튼을 찾는 밀기는 important false여도 말풍선(화면 305)", scroll.bubble)
+    }
+
+    @Test
+    fun sampleOffscreenStationAfterFirstStepKeepsBubble() {
+        // 표본의 밀기 길(e03d)을 important false로 바꿔도 말풍선이 남아야 한다.
+        val edges = RailRouteCases.edges().map { if (it.id == "e03d-scroll-station") it.copy(important = false) else it }
+        val engine = GuideEngine { RouteMap.of("korail", RailRouteCases.mapVersion, edges) }
+        engine.start("arrival")
+        engine.onScreen("K1_MAIN")
+
+        // 역 선택 목록에서 원하는 역이 화면 아래에 있는 경우
+        val offscreen = engine.onScreen("K2_STATION", targetVisible = false) as GuideCommand.Show
+
+        assertEquals(RouteAction.SCROLL, offscreen.edge.action)
+        assertFalse(offscreen.firstStep)
+        assertTrue(offscreen.bubble)
     }
 
     // ---------- 서버 판단 · 손상 지도 ----------
