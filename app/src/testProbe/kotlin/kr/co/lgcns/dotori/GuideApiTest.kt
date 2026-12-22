@@ -11,6 +11,38 @@ import org.junit.Test
 class GuideApiTest {
     private val token = "test.only.fake"
 
+    @Test fun voiceSendsTranscriptOnlyAndPreservesButtonAndTextInputs() {
+        val flow = GuideFlow { _, _ -> error("unexpected network") }
+        val sentence = "서울에서 대전 가는 기차표 두 장"
+        val speech = flow.intent("", sentence, voice = true).getAsJsonObject("input")
+        assertEquals(setOf("type", "text"), speech.keySet())
+        assertEquals("VOICE", speech.str("type"))
+        assertEquals(sentence, speech.str("text"))
+        assertEquals("TEXT", flow.intent("", sentence).getAsJsonObject("input").str("type"))
+        val confirmation = flow.intent("s", "YES", button = true).getAsJsonObject("input")
+        assertEquals("BUTTON", confirmation.str("type"))
+        assertEquals("YES", confirmation.str("value"))
+        assertThrows(IllegalArgumentException::class.java) { flow.intent("", " ", voice = true) }
+        assertThrows(IllegalArgumentException::class.java) { flow.intent("", "가".repeat(501), voice = true) }
+    }
+
+    @Test fun voiceWaitDoesNotResendSpeech() = runBlocking {
+        val sent = mutableListOf<JsonObject>()
+        val flow = GuideFlow { _, req ->
+            sent.add(req)
+            echo(req).apply {
+                addProperty("status", if (sent.size == 1) "WAIT" else "ASK")
+                addProperty("retryAfterMs", 250)
+            }
+        }
+        flow.run("intent",flow.intent("", "기차표", voice = true)) {}
+        assertEquals(2, sent.size)
+        assertEquals("WAITING", sent.last().str("stuck"))
+        assertFalse(sent.last().has("input"))
+        assertEquals(sent.first().str("utteranceId"), sent.last().str("utteranceId"))
+        assertNotEquals(sent.first().str("requestId"), sent.last().str("requestId"))
+    }
+
     @Test fun protectCredentials() {
         assertNull(bearer("bad"))
         assertNull(bearer("a.b.c\nX: bad"))
@@ -83,6 +115,59 @@ class GuideApiTest {
             assertNotEquals(sent[1].str("utteranceId"), sent[2].str("utteranceId"))
             assertEquals(sent[3].str("snapshotId"), sent[4].str("snapshotId"))
             assertEquals("USER_STOP", sent.last().str("endType"))
+        }
+    }
+
+    @Test fun directGoalUsesNewSessionForWaitAndEnd() = runBlocking {
+        val routes = mutableListOf<String>()
+        val sent = mutableListOf<JsonObject>()
+        val flow = GuideFlow { route, q ->
+            routes.add(route)
+            sent.add(q)
+            echo(q).apply {
+                when (sent.size) {
+                    1 -> {
+                        addProperty("status", "WAIT")
+                        addProperty("retryAfterMs", 250)
+                    }
+                    2 -> {
+                        remove("sessionId")
+                        addProperty("status", "GUIDE")
+                        add("target", JsonObject().apply { addProperty("idx", 3) })
+                    }
+                    else -> addProperty("status", "DONE")
+                }
+            }
+        }
+        val first = flow.startRailGoal(sample)
+        assertNotEquals(first.str("sessionId"), flow.startRailGoal(sample).str("sessionId"))
+        val result = flow.run("next", first) { assertEquals("s", it.session) }
+        assertEquals("s", result.session)
+        assertEquals(3, result.highlight)
+        flow.run("end", flow.end(result)) {}
+        assertEquals(listOf("next", "next", "end"), routes)
+        assertEquals(JsonParser.parseString("""{"task":"book_ticket","slots":{"arrival":"부산"}}"""), sent[0]["goal"])
+        assertFalse(sent[0].has("input"))
+        assertEquals("WAITING", sent[1].str("stuck"))
+        assertEquals(sent[0].str("snapshotId"), sent[1].str("snapshotId"))
+        assertNotEquals(sent[0].str("requestId"), sent[1].str("requestId"))
+        assertTrue(sent.drop(1).all { it.str("sessionId") == "s" && !it.has("goal") })
+        assertFalse(flow.next("s").has("goal"))
+    }
+
+    @Test fun directGoalRequiresServerSession() {
+        for (response in listOf("new", "missing", "same", " ")) {
+            val flow = GuideFlow { _, q -> echo(q).apply {
+                addProperty("status", "GUIDE")
+                when (response) {
+                    "missing" -> remove("sessionId")
+                    "same" -> add("sessionId", q["sessionId"])
+                    else -> addProperty("sessionId", response)
+                }
+            }}
+            val run = { runBlocking { flow.run("next", flow.startRailGoal(sample)) {} } }
+            if (response == "new") assertEquals("new", run().session)
+            else assertThrows(IllegalArgumentException::class.java) { run() }
         }
     }
 

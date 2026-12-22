@@ -1,0 +1,93 @@
+{
+  "sessionId": "REPLACE_WITH_ACTIVE_SESSION_ID",
+  "requestId": "06722653-f731-4432-8433-3aef63b45827",
+  "snapshotId": "4b99c224-639b-4a8e-89b2-544c62dcce92",
+  "app": {
+    "package": "com.korail.talk",
+    "versionName": "7.1.5",
+    "versionCode": 70100500
+  },
+  "screen": {
+    "elements": [
+      {
+        "idx": 3,
+        "text": "출발",
+        "role": "BUTTON",
+        "src": "A11Y",
+        "clickable": true,
+        "bounds": [
+          101,
+          496,
+          472,
+          631
+        ]
+      },
+      {
+        "idx": 4,
+        "text": "도착",
+        "role": "BUTTON",
+        "src": "A11Y",
+        "clickable": true,
+        "bounds": [
+          602,
+          496,
+          979,
+          631
+        ]
+      },
+      {
+        "idx": 5,
+        "text": "열차 조회",
+        "role": "BUTTON",
+        "src": "A11Y",
+        "clickable": true,
+        "bounds": [
+          56,
+          1004,
+          1024,
+          1139
+        ]
+      },
+      {
+        "idx": 6,
+        "text": "가는날",
+        "role": "BUTTON",
+        "src": "A11Y",
+        "clickable": true,
+        "bounds": [
+          101,
+          683,
+          979,
+          818
+        ]
+      },
+      {
+        "idx": 7,
+        "text": "인원",
+        "role": "BUTTON",
+        "src": "A11Y",
+        "clickable": true,
+        "bounds": [
+          101,
+          830,
+          528,
+          965
+        ]
+      },
+      {
+        "idx": 8,
+        "text": "좌석",
+        "role": "BUTTON",
+        "src": "A11Y",
+        "clickable": true,
+        "bounds": [
+          551,
+          830,
+          979,
+          965
+        ]
+      }
+    ]
+  },
+  "stuck": "NONE"
+}

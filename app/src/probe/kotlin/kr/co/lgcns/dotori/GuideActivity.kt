@@ -1,7 +1,12 @@
 package kr.co.lgcns.dotori
 
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -23,15 +29,28 @@ import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 import java.io.IOException
 
 class GuideActivity : ComponentActivity() {
+    private val voice by lazy { GuideVoice(applicationContext) }
+
+    override fun onStop() {
+        if (voice.listening) voice.cancelInput()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        voice.close()
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val prefs = getPreferences(MODE_PRIVATE)
+        voice.prepare()
         setContent {
             DotoriTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    GuidePanel(prefs.getString("host", "").orEmpty(),
+                    GuidePanel(voice, prefs.getString("host", "").orEmpty(),
                         { prefs.edit().putString("host", it).apply() },
                         { startActivity(Intent(this, ProbeActivity::class.java).putExtra("host", it)) })
                 }
@@ -41,13 +60,26 @@ class GuideActivity : ComponentActivity() {
 }
 
 @Composable
-private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) -> Unit) {
+private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit, getTest: (String) -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val connected by RailLink.connected
     val focus = LocalFocusManager.current
     val scroll = rememberScrollState()
     var base by remember { mutableStateOf(saved) }
     var token by remember { mutableStateOf("") }
     var input by remember { mutableStateOf("모레 서울에서 대전 가는 기차표 두 장") }
+    var fromVoice by remember { mutableStateOf(false) }
+    fun listen() {
+        focus.clearFocus()
+        input = ""
+        fromVoice = false
+        voice.listen { input = it; fromVoice = true }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) listen() else voice.cancelInput("마이크 권한이 없습니다. 직접 입력하거나 설정에서 허용하세요.")
+    }
+    var direct by remember { mutableStateOf(false) }
     var demo by remember { mutableStateOf(false) }
     var reply by remember { mutableStateOf(Reply()) }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -55,7 +87,7 @@ private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) 
     val sid = reply.session
     val busy = job != null
     val unlocked = !busy && sid.isEmpty()
-    val url = endpoint(base, "/v1/guide/intent")
+    val url = endpoint(base, if (direct) "/v1/guide/next" else "/v1/guide/intent")
     val ready = demo || (url != null && bearer(token) != null)
     val flow = remember(base, token, demo) {
         when {
@@ -67,6 +99,8 @@ private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) 
     fun send(route: String, build: GuideFlow.() -> JsonObject) {
         val api = flow ?: return
         if (busy) return
+        voice.cancelInput()
+        voice.silence()
         focus.clearFocus()
         val start = System.nanoTime()
         info = "$route · 요청 중"
@@ -79,6 +113,8 @@ private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) 
                 }
                 ensureActive()
                 reply = result
+                voice.speak(result.message)
+                fromVoice = false
                 if (route == "intent" && result.status == "ASK") input = ""
                 if (route == "end") token = ""
                 info = "$route · ${result.status} · ${(System.nanoTime()-start)/1_000_000} ms"
@@ -98,6 +134,9 @@ private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) 
         job?.start()
     }
     fun clear() {
+        voice.cancelInput()
+        voice.silence()
+        fromVoice = false
         job?.cancel()
         job = null
         token = ""
@@ -107,10 +146,29 @@ private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) 
     }
     Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(scroll).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("도토리   /   안내 API 시험", style = MaterialTheme.typography.titleLarge)
+        Text("도토리 P1   /   안내 API 시험", style = MaterialTheme.typography.titleLarge)
         Text(if (demo) "모의 실행 · 네트워크 사용 안 함" else "홈서버 · C1 0.11.0  /  PR #24",
             color = MaterialTheme.colorScheme.primary)
+        Row {
+            TextButton(onClick = voice::toggle) { Text(if (voice.enabled) "읽기 끄기" else "읽기 켜기") }
+            TextButton(enabled = voice.enabled && !voice.listening, onClick = {
+                voice.speak(reply.message.ifBlank { "도토리 음성 안내입니다. 말씀하신 내용을 확인해 주세요." })
+            }) { Text(if (reply.message.isBlank()) "소리 시험" else "다시 듣기") }
+            Text(voice.output, Modifier.weight(1f).padding(top = 12.dp))
+        }
+        Text(if (direct) "화면 안내 테스트 · 부산행 기차표 예매" else "일반 안내 · 음성 또는 문자")
         if (unlocked) {
+            OutlinedButton(onClick = {
+                voice.cancelInput()
+                voice.silence()
+                focus.clearFocus()
+                direct = !direct
+                reply = Reply()
+                info = ""
+            }) { Text(if (direct) "일반 안내로 전환" else "화면 안내 테스트로 전환") }
+            TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                Text(if (connected) "코레일 접근성 연결됨 · 설정" else "접근성 설정 · 도토리 P1 코레일 안내")
+            }
             Row {
                 TextButton(onClick = { clear(); demo = !demo; info = ""; input = "모레 서울에서 대전 가는 기차표 두 장" }) {
                     Text(if (demo) "홈서버로 전환" else "모의 실행으로 전환")
@@ -138,7 +196,7 @@ private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) 
             }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (!busy && (unlocked || reply.status == "ASK")) {
+        if (!direct && !busy && (unlocked || reply.status == "ASK")) {
             if (reply.options.isNotEmpty()) {
                 reply.options.forEach { choice ->
                     FilledTonalButton(onClick = { send("intent") { intent(sid, choice, true) } }, Modifier.fillMaxWidth()) {
@@ -147,18 +205,89 @@ private fun GuidePanel(saved: String, save: (String) -> Unit, getTest: (String) 
                 }
             }
             if (!reply.options.contains("YES")) {
-                OutlinedTextField(input, { input = it.take(500) }, Modifier.fillMaxWidth(),
+                OutlinedTextField(input, {
+                    input = it.take(500)
+                    fromVoice = false
+                    voice.cancelInput()
+                }, Modifier.fillMaxWidth(), enabled = !voice.listening,
                     label = { Text(if (unlocked) "시험 발화" else "추가 답변") })
+                OutlinedButton(onClick = {
+                    when {
+                        voice.listening -> voice.cancelInput("음성 입력 취소")
+                        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> listen()
+                        else -> permission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (voice.listening) "듣기 취소" else "말하기 · 한국어")
+                }
+                Text(voice.recognition.ifBlank { "기기에서 인식하고 전송 버튼을 눌러야 문장이 전달됩니다." })
+                if (fromVoice) {
+                    if (input.contains("올해")) {
+                        Text("‘올해’로 들었습니다. ‘모레’를 말씀하셨다면 날짜를 고쳐 주세요.",
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                    voice.alternatives.forEach { option ->
+                        FilledTonalButton(onClick = {
+                            input = option
+                            voice.cancelInput("선택한 문장을 확인한 뒤 전송하세요.")
+                        }) { Text("다른 후보 · $option") }
+                    }
+                    TextButton(enabled = voice.enabled, onClick = { voice.speak(input) }) {
+                        Text("인식 문장 듣기")
+                    }
+                }
                 Button(onClick = {
                     if (!demo) save(base.trim())
-                    send("intent") { intent(sid, input.trim()) }
-                }, enabled = ready && input.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                    send("intent") { intent(sid, input.trim(), voice = fromVoice) }
+                }, enabled = ready && !voice.listening && input.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                     Text("발화 전송 · intent")
                 }
             }
         }
-        if (!busy && sid.isNotEmpty() && reply.status in listOf("OPEN_APP", "GUIDE", "PICK_BY_USER")
-            && (reply.packageName == null || reply.packageName == RAIL)) {
+        val resumeRail = sid.isNotEmpty() && reply.status in listOf("OPEN_APP", "GUIDE", "PICK_BY_USER")
+            && (reply.packageName == null || reply.packageName == RAIL)
+        if (!busy && ((direct && unlocked) || resumeRail)) {
+            if (direct && unlocked) {
+                Text("음성 입력 없이 부산행 예매 목표와 화면 정보를 next로 보냅니다. 실제 예매는 진행하지 않습니다.")
+                if (!connected) Text("접근성 설정에서 도토리 P1 코레일 안내를 켜 주세요.")
+            }
+            Text("코레일톡 예매 홈에서 공개 버튼 이름과 위치만 읽습니다. 입력값과 사진은 제외합니다. 시험 후 이 앱으로 돌아오세요.")
+            Button(onClick = {
+                val service = RailLink.service.get() ?: return@Button
+                val api = flow ?: return@Button
+                val launch = context.packageManager.getLaunchIntentForPackage(RAIL)
+                if (launch == null) {
+                    info = "코레일톡 설치를 확인하세요."
+                    return@Button
+                }
+                focus.clearFocus()
+                reply = reply.copy(highlight = null, message = "")
+                info = "예매 홈 대기 중 · 팝업은 직접 닫아 주세요."
+                job = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        if (!demo && direct) save(base.trim())
+                        context.startActivity(launch)
+                        service.guide(api, if (direct && sid.isEmpty()) null else sid, { result ->
+                            if (direct) reply = result.copy(highlight = null, message = "")
+                        }, voice::speak) { info = it }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        info = (e as? GuideFailure)?.detail ?: "실제 화면 안내 실패 · 연결과 화면을 확인하세요."
+                    } finally {
+                        if (isActive) job = null
+                    }
+                }
+                job?.start()
+            }, enabled = connected && ready, modifier = Modifier.fillMaxWidth()) {
+                Text(when {
+                    demo -> "실제 코레일톡 · 기기 안에서만 시험"
+                    direct && unlocked -> "코레일톡 열고 목표 전송 · next"
+                    else -> "실제 코레일톡 열고 1회 전송"
+                })
+            }
+        }
+        if (!direct && !busy && resumeRail) {
             Button(onClick = { send("next") { next(sid) } }, Modifier.fillMaxWidth()) {
                 Text("코레일 합성 화면 전송 · next")
             }

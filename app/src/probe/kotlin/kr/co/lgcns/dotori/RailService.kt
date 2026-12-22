@@ -1,0 +1,209 @@
+package kr.co.lgcns.dotori
+
+import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.graphics.*
+import android.os.PowerManager
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.*
+import java.lang.ref.WeakReference
+
+internal object RailLink {
+    val connected = mutableStateOf(false)
+    var service = WeakReference<RailService>(null)
+}
+
+class RailService : AccessibilityService() {
+    private val wm by lazy { getSystemService(WindowManager::class.java) }
+    private var generation = 0L
+    private var monitoring = false
+    private var overlay: View? = null
+
+    override fun onServiceConnected() {
+        RailLink.service = WeakReference(this)
+        RailLink.connected.value = true
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (!monitoring || event.packageName != RAIL) return
+        if (event.eventType in listOf(AccessibilityEvent.TYPE_VIEW_SCROLLED,
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_VIEW_CLICKED)) {
+            generation++
+            hide()
+        }
+    }
+
+    override fun onInterrupt() {
+        generation++
+        hide()
+    }
+
+    override fun onDestroy() {
+        onInterrupt()
+        if (RailLink.service.get() === this) {
+            RailLink.service.clear()
+            RailLink.connected.value = false
+        }
+        super.onDestroy()
+    }
+
+    private fun hide() {
+        overlay?.let { wm.removeViewImmediate(it) }
+        overlay = null
+    }
+
+    private fun readHome(): RailFrame? {
+        if (RailLink.service.get() !== this ||
+            getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
+            !getSystemService(PowerManager::class.java).isInteractive) return null
+        val root = rootInActiveWindow ?: return null
+        if (root.packageName != RAIL) return null
+        val found = mutableMapOf<RailControl, List<Int>>()
+        var remaining = 600
+        fun visit(node: AccessibilityNodeInfo, button: List<Int>?, depth: Int): Boolean {
+            if (--remaining < 0 || depth > 40 || node.packageName != RAIL) return false
+            if (node.isEditable || node.isPassword) return false
+            val box = when {
+                !node.isVisibleToUser || !node.isEnabled -> null
+                node.isClickable -> Rect().run {
+                    node.getBoundsInScreen(this)
+                    listOf(left,top,right,bottom)
+                }
+                else -> button
+            }
+            if (node.isVisibleToUser) {
+                for (value in listOfNotNull(node.text, node.contentDescription)) {
+                    val label = value.toString()
+                    if (protectedLabel(label)) return false
+                    val control = RailControl.match(label) ?: continue
+                    if (box == null) continue
+                    if (found.put(control, box)?.let { it != box } == true) return false
+                }
+            }
+            for (i in 0 until node.childCount) {
+                if (!visit(node.getChild(i) ?: return false, box, depth + 1)) return false
+            }
+            return true
+        }
+        if (!visit(root, null, 0)) return null
+        val screen = wm.currentWindowMetrics.bounds
+        return RailFrame(root.windowId, found).takeIf { it.valid(screen.width(),screen.height()) }
+    }
+
+    // One explicit launch permits a single snapshot and its WAIT polls. No background session.
+    internal suspend fun guide(flow: GuideFlow, sid: String?, onSession: (Reply) -> Unit, speak: (String) -> Unit, report: (String) -> Unit) {
+        check(!monitoring)
+        monitoring = true
+        try {
+            val info = packageManager.getPackageInfo(RAIL, 0)
+            val frame = withTimeoutOrNull(30000) {
+                var previous: RailFrame? = null
+                var stable: RailFrame? = null
+                while (stable == null) {
+                    delay(400)
+                    val now = readHome()
+                    if (now != null && now == previous) stable = now
+                    previous = now
+                }
+                stable
+            } ?: throw GuideFailure("전송하지 않음 · 코레일톡 예매 홈과 접근성 권한을 확인하세요.")
+            val stamp = generation
+            fun current() = generation == stamp && readHome() == frame
+            val payload = frame.payload(info.versionName.orEmpty(), info.longVersionCode)
+            val packet = if (sid == null) flow.startRailGoal(payload) else flow.next(sid, payload)
+            val detail = "실제 화면 · 버튼 ${frame.buttons.size}개"
+            report("$detail · 요청 중")
+            val result = coroutineScope {
+                val task = async {
+                    flow.run("next", packet) {
+                        onSession(it)
+                        report("$detail · WAIT · ${it.message}")
+                    }.also(onSession)
+                }
+                while (!task.isCompleted) {
+                    delay(250)
+                    if (!current()) {
+                        task.cancel()
+                        throw GuideFailure("화면이 변경되어 응답을 폐기했습니다.")
+                    }
+                }
+                task.await()
+            }
+            if (!current()) throw GuideFailure("대상이 변경되어 표시를 중단했습니다.")
+            val target = frame.buttons.keys.singleOrNull { it.idx == result.highlight }
+            if (target == null) {
+                report("$detail · ${result.status} · ${result.message}")
+                speak(result.message)
+                return
+            }
+            val box = frame.buttons.getValue(target)
+            val hint = result.message.ifBlank { "${target.label} 버튼을 누르세요" }
+            val view = RailMark(this, Rect(box[0],box[1],box[2],box[3]),hint)
+            val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            wm.addView(view, WindowManager.LayoutParams(
+                -1,-1,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,flags,PixelFormat.TRANSLUCENT
+            ).apply { gravity = Gravity.TOP or Gravity.START; title = "DotoriRailP1" })
+            overlay = view
+            speak(hint)
+            val status = "$detail · GUIDE · ${target.label} 강조"
+            report(status)
+            repeat(120) {
+                delay(250)
+                if (!current()) {
+                    report("$status · 화면 변경으로 제거")
+                    return
+                }
+            }
+            report("$status · 표시 시간 종료")
+        } finally {
+            monitoring = false
+            hide()
+        }
+    }
+}
+
+private class RailMark(service: RailService, private val rect: Rect, private val message: String) : View(service) {
+    private val dp = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val type = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 17 * dp
+        isFakeBoldText = true
+    }
+
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+
+    override fun onDraw(canvas: Canvas) {
+        val origin = IntArray(2)
+        getLocationOnScreen(origin)
+        val box = RectF(rect).apply { offset(-origin[0].toFloat(), -origin[1].toFloat()) }
+        paint.style = Paint.Style.STROKE
+        paint.color = Color.WHITE
+        paint.strokeWidth = 8 * dp
+        canvas.drawRoundRect(box, 12*dp, 12*dp, paint)
+        paint.color = 0xFFD93D00.toInt()
+        paint.strokeWidth = 5 * dp
+        canvas.drawRoundRect(box, 12*dp, 12*dp, paint)
+        val pad = 12 * dp
+        val w = minOf(width - 4 * pad, 290 * dp).toInt().coerceAtLeast(1)
+        val layout = StaticLayout.Builder.obtain(message, 0, message.length, type, w)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(3).build()
+        val h = layout.height + 2 * pad
+        val x = (box.centerX() - w/2 - pad).coerceIn(pad, maxOf(pad,width-w-3*pad))
+        val y = if (box.bottom + h + 2*pad < height) box.bottom + pad else box.top-h-pad
+        paint.style = Paint.Style.FILL
+        paint.color = 0xFF123C40.toInt()
+        canvas.drawRoundRect(x,y,x+w+2*pad,y+h,pad,pad,paint)
+        canvas.translate(x+pad,y+pad)
+        layout.draw(canvas)
+    }
+}
