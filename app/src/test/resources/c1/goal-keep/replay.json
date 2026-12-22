@@ -1,5 +1,6 @@
 {
   "note": "[모의] 3.5.2.2 일반 앱 재생용. 응답은 앱 파트가 C1 0.11.0 모양(korail ok02 · ok03)과 12/22 실서버 시험 순서를 따라 만든 값이며 실제 서버 응답이 아니다. 발화 원문 · 계정 · 서버 주소 · 실제 식별값은 없다.",
+  "partialGoal": "[모의] 부분 목표 가정. C1 0.11.0의 Goal은 goal이 있으면 package와 task를 모두 요구한다. 08-task · 09b-add · 09a-kept · 09a-reorder의 goal에는 package나 task 한쪽만 있는 단계가 있고, 이는 실제 응답 형식이 아니라 부분 목표를 가정한 모의 시험이다. 실제 응답 형식과 변경 항목은 석주님이 우진님과 대조한 뒤 맞춘다.",
   "scenarios": [
     {
       "id": "07-app",
@@ -19,7 +20,7 @@
     },
     {
       "id": "08-task",
-      "title": "08 할 일이 애매함: 앱은 그대로 두고 할 일만 채움",
+      "title": "08 할 일이 애매함: 앱은 그대로 두고 할 일만 채움 [모의 · 부분 목표 가정]",
       "steps": [
         {"response": {"sessionId": "gs_mock_08", "requestId": "mock-08-1", "utteranceId": "utt-08-1", "status": "ASK",
           "ask": {"type": "QUESTION", "text": "카카오톡에서 무엇을 도와드릴까요?", "options": ["메시지 보내기", "사진 보내기"]},
@@ -36,7 +37,7 @@
     },
     {
       "id": "09b-add",
-      "title": "09-B 할 일 질문에 예매 조건까지 답하고 네",
+      "title": "09-B 할 일 질문에 예매 조건까지 답하고 네 [모의 · 부분 목표 가정]",
       "steps": [
         {"response": {"sessionId": "gs_mock_09b", "requestId": "mock-09b-1", "utteranceId": "utt-09b-1", "status": "ASK",
           "ask": {"type": "QUESTION", "text": "코레일톡에서 무엇을 도와드릴까요?", "options": []},
@@ -70,7 +71,7 @@
     },
     {
       "id": "09a-kept",
-      "title": "09-A 주문 취소를 정한 뒤 앱만 답함",
+      "title": "09-A 주문 취소를 정한 뒤 앱만 답함 [모의 · 부분 목표 가정]",
       "steps": [
         {"response": {"sessionId": "gs_mock_09a", "requestId": "mock-09a-1", "utteranceId": "utt-09a-1", "status": "ASK",
           "ask": {"type": "QUESTION", "text": "어느 앱으로 하실까요?", "options": ["배달의민족"]},
@@ -87,7 +88,7 @@
     },
     {
       "id": "09a-reorder",
-      "title": "09-A 앱만 답했는데 주문 취소가 재주문으로 바뀜",
+      "title": "09-A 앱만 답했는데 주문 취소가 재주문으로 바뀜 [모의 · 부분 목표 가정]",
       "steps": [
         {"response": {"sessionId": "gs_mock_09a2", "requestId": "mock-09a2-1", "utteranceId": "utt-09a2-1", "status": "ASK",
           "ask": {"type": "QUESTION", "text": "어느 앱으로 하실까요?", "options": ["배달의민족"]},
