@@ -91,6 +91,17 @@ class ConnectomeDeciderTest {
         assertEquals("도착역", step.edge.selector?.string("text_has"))
     }
 
+    @Test
+    fun mockHomeWithInactiveFieldEdgeNeverSkipsToSearch() {
+        fun without(label: String) = requireNotNull(ConnectomeLoader.parse(KorailV6.copy { m ->
+            m.copy(edges = m.edges.map { if (it.selector?.string("text_has") == label) it.copy(status = "DRAFT") else it })
+        }))
+        // 도착역 칸 길이 꺼져 있으면 도착역이 달라도 열차 조회로 건너뛰지 않는다.
+        assertEquals(ConnectomeStep.Reason.NO_EDGE, reason(ConnectomeDecider.decide(without("도착역"), book, home(arrival = "부산"))))
+        // 출발역 칸 길이 꺼져 있어도 홈으로 보고 도착역을 먼저 비교한다.
+        assertEquals("도착역", guide(ConnectomeDecider.decide(without("출발역"), book, home(arrival = "부산"))).edge.selector?.string("text_has"))
+    }
+
     // 역 고르기 화면 (출발역 · 도착역 같이 씀)
 
     @Test

@@ -36,8 +36,10 @@ internal object KorailHome {
         elements: List<UiText>,
     ): ConnectomeDecider.Pick? {
         if (map.packageName != PACKAGE) return null
-        val fields = fieldEdges(candidates)
-        if (fields.size == HomeField.entries.size) return onHome(map, session, screen, candidates, fields, elements)
+        // 홈은 그 일 경로의 첫 화면이다. 칸 길이 몇 개 빠져도 홈으로 보고, 비교할 칸 길이 없으면 열차 조회로 건너뛰지 않는다.
+        if (screen == map.feature(session.feature)?.route?.firstOrNull()) {
+            return onHome(map, session, screen, candidates, fieldEdges(candidates), elements)
+        }
         val station = stationScreen(map, session.feature)
         if (station != null && screen == station) return onStation(session, candidates, elements)
         return null
@@ -83,11 +85,13 @@ internal object KorailHome {
         for (field in HomeField.entries) {
             val slot = field.slot ?: continue
             val goal = session.slots[slot] ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NEED_SLOT)
+            // 비교할 칸을 짚을 길이 없으면 값과 상관없이 넘어가지 않는다.
+            val edge = fields[field] ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NO_EDGE)
             val value = values[field]
                 ?: return ConnectomeDecider.Pick.No(
                     if (session.homeReread) ConnectomeStep.Reason.ASK_HOME else ConnectomeStep.Reason.REREAD_HOME,
                 )
-            if (!same(value, goal)) return ConnectomeDecider.Pick.Edge(fields.getValue(field))
+            if (!same(value, goal)) return ConnectomeDecider.Pick.Edge(edge)
         }
         val next = map.nextOnRoute(session.feature, screen)
         val search = candidates.singleOrNull { it.to == next } ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NO_EDGE)
