@@ -19,12 +19,25 @@ internal data class Connectome(
     @SerialName("package") val packageName: String = "",
     @SerialName("map_version") val mapVersion: Int = 0,
     @SerialName("app_version_range") val appVersionRange: VersionRange? = null,
+    @SerialName("match_defaults") val matchDefaults: MatchDefaults = MatchDefaults(),
+    @SerialName("risk_rules") val riskRules: List<RiskRule> = emptyList(),
     val features: List<Feature> = emptyList(),
     val screens: List<Screen> = emptyList(),
     val edges: List<Edge> = emptyList(),
 ) {
     @Serializable
     data class VersionRange(val from: String? = null, val to: String? = null)
+
+    /** 화면 판별 기준. 토큰이 [minOverlap] 이상 맞고, 1등이 2등보다 [minMargin] 이상 앞서야 한다. */
+    @Serializable
+    data class MatchDefaults(
+        @SerialName("min_overlap") val minOverlap: Double = 0.5,
+        @SerialName("min_margin") val minMargin: Double = 0.2,
+    )
+
+    /** 이 글자가 든 버튼은 말하고 확인 뒤에 짚는다(예매 · 결제 · 구매). */
+    @Serializable
+    data class RiskRule(@SerialName("text_has") val textHas: List<String> = emptyList())
 
     @Serializable
     data class Feature(
@@ -56,6 +69,8 @@ internal data class Connectome(
         val to: String = "",
         val action: String = "",
         val selector: JsonObject? = null,
+        /** 이 조건(예: {arrival})이 화면에 보일 때까지 되풀이하는 길이다. */
+        @SerialName("repeat_until") val repeatUntil: String? = null,
         val say: String? = null,
         val important: Boolean? = null,
         val confirm: Boolean = false,
@@ -68,6 +83,15 @@ internal data class Connectome(
     val screenKeys: Set<String> by lazy { screens.mapTo(linkedSetOf()) { it.key } }
 
     fun feature(key: String): Feature? = features.firstOrNull { it.key == key }
+
+    fun screen(key: String): Screen? = screens.firstOrNull { it.key == key }
+
+    /** 그 일의 정상 경로에서 [screen] 다음 화면. 경로에 없으면 null. */
+    fun nextOnRoute(feature: String, screen: String): String? {
+        val route = feature(feature)?.route ?: return null
+        val at = route.indexOf(screen)
+        return if (at < 0) null else route.getOrNull(at + 1)
+    }
 
     /** [screen]에서 [feature]를 할 때 쓸 수 있는 길. ACTIVE이고, 그 일의 길이거나 공통 길이다. */
     fun usableEdges(screen: String, feature: String): List<Edge> =

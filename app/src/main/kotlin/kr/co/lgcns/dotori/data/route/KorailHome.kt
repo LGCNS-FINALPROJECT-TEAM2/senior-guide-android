@@ -1,0 +1,115 @@
+package kr.co.lgcns.dotori.data.route
+
+/**
+ * 코레일톡 홈의 칸. 순서가 정해져 있다(석주님 12/22 홈 칸 표).
+ * [label]은 커넥톰 길의 selector.text_has와 같다. 길 번호로 찾지 않고 이 글자로 찾는다.
+ * [slot]이 있는 칸(도착역 · 가는날)만 목표와 비교한다. 나머지는 사용자가 직접 고른다.
+ */
+internal enum class HomeField(val label: String, val slot: String?, val sayKey: String?) {
+    DEPARTURE("출발역", null, "home_departure"),
+    ARRIVAL("도착역", "arrival", null),
+    DATE("가는날", "date", null),
+    PASSENGERS("인원,", null, "home_passengers"),
+    SEAT("좌석", null, "home_seat"),
+}
+
+/**
+ * 코레일톡에만 쓰는 홈 규칙. 공통 엔진과 나눠 둔다.
+ *
+ * - 홈에 올 때마다 칸 값을 새로 읽는다(상태를 갖지 않는다).
+ * - 도착역 → 가는날 순서로 목표와 비교하고, 이미 맞는 칸은 건너뛰어 처음 틀린 칸부터 짚는다.
+ * - 못 읽으면 한 번 더 읽고, 그래도 모르면 서버나 사용자에게 넘긴다. 그 전에는 열차 조회를 짚지 않는다.
+ * - 둘 다 맞으면 열차 조회를 짚고, 말하지 않은 출발역 · 인원 · 좌석을 한 번 읽어 드린다. 못 읽은 값은 건너뛴다.
+ * - 역 고르기 화면은 출발역과 도착역이 같이 쓰므로 세션의 [GuideSession.homeItem]으로 나눈다.
+ * - 가는날 값의 형식 맞추기(date_md)는 12/23 확정 뒤에 넣는다. 지금은 같은 형식의 글자로 비교한다.
+ */
+internal object KorailHome {
+
+    const val PACKAGE = "com.korail.talk"
+
+    /** 코레일톡 홈이나 역 고르기 화면이면 고른 결과, 아니면 null(공통 규칙으로 넘긴다). */
+    fun choose(
+        map: Connectome,
+        session: GuideSession,
+        screen: String,
+        candidates: List<Connectome.Edge>,
+        elements: List<UiText>,
+    ): ConnectomeDecider.Pick? {
+        if (map.packageName != PACKAGE) return null
+        val fields = fieldEdges(candidates)
+        if (fields.size == HomeField.entries.size) return onHome(map, session, screen, candidates, fields, elements)
+        val station = stationScreen(map, session.feature)
+        if (station != null && screen == station) return onStation(session, candidates, elements)
+        return null
+    }
+
+    /** 홈 칸 → 그 칸을 누르는 길. selector.text_has로 찾는다. */
+    fun fieldEdges(edges: List<Connectome.Edge>): Map<HomeField, Connectome.Edge> =
+        HomeField.entries.mapNotNull { field ->
+            edges.singleOrNull { it.selector?.string("text_has") == field.label }?.let { field to it }
+        }.toMap()
+
+    /** 출발역 칸과 도착역 칸이 같이 가는 화면이 역 고르기 화면이다. */
+    fun stationScreen(map: Connectome, feature: String): String? {
+        val active = map.edges.filter { it.isActive && (it.feature == null || it.feature == feature) }
+        val departure = active.firstOrNull { it.selector?.string("text_has") == HomeField.DEPARTURE.label }?.to
+        val arrival = active.firstOrNull { it.selector?.string("text_has") == HomeField.ARRIVAL.label }?.to
+        return departure?.takeIf { it == arrival }
+    }
+
+    /**
+     * 홈 칸 값을 읽는다. 칸 이름이 든 버튼에서 이름을 뺀 나머지가 값이다. 비어 있으면 못 읽은 것(null)이다.
+     * text_not_has(「바꾸기」)가 든 버튼은 칸이 아니다.
+     */
+    fun read(edges: Map<HomeField, Connectome.Edge>, elements: List<UiText>): Map<HomeField, String?> =
+        HomeField.entries.associateWith { field ->
+            val selector = edges[field]?.selector
+            val not = selector?.string("text_not_has")
+            val button = elements.filter { el ->
+                el.role == (selector?.string("role") ?: "BUTTON") && field.label in el.text && (not == null || not !in el.text)
+            }.singleOrNull()
+            button?.text?.replace(field.label, "")?.trim(' ', ',', '\n', ':')?.takeIf { it.isNotBlank() }
+        }
+
+    private fun onHome(
+        map: Connectome,
+        session: GuideSession,
+        screen: String,
+        candidates: List<Connectome.Edge>,
+        fields: Map<HomeField, Connectome.Edge>,
+        elements: List<UiText>,
+    ): ConnectomeDecider.Pick {
+        val values = read(fields, elements)
+        for (field in HomeField.entries) {
+            val slot = field.slot ?: continue
+            val goal = session.slots[slot] ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NEED_SLOT)
+            val value = values[field]
+                ?: return ConnectomeDecider.Pick.No(
+                    if (session.homeReread) ConnectomeStep.Reason.ASK_HOME else ConnectomeStep.Reason.REREAD_HOME,
+                )
+            if (!same(value, goal)) return ConnectomeDecider.Pick.Edge(fields.getValue(field))
+        }
+        val next = map.nextOnRoute(session.feature, screen)
+        val search = candidates.singleOrNull { it.to == next } ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NO_EDGE)
+        val readOut = HomeField.entries.mapNotNull { f -> f.sayKey?.let { key -> values[f]?.let { key to it } } }.toMap()
+        return ConnectomeDecider.Pick.Edge(search, readOut)
+    }
+
+    private fun onStation(session: GuideSession, candidates: List<Connectome.Edge>, elements: List<UiText>): ConnectomeDecider.Pick =
+        when (session.homeItem) {
+            HomeField.DEPARTURE -> candidates.singleOrNull { it.action == "PICK_BY_USER" }
+                ?.let { ConnectomeDecider.Pick.Edge(it) }
+                ?: ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NO_EDGE)
+            HomeField.ARRIVAL -> {
+                val key = "{${HomeField.ARRIVAL.slot}}"
+                val forArrival = candidates.filter { e ->
+                    e.repeatUntil == key || e.selector?.let { s -> s.string("text") == key || s.string("text_has") == key } == true
+                }
+                ConnectomeDecider.byVisibility(forArrival, session, elements)
+            }
+            else -> ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NEED_HOME_ITEM)
+        }
+
+    /** 띄어쓰기를 빼고 같은 글자인지 본다. */
+    private fun same(value: String, goal: String) = value.filterNot { it.isWhitespace() } == goal.filterNot { it.isWhitespace() }
+}
