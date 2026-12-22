@@ -23,7 +23,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         ToriTapRouter(
             isGuiding = { app.activeSource != null },
             startRequest = { app.startGuide(GuideSource.TORI) },
-            openMenu = {},
+            openMenu = { app.requestMenu() },
             gate = TapGate(ToriTapRouter.REPEAT_TAP_MS) { SystemClock.uptimeMillis() },
         )
     }

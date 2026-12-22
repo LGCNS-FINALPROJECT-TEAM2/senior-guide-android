@@ -41,4 +41,29 @@ class SingleOverlayTest {
         assertTrue(overlay.show(::make))
         assertEquals(listOf("tori-2"), onScreen)
     }
+
+    @Test fun failedWindowAddDoesNotCrashAndLeavesNothing() {
+        var broken = true
+        val flaky = SingleOverlay<String>(
+            add = { if (broken) throw IllegalStateException("token is not valid") else onScreen += it },
+            remove = { onScreen -= it },
+        )
+        assertFalse(flaky.show(::make))
+        assertFalse(flaky.isShowing)
+        assertTrue(flaky.lastFailure is IllegalStateException)
+        assertTrue(onScreen.isEmpty())
+
+        broken = false
+        assertTrue(flaky.show(::make))
+        assertNull(flaky.lastFailure)
+        assertEquals(listOf("tori-2"), onScreen)
+    }
+
+    @Test fun hideClearsStateEvenIfTheWindowIsAlreadyGone() {
+        val gone = SingleOverlay<String>(add = { onScreen += it }, remove = { throw IllegalArgumentException("not attached") })
+        gone.show(::make)
+        assertTrue(gone.hide())
+        assertFalse(gone.isShowing)
+        assertFalse(gone.hide())
+    }
 }
