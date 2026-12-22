@@ -70,15 +70,20 @@ class GoalConversation {
     /** 서버로 내보낸 답 수. 새 요청을 끼워 넣지 않았는지 이 수로 본다. */
     val answersSent: Int get() = lines.count { it is GoalLogLine.Answered }
 
+    /**
+     * 응답 하나를 받는다. [fixTarget]은 사용자가 고치라고 한 값(예 `slots.arrival`)이며,
+     * 근거가 있을 때만 넣는다([GoalKeeper.accept]).
+     */
     @Synchronized
-    fun receive(r: C1IntentResponse): GoalStep {
-        val judgement = keeper.accept(r)
+    fun receive(r: C1IntentResponse, fixTarget: Set<String>? = null): GoalStep {
+        val judgement = keeper.accept(r, fixTarget)
         val step = stepFor(r, judgement)
         if (judgement.applied) session = r.sessionId
         if (step is GoalStep.Question || step is GoalStep.Confirm) {
             if (step != shown) answeredKey = null
             shown = step
-        } else if (step is GoalStep.OpenApp) {
+        } else if (step is GoalStep.OpenApp || step is GoalStep.PassOn) {
+            // 앱을 열거나 취소 · 중단으로 넘긴 뒤에는 이전 질문에 답하지 않는다.
             shown = null
         }
         lines += GoalLogLine.Received(judgement, step)
@@ -106,10 +111,17 @@ class GoalConversation {
     private fun stepFor(r: C1IntentResponse, j: GoalJudgement): GoalStep = when (j.verdict) {
         GoalVerdict.REJECTED, GoalVerdict.DUPLICATE -> GoalStep.Ignore(j.verdict)
         GoalVerdict.WAITING -> GoalStep.Wait(r.retryAfterMs ?: 0)
-        // 첫 응답에 goal이 없으면 비교할 목표도 없다. 질문은 그대로 보여 준다(07 빈 목표).
-        GoalVerdict.UNVERIFIED -> if (keeper.goal == null) forward(r) else GoalStep.Hold(j.verdict, keeper.goal)
-        GoalVerdict.BROKEN -> GoalStep.Hold(j.verdict, keeper.goal)
-        GoalVerdict.KEPT, GoalVerdict.CHANGED -> forward(r)
+        // 세션 · 중복 · 유효성 검사를 통과한 취소(DONE)와 중단(STOP)은 goal이 없어도 목표 비교에 막히지 않는다.
+        // 원래 동작과 사유를 그대로 다음 처리기로 넘긴다. 취소는 종료, 확인 거절은 세션을 두고 진행만 멈춘다.
+        else -> when (val action = GuideResponseInterpreter.intent(r)) {
+            is GuideAction.Done, is GuideAction.Stop -> GoalStep.PassOn(action)
+            else -> when (j.verdict) {
+                // 첫 응답에 goal이 없으면 비교할 목표도 없다. 질문은 그대로 보여 준다(07 빈 목표).
+                GoalVerdict.UNVERIFIED -> if (keeper.goal == null) forward(r) else GoalStep.Hold(j.verdict, keeper.goal)
+                GoalVerdict.BROKEN -> GoalStep.Hold(j.verdict, keeper.goal)
+                else -> forward(r)
+            }
+        }
     }
 
     private fun forward(r: C1IntentResponse): GoalStep = when (val action = GuideResponseInterpreter.intent(r)) {

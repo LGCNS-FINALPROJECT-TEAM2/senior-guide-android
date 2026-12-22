@@ -3,6 +3,8 @@ package kr.co.lgcns.dotori.guide.session
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kr.co.lgcns.dotori.guide.response.C1Ask
 import kr.co.lgcns.dotori.guide.response.C1IntentResponse
 import kr.co.lgcns.dotori.guide.response.GuideAction
@@ -47,7 +49,10 @@ enum class GoalVerdict {
     /** 고치지 않은 조건이 사라졌거나, 물어보지 않은 값이 바뀜. 앱은 이전 목표를 그대로 둔다 */
     BROKEN,
 
-    /** 서버가 goal을 보내지 않아 유지 여부를 알 수 없음 */
+    /**
+     * 유지 여부를 알 수 없음. 서버가 goal을 보내지 않았거나,
+     * 무엇을 고치라 했는지 근거 없이 조건이 두 개 이상 한꺼번에 바뀐 경우. 앱은 이전 목표를 그대로 둔다
+     */
     UNVERIFIED,
 
     /** WAIT. 아직 답이 아니라서 같은 발화 번호로 다시 묻는다. 처리한 번호로 치지 않는다 */
@@ -74,6 +79,10 @@ data class GoalJudgement(
     val verdict: GoalVerdict,
     /** 앱 상태(세션 · 목표 · 다음 질문)에 반영했는지 */
     val applied: Boolean,
+    /** 사용자가 고치라고 한 값(근거가 있을 때만). null이면 근거 없음 */
+    val fixTarget: Set<String>? = null,
+    /** OPEN_APP의 app.package가 확인한 목표 앱(goal.package)과 다름 */
+    val appMismatch: Boolean = false,
 )
 
 /** 안내 한 번(세션 하나)의 목표를 지킨다. 안내마다 새로 만든다. */
@@ -91,8 +100,13 @@ class GoalKeeper {
     /** 받은 응답마다 한 줄씩 쌓인 상태 기록 */
     val log: List<GoalJudgement> get() = history.toList()
 
+    /**
+     * 응답 하나를 판정한다.
+     * [fixTarget]은 사용자가 고치라고 한 값(예 `slots.arrival`)이다. 앱은 답변 문장을 해석하지 않으므로
+     * 근거(플랫폼과 협의 중)가 있을 때만 넣는다. 없으면 null이다.
+     */
     @Synchronized
-    fun accept(r: C1IntentResponse): GoalJudgement {
+    fun accept(r: C1IntentResponse, fixTarget: Set<String>? = null): GoalJudgement {
         val sameSession = session == null || session == r.sessionId
         val newUtterance = r.utteranceId !in handled
         val action = GuideResponseInterpreter.intent(r)
@@ -102,7 +116,7 @@ class GoalKeeper {
                 skip(r, sameSession, newUtterance, GoalVerdict.REJECTED)
             !newUtterance -> skip(r, sameSession, newUtterance = false, GoalVerdict.DUPLICATE)
             action is GuideAction.Wait -> skip(r, sameSession, newUtterance, GoalVerdict.WAITING)
-            else -> compare(r, action)
+            else -> compare(r, action, fixTarget)
         }
         history += judgement
         return judgement
@@ -111,7 +125,7 @@ class GoalKeeper {
     private fun skip(r: C1IntentResponse, sameSession: Boolean, newUtterance: Boolean, verdict: GoalVerdict) =
         GoalJudgement(r.utteranceId, pending, sameSession, newUtterance, verdict = verdict, applied = false)
 
-    private fun compare(r: C1IntentResponse, action: GuideAction): GoalJudgement {
+    private fun compare(r: C1IntentResponse, action: GuideAction, fixTarget: Set<String>?): GoalJudgement {
         val asked = pending
         val before = goal?.values.orEmpty()
         val after = GuideGoal.from(r.goal)
@@ -122,10 +136,20 @@ class GoalKeeper {
         val lost = if (after == null) emptySet() else before.keys - now.keys
         val filled = now.keys - before.keys
 
+        // 확인한 목표 앱과 실제로 열 앱이 달라도 목표 비교만으로는 통과한다. 따로 막는다.
+        val appMismatch = action is GuideAction.OpenApp &&
+            (now[PACKAGE] as? JsonPrimitive)?.contentOrNull != action.packageName
+        val conditionAsk = asked == AskKind.CONDITION || asked == AskKind.CONFIRM || asked == null
+
         val verdict = when {
             after == null -> GoalVerdict.UNVERIFIED
             lost.isNotEmpty() -> GoalVerdict.BROKEN
             changed.any { !allowed(asked, it) } -> GoalVerdict.BROKEN
+            appMismatch -> GoalVerdict.BROKEN
+            // 고칠 값이 확인됐으면(예 도착역) 그 밖의 값(예 날짜)이 바뀐 응답은 막는다.
+            fixTarget != null && changed.any { it !in fixTarget } -> GoalVerdict.BROKEN
+            // 근거 없이 조건이 두 개 이상 한꺼번에 바뀌면, 사용자가 둘 다 고쳤는지 알 수 없다.
+            fixTarget == null && conditionAsk && changed.size > 1 -> GoalVerdict.UNVERIFIED
             changed.isEmpty() && filled.isEmpty() -> GoalVerdict.KEPT
             else -> GoalVerdict.CHANGED
         }
@@ -146,6 +170,8 @@ class GoalKeeper {
             lost = lost,
             verdict = verdict,
             applied = true,
+            fixTarget = fixTarget,
+            appMismatch = appMismatch,
         )
     }
 

@@ -11,6 +11,9 @@ import org.junit.Test
 /**
  * 3.5.2.2 판정표의 모의 시험. 응답은 앱 파트가 C1 0.11.0 모양(korail ok02 · ok03)을 따라 만든 값이고
  * 실제 서버에서 받은 답이 아니다. 07 앱 되묻기 · 08 할 일 되묻기 · 09 추가 답변으로 조건 하나 고치기.
+ *
+ * 08 · 09-B · 09-A의 package나 task 한쪽만 있는 goal은 [모의] 부분 목표 가정이다. C1 0.11.0 Goal은
+ * goal이 있으면 package와 task를 모두 요구하므로, 실제 응답 형식은 석주님 · 우진님 대조 뒤 맞춘다.
  */
 class GoalKeeperTest {
 
@@ -209,6 +212,62 @@ class GoalKeeperTest {
         assertEquals(GoalVerdict.BROKEN, answer.verdict)
         assertEquals(setOf("slots.date"), answer.lost)
         assertEquals("\"대전\"", keeper.goal!!.values["slots.arrival"].toString())
+    }
+
+    // 09 도착역만 고쳤는데 날짜까지 바뀌는 경우(#38 리뷰). 고칠 값의 근거는 플랫폼과 협의 중이라 [모의]로 넣는다.
+    private val arrivalOnly = setOf("slots.arrival")
+
+    @Test
+    fun case09ArrivalAndDateBothChangedWithoutEvidenceIsUnverified() {
+        val keeper = GoalKeeper()
+        keeper.accept(intent("utt-09-1", ask = confirm, goal = rail()))
+
+        val answer = keeper.accept(intent("utt-09-2", ask = confirm, goal = rail(arrival = "부산", date = "2026-12-25")))
+        assertEquals(GoalVerdict.UNVERIFIED, answer.verdict)
+        assertEquals(setOf("slots.arrival", "slots.date"), answer.changed)
+        assertNull(answer.fixTarget)
+        assertEquals("\"대전\"", keeper.goal!!.values["slots.arrival"].toString())
+        assertEquals("\"2026-12-24\"", keeper.goal!!.values["slots.date"].toString())
+    }
+
+    @Test
+    fun case09ArrivalTargetButDateAlsoChangedIsBroken() {
+        val keeper = GoalKeeper()
+        keeper.accept(intent("utt-09-1", ask = confirm, goal = rail()))
+
+        val answer = keeper.accept(
+            intent("utt-09-2", ask = confirm, goal = rail(arrival = "부산", date = "2026-12-25")),
+            fixTarget = arrivalOnly,
+        )
+        assertEquals(GoalVerdict.BROKEN, answer.verdict)
+        assertEquals(arrivalOnly, answer.fixTarget)
+        assertEquals("\"대전\"", keeper.goal!!.values["slots.arrival"].toString())
+        assertEquals("\"2026-12-24\"", keeper.goal!!.values["slots.date"].toString())
+    }
+
+    @Test
+    fun case09ArrivalTargetAndOnlyArrivalChangedIsChanged() {
+        val keeper = GoalKeeper()
+        keeper.accept(intent("utt-09-1", ask = confirm, goal = rail()))
+
+        val answer = keeper.accept(intent("utt-09-2", ask = confirm, goal = rail(arrival = "부산")), fixTarget = arrivalOnly)
+        assertEquals(GoalVerdict.CHANGED, answer.verdict)
+        assertEquals("\"부산\"", keeper.goal!!.values["slots.arrival"].toString())
+        assertEquals("\"2026-12-24\"", keeper.goal!!.values["slots.date"].toString())
+    }
+
+    // OPEN_APP의 실행 대상이 확인한 목표 앱과 다르면 막는다(#38 리뷰)
+    @Test
+    fun openAppForOtherPackageIsBrokenAndOldGoalStays() {
+        val keeper = GoalKeeper()
+        keeper.accept(intent("utt-1", ask = confirm, goal = rail()))
+
+        val open = keeper.accept(
+            intent("utt-2", status = "OPEN_APP", goal = rail(), extra = ""","app":{"package":"org.example.other"}"""),
+        )
+        assertEquals(GoalVerdict.BROKEN, open.verdict)
+        assertTrue(open.appMismatch)
+        assertEquals("\"com.korail.talk\"", keeper.goal!!.values["package"].toString())
     }
 
     @Test
