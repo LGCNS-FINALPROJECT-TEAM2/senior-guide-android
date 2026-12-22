@@ -5,7 +5,10 @@ import kr.co.lgcns.dotori.BuildConfig
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.privacy.*
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Test
@@ -26,9 +29,11 @@ class GuideSessionTest {
 
     private val sent = mutableListOf<Sent>()
     private val results = mutableListOf<Pair<GuideAction, RailFrame?>>()
-    private val errors = mutableListOf<Int?>()
+    private val errors = mutableListOf<GuideHttpError?>()
     private val ended = mutableListOf<Boolean>()
     private var tick: (() -> Unit)? = null
+    private var delayMs = 0L
+    private var canRetry = false
     private val session = GuideSession(
         GuideTransport.Connection.create("https://example.test", "a.b.c")!!,
         GuideSender { request, callback ->
@@ -36,8 +41,9 @@ class GuideSessionTest {
             sent.add(item)
             Cancelable { item.cancelled = true }
         },
-        RetryTimer { _, task -> tick = task; Cancelable { tick = null } },
-        { a, f -> results.add(a to f) }, { errors.add(it) }, { ended.add(it) }
+        RetryTimer { ms, task -> delayMs = ms; tick = task; Cancelable { tick = null } },
+        { a, f -> results.add(a to f) }, { errors.add(it) }, { ended.add(it) },
+        retryAvailable = { canRetry = it },
     )
     private val env = RailEnvironment("6.0", 600, 1.3f, 1080, 2400)
     private val frame = RailFrame(1, mapOf(
@@ -59,6 +65,147 @@ class GuideSessionTest {
     private fun Sent.waiting() = reply("WAIT") {
         put("reason", "AI_PENDING")
         put("retryAfterMs", 300)
+    }
+
+    private fun Sent.http(status: Int, body: String, retryAfter: String? = null) {
+        val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+            .code(status).message("test").body(body.toResponseBody())
+            .apply { retryAfter?.let { header("Retry-After", it) } }.build()
+        callback(runCatching { response.use { it.guideBody() } })
+    }
+
+    @Test fun revokedIntentClosesLocallyWithoutEndOrFurtherRequests() {
+        session.guideIntent("예매", GuideInput.TEXT, supportedPackages)
+        sent.single().reply("STOP") { put("reason", "NO_AI_CONSENT") }
+        assertTrue(GuideResponseInterpreter.consentRevoked(results.single().first))
+        assertFalse(session.guideIntent("다시", GuideInput.TEXT, supportedPackages))
+        assertFalse(session.guideNext(frame, env))
+        session.guideEnd()
+        session.guideEnd(true)
+        assertEquals(1, sent.size)
+        assertTrue(ended.isEmpty())
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun revokedNextAfterWaitDropsFrameAndIgnoresLateCallbacks() {
+        open()
+        session.guideNext(frame, env)
+        sent.last().waiting()
+        val timer = tick!!
+        timer()
+        val poll = sent.last()
+        poll.reply("STOP") { put("reason", "NO_AI_CONSENT") }
+        session.guideEnd()
+        timer()
+        poll.guide()
+        assertEquals(3, sent.size)
+        assertEquals(2, results.size)
+        assertTrue(GuideResponseInterpreter.consentRevoked(results.last().first))
+        assertNull(results.last().second)
+        assertFalse(session.guideNext(frame, env))
+    }
+
+    @Test fun unrelatedStopAndNonStopConsentReasonDoNotSuppressNormalEnd() {
+        open()
+        session.guideNext(frame, env)
+        sent.last().reply("PICK_BY_USER") { put("reason", "NO_AI_CONSENT") }
+        assertTrue(results.last().first is GuideAction.PickByUser)
+        assertTrue(session.guideNext(frame, env))
+        sent.last().reply("STOP") { put("reason", "OUT_OF_SCOPE") }
+        session.guideEnd()
+        assertEquals("end", sent.last().request.url.pathSegments.last())
+    }
+
+    @Test fun busyIntentIsNotWaitOrRevocation() {
+        session.guideIntent("예매", GuideInput.TEXT, supportedPackages)
+        sent.single().http(503, """{"error":{"code":"SERVER_BUSY","message":"internal"},"traceId":"t"}""", "17")
+        assertEquals(GuideHttpError(503, "SERVER_BUSY", 17), errors.single())
+        assertTrue(errors.single()!!.serverBusy)
+        assertEquals(17000L, delayMs)
+        assertFalse(session.retryBusy())
+        assertFalse(canRetry)
+        assertTrue(results.isEmpty())
+        assertEquals(1, sent.size)
+        val timer = tick!!
+        timer()
+        assertTrue(canRetry)
+        assertEquals(1, sent.size)
+        assertTrue(session.retryBusy())
+        timer()
+        assertFalse(canRetry)
+        assertFalse(session.retryBusy())
+        assertEquals(sent.first().body, sent.last().body)
+        assertEquals(2, sent.size)
+        sent.first().reply("STOP") { put("reason", "NO_AI_CONSENT") }
+        assertTrue(results.isEmpty())
+        sent.last().reply("STOP") { put("reason", "NO_AI_CONSENT") }
+        session.guideEnd()
+        assertEquals(2, sent.size)
+        assertTrue(GuideResponseInterpreter.consentRevoked(results.single().first))
+    }
+
+    @Test fun busyDuringNextPollKeepsSessionButStopsPolling() {
+        open()
+        session.guideNext(frame, env)
+        sent.last().waiting()
+        val timer = tick!!
+        timer()
+        sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", "4")
+        timer()
+        assertEquals(GuideHttpError(503, "SERVER_BUSY", 4), errors.single())
+        assertEquals(3, sent.size)
+        assertEquals(1, results.size)
+        assertEquals(4000L, delayMs)
+        val poll = sent.last().body
+        tick!!()
+        assertTrue(session.retryBusy())
+        assertEquals(poll, sent.last().body)
+        assertEquals(JsonPrimitive("s"), sent.last().body["sessionId"])
+        sent.last().guide()
+        assertTrue(results.last().first is GuideAction.Highlight)
+        session.guideEnd()
+        assertEquals("end", sent.last().request.url.pathSegments.last())
+    }
+
+    @Test fun invalidErrorDataDoesNotInventConsentOrRetryTiming() {
+        open()
+        for (value in listOf(null, "bad", "-1", "0", "9999999999999999999999")) {
+            assertTrue(session.guideNext(frame, env))
+            sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", value)
+            assertEquals(GuideHttpError(503, "SERVER_BUSY", null), errors.last())
+            assertEquals(10000L, delayMs)
+            session.screenChanged()
+        }
+        for (body in listOf("{", "x".repeat(65537), """{"error":"SERVER_BUSY"}""")) {
+            session.guideNext(frame, env)
+            sent.last().http(503, body, "8")
+            assertEquals(GuideHttpError(503, null, 8), errors.last())
+            assertFalse(errors.last()!!.serverBusy)
+        }
+        assertNull(tick)
+        assertEquals(1, results.size)
+    }
+
+    @Test fun navigationAndCloseInvalidateBusyRetriesBeforeAndAfterDelay() {
+        open()
+        for (ready in listOf(false, true)) {
+            assertTrue(session.guideNext(frame, env))
+            sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", "2")
+            val timer = tick!!
+            if (ready) timer()
+            session.screenChanged()
+            timer()
+            assertFalse(canRetry)
+            assertFalse(session.retryBusy())
+        }
+        assertTrue(session.guideIntent("예매", GuideInput.TEXT, supportedPackages))
+        sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", "2")
+        val late = tick!!
+        session.guideEnd()
+        late()
+        assertFalse(canRetry)
+        assertFalse(session.retryBusy())
+        assertEquals(listOf("intent", "next", "next", "intent", "end"), sent.map { it.request.url.pathSegments.last() })
     }
 
     @Test fun realFieldsAndParentOnlyWithDotoriVersionOnEveryRoute() {
@@ -183,8 +330,8 @@ class GuideSessionTest {
         assertFalse(session.guideNext(frame, env.copy(screenW = 100)))
         assertFalse(session.guideNext(frame, env.copy(fontScale = Float.NaN)))
         assertTrue(session.guideNext(frame, env))
-        sent.last().callback(Result.failure(HttpFailure(401)))
-        assertEquals(listOf(401), errors)
+        sent.last().http(401, "")
+        assertEquals(401, errors.single()?.status)
         assertEquals(1, results.size)
     }
 }

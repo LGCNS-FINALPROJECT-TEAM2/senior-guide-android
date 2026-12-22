@@ -24,21 +24,28 @@ internal fun interface GuideSender {
     fun send(request: Request, receive: (Result<String>) -> Unit): Cancelable
 }
 
-internal class HttpFailure(val status: Int) : IOException()
+internal class HttpFailure(val error: GuideHttpError) : IOException()
+
+internal fun Response.guideBody(): String {
+    if (!isSuccessful) {
+        val body = if (code == 503) try {
+            peekBody(65537).bytes().takeIf { it.size <= 65536 }?.decodeToString()
+        } catch (_: IOException) {
+            null // 본문이 잘려도 HTTP 상태와 재시도 헤더는 전달한다.
+        } else null
+        throw HttpFailure(GuideResponseInterpreter.httpError(code, body, header("Retry-After")))
+    }
+    val bytes = peekBody(65537).bytes()
+    require(bytes.size <= 65536)
+    return bytes.decodeToString(throwOnInvalidSequence = true)
+}
 
 internal fun httpSender(dispatch: (() -> Unit) -> Unit) = GuideSender { request, receive ->
     val call = GuideTransport.client.newCall(request)
     call.enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) = dispatch { receive(Result.failure(e)) }
         override fun onResponse(call: Call, response: Response) {
-            val result = runCatching {
-                response.use {
-                    if (!it.isSuccessful) throw HttpFailure(it.code)
-                    val bytes = it.peekBody(65537).bytes()
-                    require(bytes.size <= 65536)
-                    bytes.decodeToString(throwOnInvalidSequence = true)
-                }
-            }
+            val result = runCatching { response.use { it.guideBody() } }
             dispatch { receive(result) }
         }
     })
@@ -49,15 +56,17 @@ internal fun httpSender(dispatch: (() -> Unit) -> Unit) = GuideSender { request,
 internal class GuideSession(
     private val connection: GuideTransport.Connection,
     private val sender: GuideSender,
-    timer: RetryTimer,
+    private val timer: RetryTimer,
     private val result: (GuideAction, RailFrame?) -> Unit,
-    private val failed: (Int?) -> Unit,
+    private val failed: (GuideHttpError?) -> Unit,
     private val ended: (Boolean) -> Unit,
+    private val retryAvailable: (Boolean) -> Unit,
 ) {
-    private class Pending(val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?)
+    private data class Pending(val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?)
     private var session: String? = null
     private var pending: Pending? = null
     private var call: Cancelable? = null
+    private var busyRetry: (() -> Unit)? = null
     private var closed = false
     private val gate = GuideCloseGate()
     private val retry = WaitRetry(timer, { request ->
@@ -123,7 +132,13 @@ internal class GuideSession(
         call = sender.send(request(if (next) "next" else "intent", body)) receive@{ response ->
             if (pending !== item || closed) return@receive
             call = null
-            val raw = response.getOrElse { return@receive fail((it as? HttpFailure)?.status) }
+            val raw = response.getOrElse {
+                val error = (it as? HttpFailure)?.error
+                if (error?.serverBusy == true) {
+                    return@receive offerRetry(item, requestId, waiting, error)
+                }
+                return@receive fail(error)
+            }
             val reply = if (next) GuideResponseInterpreter.next(raw) else GuideResponseInterpreter.intent(raw)
             if (reply.requestId != requestId || reply.key != item.key || reply.action is GuideAction.Reject)
                 return@receive fail(null)
@@ -146,21 +161,60 @@ internal class GuideSession(
         }
     }
 
+    // 503은 기존 요청을 사용자가 다시 보낸다. WAIT처럼 새 번호를 발급하지 않는다.
+    private fun offerRetry(item: Pending, requestId: String, waiting: Boolean, error: GuideHttpError) {
+        // 같은 번호로 재전송해도 이전 호출의 콜백은 참조 비교로 걸러낸다.
+        val paused = item.copy()
+        pending = paused
+        val seconds = error.retryAfterSeconds ?: 10L
+        if (seconds <= Long.MAX_VALUE / 1000) {
+            call = timer.schedule(seconds * 1000) {
+                if (pending !== paused || closed) return@schedule
+                call = null
+                busyRetry = { send(paused.copy(), requestId, waiting) }
+                retryAvailable(true)
+            }
+        }
+        failed(error)
+    }
+
+    fun retryBusy(): Boolean {
+        val resend = busyRetry ?: return false
+        clearBusyRetry()
+        resend()
+        return true
+    }
+
+    private fun clearBusyRetry() {
+        if (busyRetry == null) return
+        busyRetry = null
+        retryAvailable(false)
+    }
+
     private fun finish(action: GuideAction) {
         val frame = pending?.frame
         pending = null
+        if (GuideResponseInterpreter.consentRevoked(action)) {
+            // 서버가 이미 종료했다. UI의 닫기 콜백보다 먼저 후속 송신을 막는다.
+            closed = true
+            session = null
+            retry.cancel()
+            result(action, null)
+            return
+        }
         result(action, frame)
     }
 
-    private fun fail(status: Int?) {
+    private fun fail(error: GuideHttpError?) {
         pending = null
         retry.cancel()
-        failed(status)
+        failed(error)
     }
 
     fun screenChanged() {
         if (pending?.kind != RetryKind.NEXT) return
         pending = null
+        clearBusyRetry()
         retry.onScreenChanged()
         call?.cancel()
         call = null
@@ -170,6 +224,7 @@ internal class GuideSession(
         if (closed) return
         closed = true
         pending = null
+        clearBusyRetry()
         retry.cancel()
         call?.cancel()
         call = null

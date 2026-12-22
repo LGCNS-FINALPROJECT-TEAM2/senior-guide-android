@@ -2,6 +2,12 @@ package kr.co.lgcns.dotori.guide.response
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+internal data class GuideHttpError(val status: Int, val code: String?, val retryAfterSeconds: Long?) {
+    val serverBusy: Boolean get() = status == 503 && code == "SERVER_BUSY"
+}
 
 /**
  * C1 0.11.0 안내 응답을 [GuideAction]으로 바꾼다.
@@ -10,6 +16,21 @@ import kotlinx.serialization.json.Json
  * 강조 · 음성 · 재조회를 하지 않게 한다. status를 먼저 보고, 그다음 reason을 본다.
  */
 object GuideResponseInterpreter {
+
+    /** C1 오류 응답은 WAIT와 별개다. 개발자용 메시지와 추적 번호는 보관하지 않는다. */
+    internal fun httpError(status: Int, body: String?, retryAfter: String?): GuideHttpError {
+        val root = try {
+            body?.let { Json.parseToJsonElement(it) as? JsonObject }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        val code = (root?.get("error") as? JsonObject)?.get("code") as? JsonPrimitive
+        val seconds = retryAfter?.trim()?.toLongOrNull()?.takeIf { it > 0 }
+        return GuideHttpError(status, code?.takeIf { it.isString }?.content, seconds)
+    }
+
+    internal fun consentRevoked(action: GuideAction): Boolean =
+        action is GuideAction.Stop && action.reason == NO_AI_CONSENT
 
     private val json = Json {
         // 서버가 칸을 더 보내도 읽기는 성공시킨다(새 버전 칸 · timing 등 측정용 칸).

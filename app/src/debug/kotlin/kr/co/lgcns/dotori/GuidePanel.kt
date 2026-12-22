@@ -22,7 +22,7 @@ import kr.co.lgcns.dotori.perception.bounds.PixelBox
 @Composable
 internal fun GuidePanel(
     message: String, accepting: Boolean, options: List<String>, openRail: Boolean,
-    close: () -> Unit, send: (String, String, String, GuideInput) -> Unit, launch: () -> Unit,
+    close: () -> Unit, retry: (() -> Unit)?, send: (String, String, String, GuideInput) -> Unit, launch: () -> Unit,
 ) {
     var base by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
@@ -52,6 +52,7 @@ internal fun GuidePanel(
                     LaunchedEffect(Unit) { started = true }
                 }
                 if (openRail) Button(launch) { Text("코레일톡 열기") }
+                if (retry != null) Button(retry) { Text("다시 시도") }
                 TextButton(close) { Text("안내 종료") }
             }
         }

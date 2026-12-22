@@ -32,6 +32,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     private var options by mutableStateOf(emptyList<String>())
     private var accepting by mutableStateOf(true)
     private var openRail by mutableStateOf(false)
+    private var canRetry by mutableStateOf(false)
 
     @Suppress("DEPRECATION")
     private fun installed(name: String) = try {
@@ -51,16 +52,22 @@ internal class DebugGuideConfig : DotoriApplication() {
                 Cancelable { handler.removeCallbacks(task) }
             },
             ::receive,
-            failed = { code ->
+            failed = { error ->
                 awaitingHome = false
-                message = when (code) {
-                    401, 403 -> "인증이 거절됐습니다. 종료 후 새 인증으로 시작하세요."
+                message = when {
+                    error?.serverBusy == true ->
+                        "서버가 바쁩니다. ${error.retryAfterSeconds ?: 10}초 뒤 다시 시도해 주세요."
+                    error?.status == 401 || error?.status == 403 -> "인증이 거절됐습니다. 종료 후 새 인증으로 시작하세요."
                     else -> "통신 또는 응답 번호 확인 실패. 종료 후 다시 시작하세요."
                 }
             },
             ended = { ok -> if (!ok && activeSource == null) {
                 android.widget.Toast.makeText(this, "서버 종료 미확인", android.widget.Toast.LENGTH_SHORT).show()
             } },
+            retryAvailable = { ready ->
+                canRetry = ready
+                if (ready) message = "같은 요청을 다시 보낼 수 있습니다."
+            },
         )
         return true
     }
@@ -77,6 +84,11 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     private fun receive(action: GuideAction, frame: RailFrame?) {
         awaitingHome = false
+        if (GuideResponseInterpreter.consentRevoked(action)) {
+            closeGuide()
+            android.widget.Toast.makeText(this, "외부 AI 동의가 철회되어 안내를 종료했습니다.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         message = when {
             action is GuideAction.Ask -> {
                 options = action.ask.options
@@ -125,6 +137,9 @@ internal class DebugGuideConfig : DotoriApplication() {
     @Composable
     override fun GuideControls() {
         GuidePanel(message, accepting, options, openRail, ::closeGuide,
+            retry = if (canRetry) ({
+                if (session?.retryBusy() == true) message = "응답을 기다리고 있습니다."
+            }) else null,
             send = { base, token, text, type ->
                 if (session != null || begin(base, token)) submitGoal(text, type)
             },
@@ -141,6 +156,7 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     override fun closeGuide() {
         awaitingHome = false
+        canRetry = false
         session?.guideEnd()
         session = null
         clear()
