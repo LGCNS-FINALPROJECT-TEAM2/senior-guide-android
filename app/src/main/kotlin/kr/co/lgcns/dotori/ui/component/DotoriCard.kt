@@ -1,15 +1,19 @@
 package kr.co.lgcns.dotori.ui.component
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -21,11 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -132,9 +138,10 @@ fun DotoriCard(
 }
 
 /**
- * 두 가지 선택 버튼(예: 「수정하기」 · 「네, 맞아요」). 두 버튼 모두 높이 72dp, 사이 20dp다.
- * 기본은 한 줄에 나란히 둔다. 「코레일+ 열기」처럼 긴 글은 버튼 안에서 두 줄까지 쓰고 높이 72dp는 그대로다(화면 명세 4-3).
- * 폰 글자를 키워 두 줄로도 안 들어가는 버튼이 있을 때만 위아래로 놓고 사이를 12dp로 줄인다(12/22 해원님 확인).
+ * 두 가지 선택 버튼(예: 「수정하기」 · 「네, 맞아요」). 두 버튼 모두 높이 72dp 이상, 사이 20dp다.
+ * 기본은 한 줄에 나란히 둔다. 「코레일+ 열기」처럼 긴 글은 버튼 안에서 단어 사이로 두 줄까지 나눈다(「코레일+ / 열기」, 화면 명세 4-3).
+ * 단어 가운데에서 끊어야만 들어가면(폰 글자를 키운 경우 등) 위아래로 놓고 사이를 12dp로 줄인다(12/22 해원님 확인).
+ * 줄을 나누는 자리는 앱이 직접 정한다. 기기 · 미리보기마다 다른 글자 단위 줄바꿈(「열 / 기」)에 맡기지 않는다.
  * 빠르게 여러 번 눌러도 [onChoice]는 한 번만 부른다. 다음 질문으로 바뀌면 [resetKey]를 바꾼다.
  */
 @Composable
@@ -152,66 +159,57 @@ fun ChoiceButtons(
     val choose = { choice: Choice -> if (gate.tryFire()) onChoice(choice) }
     val measurer = rememberTextMeasurer()
     val padding = ButtonDefaults.ContentPadding
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
 
-    Layout(
-        modifier = modifier.fillMaxWidth(),
-        content = {
-            OutlinedButton(
-                onClick = { choose(Choice.Secondary) },
-                modifier = Modifier.heightIn(min = minHeight),
-                shape = shape,
-            ) { Text(secondaryLabel, style = label, textAlign = TextAlign.Center) }
-            Button(
-                onClick = { choose(Choice.Primary) },
-                modifier = Modifier.heightIn(min = minHeight),
-                shape = shape,
-            ) { Text(primaryLabel, style = label, textAlign = TextAlign.Center) }
-        },
-    ) { measurables, constraints ->
-        val width = constraints.maxWidth
-        val gap = DotoriTokens.BUTTON_GAP_DP.dp.roundToPx()
-        val stackGap = DotoriTokens.STACKED_BUTTON_GAP_DP.dp.roundToPx()
-        val heightPx = minHeight.roundToPx()
-        val half = (width - gap) / 2
-        // 버튼 안쪽 여백을 뺀 글자 폭에서 두 글 모두 두 줄 이하이면 나란히 둔다.
-        val sidePadding = padding.calculateLeftPadding(layoutDirection).roundToPx() +
-            padding.calculateRightPadding(layoutDirection).roundToPx()
-        val textWidth = (half - sidePadding).coerceAtLeast(0)
-        val sideBySide = listOf(secondaryLabel, primaryLabel).all { text ->
-            measurer.measure(
-                text = text,
-                style = label,
-                constraints = Constraints(maxWidth = textWidth),
-                layoutDirection = layoutDirection,
-                density = this,
-            ).lineCount <= MAX_LABEL_LINES
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val gap = DotoriTokens.BUTTON_GAP_DP.dp
+        // 나란히 놓을 때 버튼 하나의 안쪽 글자 폭.
+        val textWidthPx = with(density) {
+            ((maxWidth - gap) / 2 - padding.calculateLeftPadding(direction) - padding.calculateRightPadding(direction))
+                .roundToPx().coerceAtLeast(0)
         }
+        val fits = { line: String ->
+            measurer.measure(text = line, style = label, softWrap = false, maxLines = 1).size.width <= textWidthPx
+        }
+        val secondaryText = splitLabel(secondaryLabel, fits)
+        val primaryText = splitLabel(primaryLabel, fits)
 
-        if (sideBySide) {
-            // 한쪽만 두 줄이어도 두 버튼 높이를 맞춘다(최소 72dp).
-            val rowHeight = maxOf(heightPx, measurables.maxOf { it.maxIntrinsicHeight(half) })
-            val (secondary, primary) = measurables.map {
-                it.measure(Constraints(minWidth = half, maxWidth = half, minHeight = rowHeight))
-            }
-            val height = maxOf(secondary.height, primary.height)
-            layout(width, height) {
-                secondary.place(0, 0)
-                primary.place(width - half, 0)
+        if (secondaryText != null && primaryText != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                OutlinedButton(
+                    onClick = { choose(Choice.Secondary) },
+                    modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = minHeight),
+                    shape = shape,
+                ) { Text(secondaryText, style = label, textAlign = TextAlign.Center) }
+                Button(
+                    onClick = { choose(Choice.Primary) },
+                    modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = minHeight),
+                    shape = shape,
+                ) { Text(primaryText, style = label, textAlign = TextAlign.Center) }
             }
         } else {
-            val (secondary, primary) = measurables.map {
-                it.measure(Constraints(minWidth = width, maxWidth = width, minHeight = heightPx))
-            }
-            layout(width, primary.height + stackGap + secondary.height) {
-                primary.place(0, 0)
-                secondary.place(0, primary.height + stackGap)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(DotoriTokens.STACKED_BUTTON_GAP_DP.dp),
+            ) {
+                Button(
+                    onClick = { choose(Choice.Primary) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
+                    shape = shape,
+                ) { Text(primaryLabel, style = label, textAlign = TextAlign.Center) }
+                OutlinedButton(
+                    onClick = { choose(Choice.Secondary) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
+                    shape = shape,
+                ) { Text(secondaryLabel, style = label, textAlign = TextAlign.Center) }
             }
         }
     }
 }
-
-/** 나란히 놓인 버튼 안에서 글이 쓸 수 있는 최대 줄 수(화면 명세 4-3). */
-private const val MAX_LABEL_LINES = 2
 
 @Preview(name = "204 기본", widthDp = 360)
 @Preview(name = "204 폰 글자 200%", widthDp = 360, fontScale = 2f)
