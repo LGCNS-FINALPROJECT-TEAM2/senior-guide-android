@@ -1,0 +1,172 @@
+package kr.co.lgcns.dotori.guide.response
+
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+
+/**
+ * C1 0.11.0 안내 응답을 [GuideAction]으로 바꾼다.
+ *
+ * 원칙: 확실히 아는 모양만 실행 결과로 내보낸다. 모르는 값이나 계약과 다른 모양은 [GuideAction.Reject]로 돌려
+ * 강조 · 음성 · 재조회를 하지 않게 한다. status를 먼저 보고, 그다음 reason을 본다.
+ */
+object GuideResponseInterpreter {
+
+    private val json = Json {
+        // 서버가 칸을 더 보내도 읽기는 성공시킨다(새 버전 칸 · timing 등 측정용 칸).
+        ignoreUnknownKeys = true
+    }
+
+    fun next(body: String): InterpretedResponse {
+        val response = decode<C1NextResponse>(body) ?: return unreadable(body)
+        return InterpretedResponse(response.requestId, response.snapshotId, next(response))
+    }
+
+    fun intent(body: String): InterpretedResponse {
+        val response = decode<C1IntentResponse>(body) ?: return unreadable(body)
+        return InterpretedResponse(response.requestId, response.utteranceId, intent(response))
+    }
+
+    fun end(body: String): InterpretedResponse {
+        val response = decode<C1EndResponse>(body) ?: return unreadable(body)
+        val action = if (response.status == DONE) {
+            GuideAction.Done(response.say, userCancelled = false)
+        } else {
+            unknown("end status", response.status)
+        }
+        return InterpretedResponse(null, response.sessionId, action)
+    }
+
+    fun next(r: C1NextResponse): GuideAction = when (r.status) {
+        GUIDE -> guide(r)
+        CONFIRM -> when {
+            r.target == null || r.confirm == null -> mismatch("CONFIRM에는 target과 confirm이 필요")
+            r.scroll != null -> mismatch("CONFIRM에는 scroll이 오지 않음")
+            else -> GuideAction.ConfirmBeforeTap(r.target, r.confirm)
+        }
+        ASK -> when {
+            r.ask == null -> mismatch("ASK에는 ask가 필요")
+            r.target != null || r.scroll != null -> mismatch("next의 ASK에는 target · scroll이 오지 않음")
+            else -> GuideAction.Ask(r.ask, r.say, r.reason)
+        }
+        OPEN_APP -> when {
+            r.app == null -> mismatch("OPEN_APP에는 app이 필요")
+            r.target != null || r.scroll != null -> mismatch("next의 OPEN_APP에는 target · scroll이 오지 않음")
+            else -> GuideAction.OpenApp(r.app.packageName, r.app.deeplink, r.say)
+        }
+        PICK_BY_USER -> pickByUser(r.reason, r.choices, r.say)
+        NEED_IMAGE -> when {
+            r.target != null || r.scroll != null || r.choices.isNotEmpty() ->
+                mismatch("NEED_IMAGE에는 target · scroll · choices가 오지 않음")
+            else -> GuideAction.NeedImage(r.say)
+        }
+        WAIT -> waitAction(r.reason, r.retryAfterMs, r.say)
+        STOP -> stop(r.reason, r.say, r.blocked)
+        DONE -> GuideAction.Done(r.say, userCancelled = r.reason == USER_CANCELLED)
+        else -> unknown("status", r.status)
+    }
+
+    fun intent(r: C1IntentResponse): GuideAction = when (r.status) {
+        // intent의 GUIDE는 안내 밖 말을 알리고 이어 가는 경우뿐이다.
+        GUIDE -> if (r.notices.isEmpty()) {
+            mismatch("intent의 GUIDE에는 notices가 필요")
+        } else {
+            GuideAction.Notify(r.notices)
+        }
+        CONFIRM -> mismatch("intent는 CONFIRM을 주지 않음")
+        NEED_IMAGE -> mismatch("intent는 NEED_IMAGE를 주지 않음")
+        ASK -> if (r.ask == null) mismatch("ASK에는 ask가 필요") else GuideAction.Ask(r.ask, r.say, r.reason)
+        OPEN_APP -> if (r.app == null) {
+            mismatch("OPEN_APP에는 app이 필요")
+        } else {
+            GuideAction.OpenApp(r.app.packageName, r.app.deeplink, r.say)
+        }
+        PICK_BY_USER -> pickByUser(r.reason, emptyList(), r.say)
+        WAIT -> waitAction(r.reason, r.retryAfterMs, r.say)
+        STOP -> stop(r.reason, r.say, blocked = null)
+        DONE -> GuideAction.Done(r.say, userCancelled = r.reason == USER_CANCELLED)
+        else -> unknown("status", r.status)
+    }
+
+    private fun guide(r: C1NextResponse): GuideAction {
+        // target과 scroll 중 정확히 하나만 와야 한다(C1 NextResponse allOf 첫 줄).
+        if ((r.target == null) == (r.scroll == null)) {
+            return mismatch("GUIDE에는 target과 scroll 중 하나만 와야 함")
+        }
+        r.scroll?.let { scroll ->
+            val forward = when (scroll.dir) {
+                "NEXT" -> true
+                "PREV" -> false
+                else -> return unknown("scroll.dir", scroll.dir)
+            }
+            val auto = when (scroll.mode) {
+                "AUTO" -> true
+                "USER" -> false
+                else -> return unknown("scroll.mode", scroll.mode)
+            }
+            return GuideAction.Scroll(forward, auto, r.say)
+        }
+        val target = r.target ?: return mismatch("GUIDE에는 target과 scroll 중 하나만 와야 함")
+        val policy = TapPolicy.entries.firstOrNull { it.name == r.tapPolicy }
+            ?: return unknown("tapPolicy", r.tapPolicy)
+        if (policy == TapPolicy.CONFIRM_THEN_GUIDE && r.confirmedId == null) {
+            return mismatch("CONFIRM_THEN_GUIDE에는 confirmedId가 필요")
+        }
+        return GuideAction.Highlight(target, policy, r.say, r.sub, r.confirmedId)
+    }
+
+    private fun pickByUser(reason: String?, choices: List<C1Choice>, say: String?): GuideAction = when {
+        reason == null -> mismatch("PICK_BY_USER에는 reason이 필요")
+        choices.isNotEmpty() && choices.size != 2 -> mismatch("choices는 두 곳")
+        choices.isNotEmpty() && reason != AI_UNSURE && reason != NO_AI_CONSENT ->
+            mismatch("choices는 AI_UNSURE · NO_AI_CONSENT일 때만")
+        else -> GuideAction.PickByUser(reason, choices, canRetry = reason == AI_RETRY_EXHAUSTED, say)
+    }
+
+    private fun waitAction(reason: String?, retryAfterMs: Long?, say: String?): GuideAction = when {
+        reason == null || retryAfterMs == null -> mismatch("WAIT에는 reason과 retryAfterMs가 필요")
+        retryAfterMs < 0 -> mismatch("retryAfterMs는 0 이상")
+        else -> GuideAction.Wait(retryAfterMs, reason, say)
+    }
+
+    private fun stop(reason: String?, say: String?, blocked: C1Blocked?): GuideAction = when {
+        reason == null -> mismatch("STOP에는 reason이 필요")
+        reason == SCREEN_BLOCKED && blocked == null -> mismatch("SCREEN_BLOCKED에는 blocked가 필요")
+        reason != SCREEN_BLOCKED && blocked != null -> mismatch("blocked는 SCREEN_BLOCKED일 때만")
+        else -> GuideAction.Stop(reason, say, blocked)
+    }
+
+    private inline fun <reified T> decode(body: String): T? = try {
+        json.decodeFromString<T>(body)
+    } catch (e: SerializationException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+    private fun unreadable(body: String) = InterpretedResponse(
+        requestId = null,
+        key = null,
+        action = GuideAction.Reject(RejectCause.UNREADABLE, "응답을 읽지 못함(길이 ${body.length})"),
+    )
+
+    private fun unknown(field: String, value: String) =
+        GuideAction.Reject(RejectCause.UNKNOWN_VALUE, "모르는 $field: $value")
+
+    private fun mismatch(detail: String) = GuideAction.Reject(RejectCause.CONTRACT_MISMATCH, detail)
+
+    private const val GUIDE = "GUIDE"
+    private const val CONFIRM = "CONFIRM"
+    private const val ASK = "ASK"
+    private const val OPEN_APP = "OPEN_APP"
+    private const val PICK_BY_USER = "PICK_BY_USER"
+    private const val WAIT = "WAIT"
+    private const val STOP = "STOP"
+    private const val DONE = "DONE"
+    private const val NEED_IMAGE = "NEED_IMAGE"
+
+    private const val AI_RETRY_EXHAUSTED = "AI_RETRY_EXHAUSTED"
+    private const val AI_UNSURE = "AI_UNSURE"
+    private const val NO_AI_CONSENT = "NO_AI_CONSENT"
+    private const val SCREEN_BLOCKED = "SCREEN_BLOCKED"
+    private const val USER_CANCELLED = "USER_CANCELLED"
+}

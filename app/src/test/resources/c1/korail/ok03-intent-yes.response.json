@@ -1,0 +1,21 @@
+{
+  "sessionId": "gs_8a1f",
+  "requestId": "6f0d2c1e-0002",
+  "utteranceId": "utt_0002",
+  "status": "OPEN_APP",
+  "app": {
+    "package": "com.korail.talk",
+    "deeplink": null
+  },
+  "goal": {
+    "package": "com.korail.talk",
+    "task": "book_ticket",
+    "slots": {
+      "departure": "서울",
+      "arrival": "대전",
+      "date": "2026-12-05",
+      "passengers": 2
+    }
+  },
+  "say": "코레일톡을 열게요"
+}

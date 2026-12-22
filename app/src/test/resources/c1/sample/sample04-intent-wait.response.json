@@ -1,0 +1,9 @@
+{
+  "sessionId": "gs_sample_04",
+  "requestId": "sample-req-04",
+  "utteranceId": "sample-utt-04",
+  "status": "WAIT",
+  "reason": "AI_TIMEOUT",
+  "retryAfterMs": 3000,
+  "say": "잠깐만요, 알아보고 있어요"
+}

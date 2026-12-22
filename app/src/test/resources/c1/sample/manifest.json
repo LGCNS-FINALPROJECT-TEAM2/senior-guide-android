@@ -1,0 +1,37 @@
+[
+  {
+    "file": "sample01-intent-ask-app.response.json",
+    "operationId": "guideIntent",
+    "kind": "response",
+    "httpStatus": 200,
+    "note": "[시험용] 사용할 앱 되묻기. 질문 문구와 보기는 앱 파트가 만든 값"
+  },
+  {
+    "file": "sample02-intent-ask-task.response.json",
+    "operationId": "guideIntent",
+    "kind": "response",
+    "httpStatus": 200,
+    "note": "[시험용] 하려는 일 되묻기. 질문 문구와 보기는 앱 파트가 만든 값"
+  },
+  {
+    "file": "sample03-next-ask-more.response.json",
+    "operationId": "guideNext",
+    "kind": "response",
+    "httpStatus": 200,
+    "note": "[시험용] 추가 질문. 백엔드 070979c의 baemin/ok01-next-ask-sauce를 그대로 복사"
+  },
+  {
+    "file": "sample04-intent-wait.response.json",
+    "operationId": "guideIntent",
+    "kind": "response",
+    "httpStatus": 200,
+    "note": "[시험용] WAIT. 3초 뒤 같은 utteranceId로 다시 묻기"
+  },
+  {
+    "file": "sample05-intent-ask-date.response.json",
+    "operationId": "guideIntent",
+    "kind": "response",
+    "httpStatus": 200,
+    "note": "[시험용] 코레일 날짜 되묻기. 보기는 앱 파트가 만든 값"
+  }
+]

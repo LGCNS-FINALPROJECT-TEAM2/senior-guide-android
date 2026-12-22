@@ -1,0 +1,25 @@
+{
+  "sessionId": "gs_8a1f",
+  "requestId": "6f0d2c1e-0003",
+  "utteranceId": "utt_0001",
+  "status": "ASK",
+  "ask": {
+    "type": "CONFIRM",
+    "text": "12월 5일 서울에서 대전 가는 기차표 2장을 찾아볼게요. 맞으세요?",
+    "options": [
+      "YES",
+      "NO"
+    ]
+  },
+  "goal": {
+    "package": "com.korail.talk",
+    "task": "book_ticket",
+    "slots": {
+      "departure": "서울",
+      "arrival": "대전",
+      "date": "2026-12-05",
+      "passengers": 2
+    }
+  },
+  "say": "12월 5일 대전 가는 표 2장, 맞으세요?"
+}
