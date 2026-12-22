@@ -3,9 +3,12 @@ package kr.co.lgcns.dotori.ui.component
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -14,15 +17,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
@@ -34,12 +40,19 @@ enum class Choice { Primary, Secondary }
 /**
  * 공통 카드. 제목(24sp)과 본문(20sp), 아래쪽 버튼 영역으로 이뤄진다.
  * 204 확인, 206 앱 열기, 313 예매 확인, 배민 카드가 같은 틀을 쓴다. 색과 모서리는 [DotoriTokens]의 임시값이다.
+ *
+ * [maxHeight]를 주면 카드가 그 높이를 넘지 않게 본문만 카드 안에서 스크롤한다(공통 규칙 14, 3.4.1.2). 제목과 버튼은 늘 다 보인다.
+ * 본문은 줄 단위로 잘리고 최소 한 줄은 보인다. 그 한 줄 때문에 상한을 넘으면 카드가 한 줄만큼 커진다(명세 확인 필요).
+ * 제목은 단어 단위로 줄을 바꾼다(「맞으세 / 요?」처럼 단어 중간에서 끊지 않게, Android 13 이상).
+ * [leading]은 제목 왼쪽에 둘 그림이다(공통 규칙: 왼쪽 위 마스코트 40dp, 앱 열기 카드는 앱 아이콘 56dp).
  */
 @Composable
 fun DotoriCard(
     title: String,
     modifier: Modifier = Modifier,
     body: String? = null,
+    maxHeight: Dp? = null,
+    leading: (@Composable () -> Unit)? = null,
     actions: @Composable ColumnScope.() -> Unit = {},
 ) {
     Surface(
@@ -48,31 +61,70 @@ fun DotoriCard(
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 4.dp,
     ) {
-        Column(
-            modifier = Modifier.padding(DotoriTokens.CARD_PADDING_DP.dp),
-            verticalArrangement = Arrangement.spacedBy(DotoriTokens.CARD_ITEM_GAP_DP.dp),
-        ) {
-            Text(
-                text = title,
-                modifier = Modifier.semantics { heading() },
-                color = MaterialTheme.colorScheme.onSurface,
-                style = TextStyle(
-                    fontSize = DotoriTokens.TITLE_SP.sp,
-                    lineHeight = DotoriTokens.TITLE_LINE_SP.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-            )
-            if (body != null) {
-                Text(
-                    text = body,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = TextStyle(
-                        fontSize = DotoriTokens.BODY_SP.sp,
-                        lineHeight = DotoriTokens.BODY_LINE_SP.sp,
-                    ),
-                )
+        val padding = DotoriTokens.CARD_PADDING_DP.dp
+        Layout(
+            modifier = Modifier.padding(padding),
+            content = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DotoriTokens.CARD_ITEM_GAP_DP.dp),
+                ) {
+                    leading?.invoke()
+                    Text(
+                        text = title,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = TextStyle(
+                            fontSize = DotoriTokens.TITLE_SP.sp,
+                            lineHeight = DotoriTokens.TITLE_LINE_SP.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineBreak = LineBreak.Heading,
+                        ),
+                    )
+                }
+                if (body != null) {
+                    Text(
+                        text = body,
+                        // 상한이 있을 때만 스크롤한다(상한이 없으면 높이 제한이 없어 스크롤할 일이 없다).
+                        modifier = if (maxHeight != null) Modifier.verticalScroll(rememberScrollState()) else Modifier,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = TextStyle(
+                            fontSize = DotoriTokens.BODY_SP.sp,
+                            lineHeight = DotoriTokens.BODY_LINE_SP.sp,
+                        ),
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(DotoriTokens.STACKED_BUTTON_GAP_DP.dp)) { actions() }
+            },
+        ) { measurables, constraints ->
+            val free = constraints.copy(minHeight = 0)
+            val gap = DotoriTokens.CARD_ITEM_GAP_DP.dp.roundToPx()
+            val header = measurables.first().measure(free)
+            val buttons = measurables.last().measure(free)
+            val bodyPart = if (measurables.size == 3) measurables[1] else null
+            val gaps = gap * ((if (bodyPart != null) 1 else 0) + (if (buttons.height > 0) 1 else 0))
+            val body = bodyPart?.let { part ->
+                if (maxHeight == null) {
+                    part.measure(free)
+                } else {
+                    // 상한 안에서 남는 높이를 줄 단위로 내림하되 최소 한 줄은 보인다. 그래서 글자 중간에서 잘리지 않고,
+                    // 버튼이 커서 본문 자리가 없을 때는 상한을 넘어 한 줄만큼 커진다(12/22 미리보기: 206 100%에서 본문이 사라짐).
+                    val line = DotoriTokens.BODY_LINE_SP.sp.roundToPx().coerceAtLeast(1)
+                    val room = maxHeight.roundToPx() - padding.roundToPx() * 2 - header.height - buttons.height - gaps
+                    part.measure(free.copy(maxHeight = (room / line).coerceAtLeast(1) * line))
+                }
             }
-            actions()
+            val height = header.height + (body?.height ?: 0) + buttons.height + gaps
+            layout(constraints.maxWidth, height) {
+                var y = 0
+                header.place(0, y)
+                y += header.height + gap
+                if (body != null) {
+                    body.place(0, y)
+                    y += body.height + gap
+                }
+                buttons.place(0, y)
+            }
         }
     }
 }
