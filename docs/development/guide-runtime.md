@@ -45,3 +45,22 @@ complete()
 3. 개발 도구에서 `DotoriApplication.startGuide`의 `activeSource = event` 줄에 중단점을 둡니다. 안내 시작을 한 번 누르고 실행을 재개합니다. 화면을 회전해도 이 줄에 다시 멈추지 않아야 합니다.
 4. 안내 닫기를 누르고 다시 시작합니다. 새 요청에서 한 번만 멈춰야 합니다. 접근성 서비스를 끄면 안내가 종료되고 연결 안내로 돌아와야 합니다.
 5. 마이크를 거부해도 일반 안내가 시작되는지 확인합니다. 기기와 앱 버전, 동작별 접수 횟수만 기록합니다. 사용자 발화와 인증 정보는 남기지 않습니다.
+
+## 접근성 피드백 중단과 안내 종료 구분하기
+
+Android의 [onInterrupt()](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService#onInterrupt())는 음성이나 진동 같은 피드백을 멈추라는 요청입니다. 현재 일반 앱의 접근성 서비스는 직접 내보내는 피드백이 없어 안내 상태를 그대로 둡니다. 음성이나 진동을 추가할 때도 이 요청에서는 재생 중인 출력만 멈춥니다.
+
+1. 다른 접근성 서비스에 영향을 주지 않도록 도토리 안내만 켠 가상 기기에서 일반 Debug 앱을 실행합니다. 안내를 시작하고 접수 문구를 확인합니다.
+2. 별도 시험 앱에서 [AccessibilityManager.interrupt()](https://developer.android.com/reference/android/view/accessibility/AccessibilityManager#interrupt())를 한 번 호출합니다. 도토리의 접근성 연결과 접수 문구가 유지돼야 합니다. 같은 안내 중에 다시 시작을 요청하면 `startGuide`가 `false`를 반환해야 합니다.
+3. 안내 닫기를 누릅니다. 연결은 유지되고 다시 시작할 수 있어야 합니다.
+4. 다시 안내를 시작한 뒤 설정에서 도토리 안내를 끕니다. 이번에는 진행 상태가 해제되고 연결 안내가 표시돼야 합니다.
+
+별도 앱이 없으면 Android Studio에서 일반 앱을 디버깅합니다. 안내 시작 후 `MainActivity.onCreate`의 `setContent` 줄에 중단점을 설정하고 화면을 회전합니다. 중단점에서 식 평가로 아래 첫 줄을 실행하고 앱을 재개합니다. 중단 요청이 처리된 뒤 화면을 다시 회전해 같은 줄에서 나머지 세 식을 확인합니다. 이 방법은 같은 앱에서 중단을 요청합니다.
+
+```kotlin
+getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.interrupt()
+
+app.connected // true
+app.activeSource // HOME
+app.startGuide(GuideSource.TORI) // false
+```
