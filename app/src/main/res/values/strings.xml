@@ -12,7 +12,7 @@
     <string name="tori_button_name">도토리 부르기</string>
     <!-- 202 말하기 · 203 글자 입력 (3.2.1.2). 화면 명세 확정본 202 · 203 문구 기준, 확정본에 없는 안내 문장은 임시 -->
     <string name="voice_listening">듣고 있어요</string>
-    <string name="voice_ready">말씀해 주세요</string>
+    <string name="voice_ready">듣고 있어요</string>
     <string name="voice_thinking">생각 중이에요</string>
     <string name="voice_retry">잘 못 들었어요. 한 번 더 말씀해 주세요.</string>
     <string name="voice_to_text">글자로 쓰기</string>
