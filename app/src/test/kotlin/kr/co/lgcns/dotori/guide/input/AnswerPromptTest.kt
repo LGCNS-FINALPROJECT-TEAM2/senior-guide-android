@@ -1,0 +1,64 @@
+package kr.co.lgcns.dotori.guide.input
+
+import kr.co.lgcns.dotori.guide.response.GuideAction
+import kr.co.lgcns.dotori.guide.response.GuideResponseInterpreter
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AnswerPromptTest {
+    private fun sample(name: String): String =
+        requireNotNull(javaClass.classLoader?.getResource("c1/sample/$name.response.json")).readText()
+
+    private fun prompt(name: String, intent: Boolean = true): AnswerPrompt {
+        val result = if (intent) GuideResponseInterpreter.intent(sample(name)) else GuideResponseInterpreter.next(sample(name))
+        return requireNotNull(AnswerPrompt.from(result.action as GuideAction.Ask, result.key))
+    }
+
+    @Test fun appCandidates07() {
+        val p = prompt("sample01-intent-ask-app")
+        assertEquals("어떤 앱을 도와드릴까요?", p.question)
+        assertEquals(listOf("코레일톡", "카카오톡", "배달의민족"), p.options)
+    }
+
+    @Test fun taskCandidates08() {
+        assertEquals(listOf("메시지 보내기", "사진 보내기"), prompt("sample02-intent-ask-task").options)
+    }
+
+    @Test fun moreAnswer09KeepsItsOwnChoices() {
+        val p = prompt("sample03-next-ask-more", intent = false)
+        assertTrue(p.hasOptions)
+        assertEquals(listOf("랜치", "마요네즈"), p.options)
+    }
+
+    @Test fun tappingACandidateTwiceSendsOnce() {
+        val p = prompt("sample01-intent-ask-app")
+        val gate = AnswerGate()
+        assertEquals("코레일톡", gate.answer(p, "코레일톡"))
+        assertNull(gate.answer(p, "코레일톡"))
+        assertNull(gate.answer(p, "카카오톡"))
+    }
+
+    @Test fun nextQuestionCanBeAnsweredOnceAgain() {
+        val gate = AnswerGate()
+        val first = prompt("sample01-intent-ask-app")
+        val second = prompt("sample02-intent-ask-task")
+        assertEquals("코레일톡", gate.answer(first, "코레일톡"))
+        assertEquals("메시지 보내기", gate.answer(second, "메시지 보내기"))
+        assertNull(gate.answer(second, "사진 보내기"))
+    }
+
+    @Test fun blankAnswerDoesNotUseTheQuestion() {
+        val p = prompt("sample01-intent-ask-app")
+        val gate = AnswerGate()
+        assertNull(gate.answer(p, " "))
+        assertEquals("코레일톡", gate.answer(p, "코레일톡"))
+    }
+
+    @Test fun noOptionsMeansSpeakOrTypeTheAnswer() {
+        val p = AnswerPrompt("k", "며칠에 가세요?", emptyList())
+        assertFalse(p.hasOptions)
+    }
+}
