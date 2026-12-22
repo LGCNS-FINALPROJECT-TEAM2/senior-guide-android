@@ -18,10 +18,18 @@ internal class RailScreenTracker(
 ) {
     private var current: RailFrame? = null
     private var generation = 0L
+    private var dismiss: (() -> Unit)? = null
+
+    private fun invalidateDisplay() {
+        val remove = dismiss
+        dismiss = null
+        remove?.invoke()
+    }
 
     fun clear() {
         generation++
         current = null
+        invalidateDisplay()
         publish(RailScreen.NONE)
     }
 
@@ -37,7 +45,10 @@ internal class RailScreenTracker(
     private fun refresh(): RailTargets? {
         val targets = if (active()) read() else null
         val home = targets?.takeUnless { it.station }?.homeFrame()
-        if (current != home) current = home
+        if (current != home) {
+            current = home
+            invalidateDisplay()
+        }
         publish(when {
             home != null -> RailScreen.HOME
             targets?.station == true -> RailScreen.STATION
@@ -57,5 +68,19 @@ internal class RailScreenTracker(
         val latest = refresh() ?: return Position.Hold.STALE
         if (current !== expected) return Position.Hold.STALE
         return latest.guidePosition(target, expected.window)
+    }
+
+    /** Bind the border and speech bubble to the verified frame, independently of the Tori button. */
+    fun showHighlight(
+        target: C1Target, expected: RailFrame, show: (Position.Highlight) -> Unit, hide: () -> Unit,
+    ): Position {
+        if (current !== expected) return Position.Hold.STALE
+        invalidateDisplay()
+        val position = resolve(target, expected)
+        if (position is Position.Highlight) {
+            dismiss = hide
+            show(position)
+        }
+        return position
     }
 }

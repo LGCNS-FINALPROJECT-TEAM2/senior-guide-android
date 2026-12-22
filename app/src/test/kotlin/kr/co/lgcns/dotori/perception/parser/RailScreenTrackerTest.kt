@@ -98,4 +98,38 @@ class RailScreenTrackerTest {
         assertFalse(isStationTitle("출발역 서울 선택"))
         assertFalse(isStationTitle("역 이름 또는 초성 입력"))
     }
+
+    @Test fun clearRemovesOverlayOnceBeforeAnyDelayedRead() {
+        val frame = checkNotNull(tracker.readHome())
+        val calls = mutableListOf<String>()
+        tracker.showHighlight(from, frame, { calls.add("show") }, { calls.add("hide") })
+        val pending = update()
+        assertEquals(listOf("show", "hide"), calls)
+        tracker.clear()
+        pending()
+        assertEquals(listOf("show", "hide"), calls)
+    }
+
+    @Test fun lateResultCannotReplaceOrDismissNewHighlight() {
+        val old = checkNotNull(tracker.readHome())
+        update().invoke()
+        val fresh = checkNotNull(tracker.readHome())
+        var visible = false
+        tracker.showHighlight(from, fresh, { visible = true }, { visible = false })
+        assertTrue(visible)
+        assertEquals(Position.Hold.STALE, tracker.showHighlight(from, old, { fail() }, { fail() }))
+        assertTrue(visible)
+        active = false
+        tracker.clear()
+        assertFalse(visible)
+    }
+
+    @Test fun protectedReadDismissesExistingHighlight() {
+        val frame = checkNotNull(tracker.readHome())
+        var hides = 0
+        tracker.showHighlight(from, frame, {}, { hides++ })
+        input = null
+        assertNull(tracker.readHome())
+        assertEquals(1, hides)
+    }
 }

@@ -33,6 +33,10 @@ internal open class DotoriApplication : Application() {
     fun resolveCurrentTarget(target: C1Target, expected: RailFrame): Position =
         tracker?.resolve(target, expected) ?: Position.Hold.STALE
 
+    fun showCurrentHighlight(
+        target: C1Target, expected: RailFrame, show: (Position.Highlight) -> Unit, hide: () -> Unit,
+    ): Position = tracker?.showHighlight(target, expected, show, hide) ?: Position.Hold.STALE
+
     fun serviceChanged(reader: SafeRailReader?) {
         closeGuide()
         connected = reader != null
