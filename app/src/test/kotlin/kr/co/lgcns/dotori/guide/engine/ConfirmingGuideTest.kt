@@ -170,7 +170,7 @@ class ConfirmingGuideTest {
             journey = missing
             val id = "d${++request}"
             val card = reply(if (snapshot == 0) toReserve() else sent(see(seats)), confirm(id))
-            assertNull((card.single() as ConfirmCommand.ShowCard).journey)
+            assertTrue((card.single() as ConfirmCommand.ShowCard).direct)
             assertTrue(choose(id, ConfirmChoice.APPROVE).isEmpty())
             choose(id, ConfirmChoice.CHECKED)
             val yes = sent(see(seats))

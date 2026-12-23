@@ -18,7 +18,20 @@ internal data class Journey(
     val seat: String?,
     val passengers: String?,
 ) {
-    val isComplete: Boolean get() = listOf(departure, arrival, date, time, seat, passengers).none { it.isNullOrBlank() }
+    /** 카드의 세 줄(APP-06-13). 줄에 들어갈 값이 하나라도 없으면 그 줄은 null이다. 예: 「서울 → 대전」 */
+    val section: String? get() = line(departure, arrival, " → ")
+
+    /** 예: 「12월 17일(목) 15:45」 */
+    val dateTime: String? get() = line(date, time, " ")
+
+    /** 예: 「18호차 6C, 어른 1명」 */
+    val seatAndPassengers: String? get() = line(seat, passengers, ", ")
+
+    /** 세 줄이 다 있어야 「네, 맞아요」 카드다. 카드와 처리기가 같은 기준을 쓴다. */
+    val isComplete: Boolean get() = section != null && dateTime != null && seatAndPassengers != null
+
+    private fun line(first: String?, second: String?, between: String): String? =
+        if (first.isNullOrBlank() || second.isNullOrBlank()) null else first + between + second
 }
 
 /** 313 카드의 버튼. 204의 확인과 섞지 않는다. */
@@ -50,8 +63,8 @@ internal sealed interface ConfirmCommand {
 
     data class Send(val request: ConfirmRequest) : ConfirmCommand
 
-    /** 313 카드. [journey]가 null이면 「내용을 직접 봐 주세요」 카드다. 테두리는 그리지 않는다. */
-    data class ShowCard(val confirm: C1Confirm, val journey: Journey?) : ConfirmCommand
+    /** 313 카드. [direct]면 「내용을 직접 봐 주세요」 카드다. [journey]의 못 읽은 줄은 null이다. 테두리는 그리지 않는다. */
+    data class ShowCard(val confirm: C1Confirm, val journey: Journey, val direct: Boolean) : ConfirmCommand
 
     /** 카드, 테두리, 말풍선, 음성을 지운다. */
     data object Clear : ConfirmCommand
@@ -154,9 +167,9 @@ internal class ConfirmingGuide(
         if (response.requestId != request.requestId || response.key != request.snapshotId) return emptyList()
         return when (val action = response.action) {
             is GuideAction.ConfirmBeforeTap -> {
-                val read = journey()?.takeIf { it.isComplete }
-                state = State.Card(action.confirm.confirmId, request.snapshotId, direct = read == null)
-                listOf(ConfirmCommand.ShowCard(action.confirm, read))
+                val read = journey() ?: Journey(null, null, null, null, null, null)
+                state = State.Card(action.confirm.confirmId, request.snapshotId, direct = !read.isComplete)
+                listOf(ConfirmCommand.ShowCard(action.confirm, read, direct = !read.isComplete))
             }
             is GuideAction.Highlight -> {
                 val allowed = action.tapPolicy == TapPolicy.CONFIRM_THEN_GUIDE &&
