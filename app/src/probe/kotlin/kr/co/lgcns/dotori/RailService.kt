@@ -22,6 +22,22 @@ internal object RailLink {
     var service = WeakReference<RailService>(null)
 }
 
+internal suspend fun <T> awaitRailResponse(
+    task: Deferred<T>, current: () -> Boolean, hideWait: () -> Unit,
+): T = try {
+    while (!task.isCompleted) {
+        delay(250)
+        if (!current()) {
+            task.cancel()
+            throw GuideFailure("화면이 변경되어 응답을 폐기했습니다.")
+        }
+    }
+    task.await()
+} finally {
+    // Remove the button before coroutineScope waits for a slow cancelled request.
+    hideWait()
+}
+
 class RailService : AccessibilityService() {
     private val wm by lazy { getSystemService(WindowManager::class.java) }
     private var generation = 0L
@@ -134,16 +150,8 @@ class RailService : AccessibilityService() {
                         report("${summary()} · WAIT · ${it.message}")
                     }
                 }
-                while (!task.isCompleted) {
-                    delay(250)
-                    if (!current()) {
-                        task.cancel()
-                        throw GuideFailure("화면이 변경되어 응답을 폐기했습니다.")
-                    }
-                }
-                task.await()
+                awaitRailResponse(task, { current() }, ::hide)
             }
-            hide()
             currentCoroutineContext().ensureActive()
             val detail = summary()
             if (!current(full = true)) throw GuideFailure("대상이 변경되어 표시를 중단했습니다.")
