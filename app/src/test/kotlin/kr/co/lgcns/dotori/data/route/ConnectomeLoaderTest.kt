@@ -85,6 +85,8 @@ class ConnectomeLoaderTest {
             "없는 일의 길" to KorailV6.copy { m -> m.copy(edges = m.edges.map { if (it.id == "e02-departure") it.copy(feature = "cancel_ticket") else it }) },
             "완료 화면 미등록" to KorailV6.copy { m -> m.copy(screens = m.screens.filter { it.key != "K7_PAID" }, edges = m.edges.filter { it.to != "K7_PAID" }) },
             "화면 없음" to KorailV6.copy { it.copy(screens = emptyList()) },
+            // 석주님 #41 리뷰 ②: say는 필수 칸이다. 예매 단계 문구만 지운 사본.
+            "안내 문구 없음" to KorailV6.copy { m -> m.copy(edges = m.edges.map { if (it.id == "e10-reserve") it.copy(say = null) else it }) },
         )
         damaged.forEach { (name, text) ->
             assertEquals(name, ConnectomeLoad.Reason.DAMAGED, reasonOf(text, "7.1.5"))

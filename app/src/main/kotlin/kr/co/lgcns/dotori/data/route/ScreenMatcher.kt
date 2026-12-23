@@ -30,6 +30,9 @@ internal sealed interface ScreenMatch {
  * - tokens(「역할:글자」)가 맞은 비율이 min_overlap 이상이면 후보다. tokens 없이 required_text만 있으면 다 맞았을 때 1점이다.
  * - 1등이 2등보다 min_margin 이상 앞서면 1등이다. 비기면 [expected](정상 경로의 다음 화면) 안에 있는 화면을 고르고,
  *   없으면 [ScreenMatch.Ambiguous]로 서버에 넘긴다.
+ * - 여러 화면의 tokens에 함께 나오는 글자(「BUTTON:닫기」 등)를 공통 글자라 한다. required_text가 없고 맞은 tokens가
+ *   공통 글자뿐인 화면은 그것만으로 확정하지 않는다. 그 화면만의 단서가 맞은 후보가 하나도 없을 때만 같은 규칙으로 고른다
+ *   (커넥톰 명세 v1.12, 석주님 #41 리뷰 ①).
  * - match에 max_elements만 있는 화면(로딩)은 다른 후보가 하나도 없을 때만 고른다.
  * - required_text를 tokens보다 앞세우는 규칙은 12/23 확정 뒤에 넣는다.
  */
@@ -38,7 +41,9 @@ internal object ScreenMatcher {
     private const val EPSILON = 1e-9
 
     fun identify(map: Connectome, elements: List<UiText>, expected: Collection<String> = emptyList()): ScreenMatch {
+        val shared = sharedTokens(map)
         val scored = mutableListOf<Pair<String, Double>>()
+        val sharedOnly = mutableListOf<Pair<String, Double>>()
         val fallback = mutableListOf<String>()
         map.screens.forEach { screen ->
             val match = screen.match ?: return@forEach
@@ -49,20 +54,38 @@ internal object ScreenMatcher {
             val tokens = match.strings("tokens")
             when {
                 tokens.isNotEmpty() -> {
-                    val score = tokens.count { has(elements, it) }.toDouble() / tokens.size
-                    if (score + EPSILON >= map.matchDefaults.minOverlap) scored += screen.key to score
+                    val hit = tokens.filter { has(elements, it) }
+                    val score = hit.size.toDouble() / tokens.size
+                    if (score + EPSILON >= map.matchDefaults.minOverlap) {
+                        if (required.isEmpty() && hit.all { it in shared }) sharedOnly += screen.key to score
+                        else scored += screen.key to score
+                    }
                 }
                 required.isNotEmpty() -> scored += screen.key to 1.0
                 else -> fallback += screen.key
             }
         }
-        if (scored.isEmpty()) return fallback.singleOrNull()?.let { ScreenMatch.Found(it) } ?: ScreenMatch.None
+        if (scored.isNotEmpty()) return rank(map, scored, expected)
+        if (sharedOnly.isNotEmpty()) return rank(map, sharedOnly, expected)
+        return fallback.singleOrNull()?.let { ScreenMatch.Found(it) } ?: ScreenMatch.None
+    }
+
+    private fun rank(map: Connectome, scored: List<Pair<String, Double>>, expected: Collection<String>): ScreenMatch {
         val best = scored.maxOf { it.second }
         val near = scored.filter { best - it.second < map.matchDefaults.minMargin - EPSILON }.map { it.first }
         if (near.size == 1) return ScreenMatch.Found(near.single())
         near.firstOrNull { it in expected }?.let { return ScreenMatch.Found(it) }
         return ScreenMatch.Ambiguous(near)
     }
+
+    /** 두 화면 이상의 tokens에 나오는 글자. 커넥톰에서 계산하므로 앱마다 따로 적지 않는다. */
+    internal fun sharedTokens(map: Connectome): Set<String> =
+        map.screens
+            .flatMap { screen -> screen.match?.strings("tokens").orEmpty().distinct() }
+            .groupingBy { it }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
 
     /** 「BUTTON:닫기」처럼 역할과 글자가 맞는 글자가 있는지. 역할이 없으면 글자만 본다. */
     private fun has(elements: List<UiText>, token: String): Boolean {

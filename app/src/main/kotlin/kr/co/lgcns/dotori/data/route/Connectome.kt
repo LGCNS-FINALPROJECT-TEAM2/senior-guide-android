@@ -200,6 +200,8 @@ internal object ConnectomeLoader {
             if (edge.action !in Connectome.ACTIONS) found += "모르는 행동: ${edge.id} ${edge.action}"
             if (edge.feature != null && edge.feature !in features) found += "없는 일의 길: ${edge.id} ${edge.feature}"
             if (edge.status.isBlank()) found += "상태 없는 길: ${edge.id}"
+            // say는 커넥톰 명세 v1.12의 필수 칸이다(석주님 #41 리뷰 ②). 공백뿐인 문구는 확인 단계에서 짚지 않는 것으로 막는다.
+            if (edge.say == null) found += "안내 문구 없는 길: ${edge.id}"
         }
 
         map.features.groupBy { it.key }.filterValues { it.size > 1 }.keys.forEach { found += "같은 일: $it" }

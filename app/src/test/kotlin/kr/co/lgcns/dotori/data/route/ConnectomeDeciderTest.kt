@@ -122,11 +122,47 @@ class ConnectomeDeciderTest {
     }
 
     @Test
-    fun v6StationTieGoesToExpectedNextScreen() {
-        // 역 화면은 「닫기」 하나뿐인 공지 화면과 점수가 같다. 정상 경로(홈 다음)면 역 화면으로 본다.
+    fun v6StationIsNotTakenForNoticeByCloseAlone() {
+        // 「닫기」는 공지 · 역 고르기 · 좌석 선택 화면이 같이 쓰는 공통 글자다. 그것만으로 공지 화면을 확정하지 않는다.
+        assertTrue("BUTTON:닫기" in ScreenMatcher.sharedTokens(v6))
         val onPath = ConnectomeDecider.decide(v6, book.copy(seen = listOf("K1_MAIN"), homeItem = HomeField.ARRIVAL), station("대전"))
         assertEquals("K2_STATION", guide(onPath).screen)
-        assertEquals(ConnectomeStep.Reason.AMBIGUOUS, reason(ConnectomeDecider.decide(v6, book, station("대전"))))
+        // 지난 화면을 몰라도 역 화면이다. 출발역인지 도착역인지는 짐작하지 않는다.
+        assertEquals(ScreenMatch.Found("K2_STATION"), ScreenMatcher.identify(v6, station("대전")))
+        assertEquals(ConnectomeStep.Reason.NEED_HOME_ITEM, reason(ConnectomeDecider.decide(v6, book, station("대전"))))
+    }
+
+    @Test
+    fun v6Sarr3ArrivalStationHighlightsDaejeonNotClose() {
+        // 석주님 #41 리뷰 ①: 코레일톡 7.1.5 실측 표본 sArr3의 글자 4개. 도착역 제목만 있고 출발역 제목은 없다.
+        val sArr3 = listOf(t("도착역 선택"), b("닫기"), b("대전"), b("서대전"))
+        val session = book.copy(seen = listOf("K1_MAIN"), homeItem = HomeField.ARRIVAL)
+        val step = guide(ConnectomeDecider.decide(v6, session, sArr3))
+        assertEquals("K2_STATION", step.screen)
+        assertEquals("e03c-pick-arrival", step.edge.id)
+        assertEquals("TAP", step.edge.action)
+        assertEquals("'대전'을 누르세요", step.say)
+        assertTrue(step.highlight)
+    }
+
+    @Test
+    fun mockSarrWithoutDaejeonScrollsListNotClose() {
+        // sArr처럼 대전 버튼이 없는 역 목록(모의 글자). 「닫기」를 짚지 않고 목록을 넘기게 한다.
+        val sArr = listOf(t("도착역 선택"), b("닫기"), b("서울"), b("수원"), b("천안아산"))
+        val session = book.copy(seen = listOf("K1_MAIN"), homeItem = HomeField.ARRIVAL)
+        val step = guide(ConnectomeDecider.decide(v6, session, sArr))
+        assertEquals("K2_STATION", step.screen)
+        assertEquals("SCROLL", step.edge.action)
+        assertFalse(step.edge.id == "e00-close-notice")
+    }
+
+    @Test
+    fun v6RealNoticeWithOnlyCloseIsStillNotice() {
+        // 공지 화면만 떠 있고 다른 화면 단서가 없으면 지금처럼 공지로 보고 「닫기」를 짚는다.
+        val notice = listOf(t("새해 이벤트 안내"), t("기간 내 예매 시 혜택"), b("닫기"))
+        val step = guide(ConnectomeDecider.decide(v6, book, notice))
+        assertEquals("K0N_NOTICE", step.screen)
+        assertEquals("e00-close-notice", step.edge.id)
     }
 
     // 공통 규칙
@@ -160,6 +196,23 @@ class ConnectomeDeciderTest {
         // 확인 말에 넣을 값이 없으면 짚지 않는다.
         val noDate = GuideSession("book_ticket", mapOf("arrival" to "대전"), pickDone = true)
         assertEquals(ConnectomeStep.Reason.NEED_SLOT, reason(ConnectomeDecider.decideOn(v6, noDate, "K6_RESERVE", emptyList())))
+    }
+
+    @Test
+    fun mockBlankSayOnReserveIsNotHighlighted() {
+        // 석주님 #41 리뷰 ②: 예매 단계 문구가 공백뿐이면 무엇을 누르는지 알릴 수 없으므로 짚지 않는다.
+        val blank = requireNotNull(ConnectomeLoader.parse(KorailV6.copy { m ->
+            m.copy(edges = m.edges.map { if (it.id == "e10-reserve") it.copy(say = "   ") else it })
+        }))
+        val step = ConnectomeDecider.decideOn(blank, book.copy(pickDone = true), "K6_RESERVE", emptyList())
+        assertEquals(ConnectomeStep.Reason.NO_SAY, reason(step))
+        // 문구가 아예 없는 사본은 읽을 때 손상으로 걸리지만, 판정기에 바로 들어와도 짚지 않는다.
+        val missing = requireNotNull(ConnectomeLoader.parse(KorailV6.copy { m ->
+            m.copy(edges = m.edges.map { if (it.id == "e10-reserve") it.copy(say = null) else it })
+        }))
+        assertEquals(ConnectomeStep.Reason.NO_SAY, reason(ConnectomeDecider.decideOn(missing, book.copy(pickDone = true), "K6_RESERVE", emptyList())))
+        // 확인 단계가 아닌 길은 그대로 안내한다.
+        assertEquals("PICK_BY_USER", guide(ConnectomeDecider.decideOn(blank, book, "K6_RESERVE", emptyList())).edge.action)
     }
 
     @Test

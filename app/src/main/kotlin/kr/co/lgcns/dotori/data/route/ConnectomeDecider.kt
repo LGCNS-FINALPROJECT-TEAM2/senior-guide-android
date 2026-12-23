@@ -78,6 +78,9 @@ internal sealed interface ConnectomeStep {
         /** 목표 값이 없어 짚을 곳을 정할 수 없다. */
         NEED_SLOT,
 
+        /** 확인 단계인데 안내 문구가 비어 있다. 짚지 않는다. */
+        NO_SAY,
+
         /** 역 고르기 화면인데 출발역인지 도착역인지 모른다. */
         NEED_HOME_ITEM,
 
@@ -202,6 +205,10 @@ internal object ConnectomeDecider {
         // 확인 단계의 말은 빠짐없이 해야 하므로 빈 값이 있으면 짚지 않는다.
         if (confirm && edge.say != null && fill(edge.say, words) == null) {
             return ConnectomeStep.Unresolved(ConnectomeStep.Reason.NEED_SLOT, screen, canSend)
+        }
+        // 확인 단계인데 할 말이 없거나 공백뿐이면 무엇을 누르는지 알릴 수 없으므로 짚지 않는다(석주님 #41 리뷰 ②).
+        if (confirm && edge.say.isNullOrBlank()) {
+            return ConnectomeStep.Unresolved(ConnectomeStep.Reason.NO_SAY, screen, canSend)
         }
         val readOut = if (session.homeReadOutDone) words.filterKeys { !it.startsWith(HOME_PREFIX) } else words
         return ConnectomeStep.Guide(
