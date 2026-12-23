@@ -1,9 +1,8 @@
 package kr.co.lgcns.dotori
 
 import android.accessibilityservice.AccessibilityService
-import android.app.KeyguardManager
+import kr.co.lgcns.dotori.perception.privacy.SafeRailReader
 import android.graphics.*
-import android.os.PowerManager
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -11,8 +10,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.runtime.mutableStateOf
+import com.google.gson.JsonObject
 import kotlinx.coroutines.*
 import java.lang.ref.WeakReference
 import kr.co.lgcns.dotori.interaction.overlay.Box
@@ -22,6 +21,54 @@ import kr.co.lgcns.dotori.ui.design.DotoriTokens
 internal object RailLink {
     val connected = mutableStateOf(false)
     var service = WeakReference<RailService>(null)
+}
+
+internal suspend fun <T> awaitRailResponse(
+    task: Deferred<T>, current: () -> Boolean, hideWait: () -> Unit,
+): T = try {
+    while (!task.isCompleted) {
+        delay(250)
+        if (!current()) {
+            task.cancel()
+            throw GuideFailure("화면이 변경되어 응답을 폐기했습니다.")
+        }
+    }
+    task.await()
+} finally {
+    // Remove the button before coroutineScope waits for a slow cancelled request.
+    hideWait()
+}
+
+internal suspend fun requestRailGuide(
+    flow: GuideFlow, packet: JsonObject, audit: RailAudit?, diagnostics: ProbeDiagnostics,
+    current: (Boolean) -> Boolean, onSession: (Reply) -> Unit,
+    showWait: (Reply) -> Unit, hideWait: () -> Unit,
+): Reply {
+    // A direct next uses a lookup ID until the server assigns a real session.
+    // Keep only the validated ID for closing, even if the window watcher wins
+    // the race with await(). No stale guidance reaches the overlay or speech.
+    var needsSession = packet.has("goal")
+    fun rememberSession(reply: Reply) {
+        if (needsSession) {
+            onSession(Reply(session = reply.session))
+            needsSession = false
+        }
+    }
+    val result = coroutineScope {
+        val task = async {
+            flow.run("next", packet, audit, diagnostics) {
+                rememberSession(it)
+                if (!current(false)) throw GuideFailure("화면 변경 · 대기 중단")
+                onSession(it)
+                showWait(it)
+            }.also(::rememberSession)
+        }
+        awaitRailResponse(task, { current(false) }, hideWait)
+    }
+    currentCoroutineContext().ensureActive()
+    if (!current(true)) throw GuideFailure("대상이 변경되어 표시를 중단했습니다.")
+    onSession(result)
+    return result
 }
 
 class RailService : AccessibilityService() {
@@ -65,49 +112,33 @@ class RailService : AccessibilityService() {
         overlay = null
     }
 
-    private fun activeRailRoot(): AccessibilityNodeInfo? {
-        if (RailLink.service.get() !== this ||
-            getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
-            !getSystemService(PowerManager::class.java).isInteractive) return null
-        return rootInActiveWindow?.takeIf { it.packageName == RAIL }
-    }
+    private val reader = SafeRailReader(this) { RailLink.service.get() === this }
 
-    private fun readHome(): RailFrame? {
-        val root = activeRailRoot() ?: return null
-        val found = mutableMapOf<RailControl, List<Int>>()
-        var remaining = 600
-        fun visit(node: AccessibilityNodeInfo, button: List<Int>?, depth: Int): Boolean {
-            if (--remaining < 0 || depth > 40 || node.packageName != RAIL) return false
-            if (node.isEditable || node.isPassword) return false
-            val box = when {
-                !node.isVisibleToUser || !node.isEnabled -> null
-                node.isClickable -> Rect().run {
-                    node.getBoundsInScreen(this)
-                    listOf(left,top,right,bottom)
-                }
-                else -> button
+    // Only this small button takes touch input. It never opens another Activity.
+    private fun showWaitCancel(cancel: () -> Unit) {
+        if (overlay != null) return
+        val button = android.widget.Button(this).apply {
+            text = getString(R.string.cancel_rail_wait)
+            setOnClickListener {
+                isEnabled = false
+                cancel()
             }
-            if (node.isVisibleToUser) {
-                for (value in listOfNotNull(node.text, node.contentDescription)) {
-                    val label = value.toString()
-                    if (protectedLabel(label)) return false
-                    val control = RailControl.match(label) ?: continue
-                    if (box == null) continue
-                    if (found.put(control, box)?.let { it != box } == true) return false
-                }
-            }
-            for (i in 0 until node.childCount) {
-                if (!visit(node.getChild(i) ?: return false, box, depth + 1)) return false
-            }
-            return true
         }
-        if (!visit(root, null, 0)) return null
-        val screen = wm.currentWindowMetrics.bounds
-        return RailFrame(root.windowId, found).takeIf { it.valid(screen.width(),screen.height()) }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.BOTTOM or Gravity.END }
+        wm.addView(button, params)
+        overlay = button
     }
 
     // One explicit launch permits a single snapshot and its WAIT polls. No background session.
-    internal suspend fun guide(flow: GuideFlow, sid: String?, onSession: (Reply) -> Unit, speak: (String) -> Unit, report: (String) -> Unit) {
+    internal suspend fun guide(
+        flow: GuideFlow, sid: String?, diagnostics: ProbeDiagnostics, cancel: () -> Unit,
+        onSession: (Reply) -> Unit, speak: (String) -> Unit, report: (String) -> Unit,
+    ) {
         check(!monitoring)
         monitoring = true
         try {
@@ -115,21 +146,24 @@ class RailService : AccessibilityService() {
             val frame = withTimeoutOrNull(30000) {
                 var previous: RailFrame? = null
                 var stable: RailFrame? = null
+                var entered = false
                 while (stable == null) {
                     delay(400)
-                    val now = readHome()
+                    if (reader.currentWindow() != null) entered = true
+                    else if (entered) throw GuideFailure("접근 권한 또는 화면 변경 · 수집 중단")
+                    val now = reader.readHome()
                     if (now != null && now == previous) stable = now
                     previous = now
                 }
                 stable
             } ?: throw GuideFailure("전송하지 않음 · 코레일톡 예매 홈과 접근성 권한을 확인하세요.")
             val stamp = generation
-            val watch = RailWatch(frame, ::readHome)
+            val watch = RailWatch(frame, reader::readHome)
             contentChanged = false
             // A timer tick or WAIT alone must not traverse the tree again. Recheck the
             // foreground window every time, and verify the full frame before drawing.
             fun current(full: Boolean = false): Boolean {
-                if (generation != stamp || activeRailRoot()?.windowId != frame.window) return false
+                if (generation != stamp || reader.currentWindow() != frame.window) return false
                 val changed = contentChanged
                 contentChanged = false
                 return watch.current(full, changed)
@@ -138,26 +172,14 @@ class RailService : AccessibilityService() {
             val audit = RailAudit(frame, info.versionName.orEmpty(), info.longVersionCode) { current() }
             val packet = if (sid == null) flow.startRailGoal(payload) else flow.next(sid, payload)
             val counts = screenCounts(packet)
-            fun summary() = "실제 화면 · ${counts.summary()} · 요청 중 추가 수집 ${watch.reads}회"
+            fun summary() = "실제 화면 · ${counts.summary()} · 부모 연결 ${frame.childBounds.size}건 · 요청 중 추가 수집 ${watch.reads}회"
             report("${summary()} · 요청 중")
-            val result = coroutineScope {
-                val task = async {
-                    flow.run("next", packet, audit) {
-                        onSession(it)
-                        report("${summary()} · WAIT · ${it.message}")
-                    }.also(onSession)
-                }
-                while (!task.isCompleted) {
-                    delay(250)
-                    if (!current()) {
-                        task.cancel()
-                        throw GuideFailure("화면이 변경되어 응답을 폐기했습니다.")
-                    }
-                }
-                task.await()
-            }
+            val result = requestRailGuide(flow, packet, audit, diagnostics, ::current, onSession,
+                showWait = {
+                    showWaitCancel(cancel)
+                    report("${summary()} · WAIT · ${it.message}")
+                }, hideWait = ::hide)
             val detail = summary()
-            if (!current(full = true)) throw GuideFailure("대상이 변경되어 표시를 중단했습니다.")
             val target = frame.buttons.keys.singleOrNull { it.idx == result.highlight }
             if (target == null) {
                 report("$detail · ${result.status}")

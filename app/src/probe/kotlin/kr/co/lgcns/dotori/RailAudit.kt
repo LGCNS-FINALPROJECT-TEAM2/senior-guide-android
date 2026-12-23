@@ -1,5 +1,7 @@
 package kr.co.lgcns.dotori
 
+import kotlinx.serialization.json.Json
+import kr.co.lgcns.dotori.perception.privacy.PayloadValidator
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 
@@ -64,7 +66,6 @@ internal class RailAudit(
     private val code: Long,
     private val current: () -> Boolean,
 ) {
-    private val fields = setOf("idx", "role", "text", "src", "clickable", "bounds")
 
     fun verify(body: JsonObject) {
         if (!matches(body)) {
@@ -74,25 +75,9 @@ internal class RailAudit(
     }
 
     private fun matches(body: JsonObject): Boolean {
-        val app = body["app"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return false
-        if (app.keySet() != setOf("package", "versionName", "versionCode") ||
-            app["package"] != JsonPrimitive(RAIL) ||
-            app["versionName"] != JsonPrimitive(version) ||
-            app["versionCode"].toString() != code.toString()) return false
-        val screen = body["screen"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return false
-        if (screen.keySet() != setOf("elements")) return false
-        val items = screen["elements"].takeIf { it.isJsonArray }?.asJsonArray ?: return false
-        if (items.size() != frame.buttons.size || items.size() == 0) return false
-        return frame.buttons.toSortedMap().entries.withIndex().all { (i, entry) ->
-            val row = items[i].takeIf { it.isJsonObject }?.asJsonObject ?: return@all false
-            val control = entry.key
-            row.keySet() == fields &&
-                row["idx"].toString() == control.idx.toString() &&
-                row["role"] == JsonPrimitive("BUTTON") &&
-                row["text"] == JsonPrimitive(control.label) &&
-                row["src"] == JsonPrimitive("A11Y") &&
-                row["clickable"] == JsonPrimitive(true) &&
-                row["bounds"].toString() == entry.value.joinToString(",", "[", "]")
-        }
+        val app = body["app"] ?: return false
+        val screen = body["screen"] ?: return false
+        return PayloadValidator.matches(frame, Json.parseToJsonElement(app.toString()),
+            Json.parseToJsonElement(screen.toString()), version, code)
     }
 }

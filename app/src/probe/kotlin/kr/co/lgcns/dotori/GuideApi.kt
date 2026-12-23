@@ -15,9 +15,10 @@ import kr.co.lgcns.dotori.data.remote.GuideTransport
 import kotlin.coroutines.resumeWithException
 
 private fun id() = UUID.randomUUID().toString()
-internal const val RAIL = "com.korail.talk"
+internal const val RAIL = kr.co.lgcns.dotori.perception.privacy.PrivacyGuard.RAIL
 // shortcut: 12월 서버 등록 앱 2개를 고정한다. GET /v1/maps를 받게 되면 그 목록으로 바꾼다.
-internal val GUIDE_APPS = listOf(RAIL, "com.sampleapp")
+internal const val BAEMIN = "com.sampleapp"
+internal val GUIDE_APPS = listOf(RAIL, BAEMIN)
 // 조회가 실패하면 "깔린 앱 없음"([])과 구분되게 null을 준다.
 internal fun installedGuideApps(canOpen: (String) -> Boolean): List<String>? =
     try { GUIDE_APPS.filter(canOpen) } catch (_: RuntimeException) { null }
@@ -27,6 +28,8 @@ internal val sample by lazy {
 }
 internal val elements get() = sample.getAsJsonObject("screen").getAsJsonArray("elements").map { it.asJsonObject }
 internal fun JsonObject.str(name: String) = get(name)?.takeUnless { it.isJsonNull }?.asString
+private fun JsonObject.optionalObject(name: String) = get(name)?.takeUnless { it.isJsonNull }?.asJsonObject
+private const val CLARIFY_LIMIT = "CLARIFY_LIMIT"
 
 internal fun bearer(raw: String) = kr.co.lgcns.dotori.data.remote.bearer(raw)
 
@@ -72,7 +75,16 @@ internal data class Reply(
     val highlight: Int? = null,
     val reason: String? = null,
     val packageName: String? = null
-)
+) {
+    val clarificationEnded get() = status == "STOP" && reason == CLARIFY_LIMIT
+
+    // A null choice means free text or speech. Only the server counts questions.
+    fun acceptsInput(choice: String? = null): Boolean {
+        if (status != "ASK") return session.isEmpty() && choice == null && !clarificationEnded
+        if (choice != null) return choice in options
+        return reason != CLARIFY_LIMIT && "YES" !in options
+    }
+}
 
 internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonObject) {
     fun intent(session: String, text: String, button: Boolean = false, voice: Boolean = false,
@@ -113,17 +125,35 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
         route: String,
         initial: JsonObject,
         audit: RailAudit? = null,
+        diagnostics: ProbeDiagnostics? = null,
         progress: (Reply) -> Unit,
     ): Reply {
         val body = initial.deepCopy()
         var polls = 0
         var waited = 0L
+        var previousRequest: String? = null
+        var expectedSession: String? = null
+        val key = if (route == "next") "snapshotId" else "utteranceId"
+        val originalKey = body.str(key)
         while (true) {
             body.addProperty("requestId", id())
             currentCoroutineContext().ensureActive()
             val outgoing = body.deepCopy()
-            if (route == "next") verifyNext(outgoing, audit)
             currentCoroutineContext().ensureActive()
+            if (route == "next") verifyNext(outgoing, audit)
+            if (polls > 0) {
+                val matches = outgoing.str("requestId") != previousRequest &&
+                    outgoing.str("sessionId") == expectedSession &&
+                    !originalKey.isNullOrBlank() && outgoing.str(key) == originalKey
+                diagnostics?.retry(matches)
+                if (!matches) throw GuideFailure("재조회 번호 불일치 · 전송 중단")
+            }
+            previousRequest = outgoing.str("requestId")
+            currentCoroutineContext().ensureActive()
+            if (route == "end") diagnostics?.sentEnd()
+            if (route == "intent" && polls == 0) {
+                diagnostics?.recordApps(outgoing.getAsJsonArray("installedApps")?.map { it.asString })
+            }
             val r = post(route, outgoing)
             // 취소한 뒤 도착한 답은 화면에 알리거나 다시 묻는 데 쓰지 않는다.
             currentCoroutineContext().ensureActive()
@@ -147,6 +177,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             val ms = (r.str("retryAfterMs")?.toLongOrNull() ?: 3000L).coerceAtLeast(250L)
             if (++polls > 6 || ms > 30000L - waited) throw GuideFailure("대기 한도에 도달했습니다. 세션을 종료하세요.")
             waited += ms
+            expectedSession = sid
             progress(Reply(sid, "WAIT", "${ms}ms 후 재조회 · $polls/6", reason = r.str("reason")))
             delay(ms)
             body.addProperty("sessionId", sid)
@@ -158,8 +189,15 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
     private fun decode(sid: String, status: String, r: JsonObject, request: JsonObject): Reply {
         require(status in setOf("ASK","OPEN_APP","GUIDE","PICK_BY_USER","STOP","DONE"))
         val ask = r.getAsJsonObject("ask")
-        val choices = ask?.getAsJsonArray("options")?.map { it.asString }.orEmpty()
-        val target = r.getAsJsonObject("target")
+        val reason = r.str("reason")
+        val choices = if (status == "ASK") {
+            ask?.getAsJsonArray("options")?.map { it.asString }?.filter { it.isNotBlank() }?.distinct().orEmpty()
+        } else emptyList()
+        if (reason == CLARIFY_LIMIT) {
+            require(status == "STOP" || (status == "ASK" && ask?.str("type") == "QUESTION" && choices.isNotEmpty()))
+        }
+        val target = r.optionalObject("target")
+        val scroll = r.optionalObject("scroll")
         val idx = if (status == "GUIDE" && target != null) {
             val n = requireNotNull(target.str("idx")?.toIntOrNull())
             val sent = request.getAsJsonObject("screen").getAsJsonArray("elements")
@@ -169,8 +207,8 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             n
         } else null
         val notices = r.getAsJsonArray("notices")?.mapNotNull { it.asJsonObject.str("text") }.orEmpty()
-        val msg = notices + listOfNotNull(ask?.str("text") ?: r.str("say"), r.getAsJsonObject("scroll")?.str("dir"))
-        return Reply(sid, status, msg.joinToString("\n"), choices, idx, r.str("reason"),
+        val msg = notices + listOfNotNull(ask?.str("text") ?: r.str("say"), scroll?.str("dir"))
+        return Reply(sid, status, msg.joinToString("\n"), choices, idx, reason,
             r.getAsJsonObject("app")?.str("package"))
     }
 }
