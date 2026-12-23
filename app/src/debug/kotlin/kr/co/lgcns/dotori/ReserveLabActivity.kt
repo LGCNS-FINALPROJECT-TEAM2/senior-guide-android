@@ -63,6 +63,12 @@ class ReserveLabActivity : ComponentActivity() {
                             OutlinedButton(onClick = { open(flow.show(full, "c-${++nextId}")) }) { Text("여정 다 읽음") }
                             OutlinedButton(onClick = { open(flow.show(full.copy(seat = null), "c-${++nextId}")) }) { Text("자리 못 읽음") }
                             OutlinedButton(onClick = { open(flow.show(ReserveJourney(), "c-${++nextId}")) }) { Text("못 읽음") }
+                            OutlinedButton(onClick = { open(flow.show(full.copy(date = null), "c-${++nextId}")) }) { Text("날짜 못 읽음") }
+                            OutlinedButton(onClick = {
+                                // 204에서 「네, 맞아요」를 받은 뒤 313이 뜬 경우. 313은 204 승인과 따로 세므로 버튼을 누르기 전에는 전달이 없다.
+                                open(flow.show(full, "c-${++nextId}"))
+                                log = "204만 승인 → 313 표시(${flow.confirmId}), 아직 전달 없음"
+                            }) { Text("204만 승인") }
                             OutlinedButton(onClick = { open(flow.checking()) }) { Text("확인 중") }
                             OutlinedButton(onClick = { open(flow.show(full.copy(date = "12월 24일(목) 16:15"), "c-${++nextId}")) }) { Text("날짜 바꿈") }
                             OutlinedButton(onClick = {
