@@ -1,0 +1,248 @@
+package kr.co.lgcns.dotori.guide.engine
+
+import kr.co.lgcns.dotori.data.route.Connectome
+import kr.co.lgcns.dotori.data.route.ConnectomeDecider
+import kr.co.lgcns.dotori.data.route.ConnectomeStep
+import kr.co.lgcns.dotori.data.route.GuideSession
+import kr.co.lgcns.dotori.data.route.HomeField
+import kr.co.lgcns.dotori.data.route.KorailDate
+import kr.co.lgcns.dotori.data.route.KorailHome
+import kr.co.lgcns.dotori.data.route.ScreenKind
+import kr.co.lgcns.dotori.data.route.ScreenMatch
+import kr.co.lgcns.dotori.data.route.ScreenMatcher
+import kr.co.lgcns.dotori.data.route.ScreenStatus
+import kr.co.lgcns.dotori.data.route.SensitiveScreen
+import kr.co.lgcns.dotori.data.route.UiText
+import kr.co.lgcns.dotori.data.route.string
+import java.time.LocalDate
+
+/**
+ * 연속 안내가 다음에 할 일. 새 명령이 나오면 앞 명령의 테두리 · 말풍선 · 음성은 버린다.
+ * [Show]가 아닌 명령에서는 테두리를 그리지 않는다.
+ */
+internal sealed interface GuideTurn {
+
+    /** 커넥톰의 길을 안내한다. 고르기(PICK_BY_USER)는 표시 쪽이 고를 수 있는 것마다 테두리를 그린다(화면 303). */
+    data class Show(val step: ConnectomeStep.Guide, val bubble: Boolean, val firstStep: Boolean) : GuideTurn
+
+    /** 되돌릴 수 없는 버튼 앞이다. 확인을 받기 전에는 테두리를 그리지 않는다. 확인 뒤 처리는 3.5.3.2가 한다. */
+    data class Confirm(val step: ConnectomeStep.Guide) : GuideTurn
+
+    /** 로딩 · 결제 · 민감 화면. [ConnectomeStep.Wait.sendScreen]이 false면 화면 정보를 보내지 않는다. */
+    data class Wait(val step: ConnectomeStep.Wait) : GuideTurn
+
+    /** 대상 앱 로그인을 사용자가 마치기를 기다린다. */
+    data object WaitLogin : GuideTurn
+
+    /** 홈 값을 못 읽었다. 화면을 한 번 더 읽어 [ContinuousGuide.onScreen]에 넣는다. */
+    data object ReadAgain : GuideTurn
+
+    /** 기기에서 정하지 못했다. [snapshotId] 화면을 서버에 한 번 묻는다. [reason]이 null이면 쓸 커넥톰이 없다. */
+    data class AskServer(val snapshotId: String, val reason: ConnectomeStep.Reason?) : GuideTurn
+
+    /** 안전하게 짚을 곳이 없다. 표시하지 않고 다음 화면을 기다린다. */
+    data class Hold(val screen: String?, val reason: ConnectomeStep.Reason) : GuideTurn
+
+    /** 할 일을 마쳤다. 안내는 여기서 끝난다. [progress]는 마지막 단계까지 찬 값이다. */
+    data class Done(val screen: String, val progress: GuideProgress?) : GuideTurn
+}
+
+/**
+ * 3.5.1.3 연속 안내. 같은 목표로 역 · 날짜 · 열차 · 좌석을 잇는다.
+ *
+ * - 길 고르기는 [ConnectomeDecider]가 하고, 여기서는 안내 한 번의 상태(지나온 화면 · 지금 칸 · 고르기 끝 · 읽어 드림 · 진척도)를 가진다.
+ * - 정해진 순서를 강요하지 않는다. 화면이 들어올 때마다 목표와 지금 화면으로 다시 정한다.
+ * - 이미 낸 명령과 같으면 null을 돌려준다. null이면 지금 표시를 그대로 둔다.
+ * - 통신 · 표시 · 음성은 하지 않는다. 같은 스레드(메인)에서 부른다고 가정한다.
+ */
+internal class ContinuousGuide(
+    private val today: () -> LocalDate = { LocalDate.now() },
+    private val loadMap: () -> Connectome?,
+) {
+
+    private var session: GuideSession? = null
+    private var map: Connectome? = null
+    private var current: String? = null
+    private var tappedHome: HomeField? = null
+    private var shown = false
+    private var last: Any? = null
+
+    val isGuiding: Boolean get() = session != null
+
+    /** 전체 단계를 모르거나 안내 중이 아니면 null이다. null이면 바를 숨긴다. */
+    var progress: GuideProgress? = null
+        private set
+
+    /** 안내를 시작한다. [slots]는 서버가 준 목표 값이다(date는 2026-12-24 형식). 이미 안내 중이면 false이고 아무것도 바꾸지 않는다(안내 중 새 요청은 받지 않는다). */
+    fun start(feature: String, slots: Map<String, String>): Boolean {
+        if (isGuiding || feature.isBlank()) return false
+        map = loadMap()
+        session = GuideSession(feature, KorailDate.fill(slots, today()))
+        progress = map?.feature(feature)?.route?.takeIf { it.isNotEmpty() }?.let { GuideProgress(it.size) }
+        return true
+    }
+
+    /** 끝내기 · 취소 · 닫기. 뒤에 들어온 화면이나 누름에는 아무 명령도 내지 않는다. */
+    fun stop() {
+        session = null
+        map = null
+        progress = null
+        current = null
+        tappedHome = null
+        shown = false
+        last = null
+    }
+
+    /** 사용자가 누른 버튼. 출발역 · 도착역 구분과 날짜를 골랐는지 볼 때만 쓴다. 다음 화면은 [onScreen]으로 받는다. */
+    fun onTap(button: UiText) {
+        val session = session ?: return
+        val map = map ?: return
+        val screen = current ?: return
+        val edges = map.usableEdges(screen, session.feature)
+        if (map.packageName == KorailHome.PACKAGE && screen == homeOf(map, session)) {
+            tappedHome = KorailHome.fieldEdges(edges).entries.singleOrNull { (field, edge) ->
+                val not = edge.selector?.string("text_not_has")
+                field.label in button.text && (not == null || not !in button.text)
+            }?.key
+            return
+        }
+        // 달력에서 목표 날짜를 누르면 고른 것이다. 다른 날짜를 누르면 다시 고르게 한다. 시간대 버튼은 상관없다.
+        val goal = KorailDate.goal(session.slots) ?: return
+        if (KorailDate.isCalendar(edges)) {
+            KorailDate.sameCell(button.text, goal)?.let { this.session = session.copy(pickDone = it) }
+        }
+    }
+
+    /**
+     * 직접 고르기(인원 · 좌석)를 마쳤는지. 고르기를 풀면 false로 알린다.
+     * 무엇을 눌렀는지만으로는 알 수 없어(순방향 · 다음 호차 등) 화면을 읽는 쪽이 「예매」가 켜졌는지 등으로 정해 알린다.
+     */
+    fun onPicked(done: Boolean = true) {
+        if (current == null) return
+        session = session?.copy(pickDone = done)
+    }
+
+    /**
+     * 화면을 읽었다. [snapshotId]는 새 화면마다 바뀌는 번호다.
+     * 새로 할 일이 있으면 명령을, 이미 낸 명령과 같거나 안내 중이 아니면 null을 돌려준다.
+     */
+    fun onScreen(snapshotId: String, elements: List<UiText>, login: LoginFacts = LoginFacts.UNKNOWN): GuideTurn? {
+        if (!isGuiding) return null
+        val turn = decide(snapshotId, elements, login)
+        // 말이나 첫 단계 표시만 다른 것은 같은 명령이다. 화면을 떠났다 오면 사이에 다른 명령이 있어 다시 낸다.
+        val key: Any = when (turn) {
+            // 달을 넘기면 화면이 바뀐 것이다. 더 넘겨야 하면 같은 길이라도 다시 낸다.
+            is GuideTurn.Show -> Triple("show", turn.step.edge.id, KorailDate.shownMonth(elements).takeIf { turn.step.edge.repeatUntil != null })
+            is GuideTurn.Confirm -> "confirm" to turn.step.edge.id
+            else -> turn
+        }
+        if (key == last) return null
+        last = key
+        when (turn) {
+            is GuideTurn.Show, is GuideTurn.Confirm -> shown = true
+            GuideTurn.ReadAgain -> session = session?.copy(homeReread = true)
+            is GuideTurn.Done -> stop()
+            else -> Unit
+        }
+        return turn
+    }
+
+    private fun decide(snapshotId: String, elements: List<UiText>, login: LoginFacts): GuideTurn {
+        val feature = requireNotNull(session).feature
+        if (SensitiveScreen.isSensitive(elements)) {
+            return GuideTurn.Wait(ConnectomeStep.Wait(null, null, null, false, ConnectomeStep.WaitReason.SENSITIVE))
+        }
+        if (LoginGate.mustWait(login)) return GuideTurn.WaitLogin
+        val map = map ?: return GuideTurn.AskServer(snapshotId, null)
+        val screen = when (val match = ScreenMatcher.identify(map, elements)) {
+            is ScreenMatch.Found -> match.key
+            is ScreenMatch.Ambiguous -> nearby(map, match.keys)
+                ?: return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.AMBIGUOUS)
+            ScreenMatch.None -> return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.UNREGISTERED)
+        }
+        // 로딩은 지나가는 화면이다. 지금 위치와 고른 상태를 바꾸지 않는다.
+        if (!isLoading(map, feature, screen)) enter(map, screen, elements)
+        val session = requireNotNull(session)
+        return when (val step = ConnectomeDecider.decideOn(map, session, screen, elements)) {
+            is ConnectomeStep.Guide -> if (step.confirm) GuideTurn.Confirm(step) else show(step)
+            is ConnectomeStep.Wait -> GuideTurn.Wait(step)
+            is ConnectomeStep.Done -> GuideTurn.Done(step.screen, progress?.copy(done = true))
+            is ConnectomeStep.Unresolved -> unresolved(snapshotId, step)
+        }
+    }
+
+    /**
+     * 점수가 비긴 화면 중 바로 다음 화면을 먼저, 없으면 가장 최근에 지나온 화면(지금 화면 포함)을 고른다.
+     * 다음 화면이 둘 이상이거나 지나온 적도 없으면 정하지 않는다.
+     * 열차 시트처럼 위에 뜬 화면은 뒤의 목록 글자도 같이 읽혀 비기기 때문이다.
+     */
+    private fun nearby(map: Connectome, keys: List<String>): String? {
+        val here = current ?: return null
+        val session = requireNotNull(session)
+        val next = map.usableEdges(here, session.feature).map { it.to }.toSet() - here
+        val ahead = keys.filter { it in next }
+        return if (ahead.isEmpty()) session.seen.lastOrNull { it in keys } else ahead.singleOrNull()
+    }
+
+    private fun isLoading(map: Connectome, feature: String, screen: String): Boolean =
+        map.screen(screen)?.sensitiveKind == null &&
+            map.usableEdges(screen, feature).let { edges -> edges.isNotEmpty() && edges.all { it.action == "WAIT" } }
+
+    private fun enter(map: Connectome, screen: String, elements: List<UiText>) {
+        var next = requireNotNull(session)
+        val home = homeOf(map, next)
+        if (screen != current) {
+            if (screen == home) tappedHome = null
+            next = next.copy(seen = next.seen + screen, pickDone = false, homeReread = false)
+            current = screen
+        }
+        if (map.packageName == KorailHome.PACKAGE && screen == KorailHome.stationScreen(map, next.feature)) {
+            next = next.copy(homeItem = stationItem(elements))
+        }
+        session = next
+        // 이번 예매를 거치지 않은 승차권 화면(이전 승차권)은 순번을 올리지 않는다.
+        val feature = map.feature(next.feature) ?: return
+        val done = ScreenStatus.classify(map, next.feature, screen, next.seen) == ScreenKind.DONE
+        if (screen != feature.done?.screen || done) progress = progress?.at(feature.route, screen)
+    }
+
+    /** 제목이 하나만 보이면 제목으로, 아니면 홈에서 누른 칸으로 정한다. 둘 다 모르면 짐작하지 않는다. */
+    private fun stationItem(elements: List<UiText>): HomeField? =
+        listOf(HomeField.DEPARTURE, HomeField.ARRIVAL)
+            .filter { field -> elements.any { "${field.label} 선택" in it.text } }
+            .singleOrNull()
+            ?: tappedHome?.takeIf { it == HomeField.DEPARTURE || it == HomeField.ARRIVAL }
+
+    private fun homeOf(map: Connectome, session: GuideSession) = map.feature(session.feature)?.route?.firstOrNull()
+
+    /** 말풍선은 첫 단계, 직접 고르기 · 입력, 밀기에서 important와 상관없이 유지한다([GuideEngine]과 같은 규칙). */
+    private fun show(step: ConnectomeStep.Guide): GuideTurn.Show {
+        val first = !shown
+        val keep = first || step.edge.action in setOf("PICK_BY_USER", "INPUT", "SCROLL")
+        // 읽어 드렸으면 이번 안내에서 다시 읽지 않는다.
+        if (readsHome(step)) session = session?.copy(homeReadOutDone = true)
+        return GuideTurn.Show(withoutEmptyReadOut(step), bubble = step.bubble || keep, firstStep = first)
+    }
+
+    private fun unresolved(snapshotId: String, step: ConnectomeStep.Unresolved): GuideTurn = when {
+        !step.sendScreen -> GuideTurn.Hold(step.screen, step.reason)
+        step.reason == ConnectomeStep.Reason.REREAD_HOME -> GuideTurn.ReadAgain
+        step.reason == ConnectomeStep.Reason.ASK_HOME || step.reason == ConnectomeStep.Reason.DATE_NOT_FOUND -> GuideTurn.AskServer(snapshotId, step.reason)
+        else -> GuideTurn.Hold(step.screen, step.reason)
+    }
+
+    /** 조회 전 출발역 · 인원 · 좌석 중 하나라도 실제로 읽어 주는 말인지. */
+    private fun readsHome(step: ConnectomeStep.Guide): Boolean {
+        val say = step.edge.say?.takeIf { HOME_VALUE in it } ?: return false
+        return step.say != ConnectomeDecider.say(say, requireNotNull(session).slots)
+    }
+
+    /** 읽어 줄 값이 없으면 「바꾸시려면 그 칸을」이 가리킬 칸이 없다. 「맞으면 '열차 조회'를 누르세요」만 말한다(12/22 결정). */
+    private fun withoutEmptyReadOut(step: ConnectomeStep.Guide): ConnectomeStep.Guide =
+        if (HOME_VALUE in step.edge.say.orEmpty() && !readsHome(step)) step.copy(say = step.say.replace(CHANGE_CLAUSE, "")) else step
+
+    private companion object {
+        const val HOME_VALUE = "{${ConnectomeDecider.HOME_PREFIX}"
+        const val CHANGE_CLAUSE = "바꾸시려면 그 칸을 누르고, "
+    }
+}

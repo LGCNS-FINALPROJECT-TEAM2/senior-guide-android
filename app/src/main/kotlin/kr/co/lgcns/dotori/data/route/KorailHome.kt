@@ -10,7 +10,17 @@ internal enum class HomeField(val label: String, val slot: String?, val sayKey: 
     ARRIVAL("도착역", "arrival", null),
     DATE("가는날", "date", null),
     PASSENGERS("인원,", null, "home_passengers"),
-    SEAT("좌석", null, "home_seat"),
+    SEAT("좌석", null, "home_seat");
+
+    /** 사용자가 이 칸의 값을 말했을 때 목표(goal.slots)에 들어오는 이름. */
+    val spokenSlot: String
+        get() = when (this) {
+            DEPARTURE -> "departure"
+            ARRIVAL -> "arrival"
+            DATE -> "date"
+            PASSENGERS -> "passengers"
+            SEAT -> "seat_class"
+        }
 }
 
 /**
@@ -21,7 +31,7 @@ internal enum class HomeField(val label: String, val slot: String?, val sayKey: 
  * - 못 읽으면 한 번 더 읽고, 그래도 모르면 서버나 사용자에게 넘긴다. 그 전에는 열차 조회를 짚지 않는다.
  * - 둘 다 맞으면 열차 조회를 짚고, 말하지 않은 출발역 · 인원 · 좌석을 한 번 읽어 드린다. 못 읽은 값은 건너뛴다.
  * - 역 고르기 화면은 출발역과 도착역이 같이 쓰므로 세션의 [GuideSession.homeItem]으로 나눈다.
- * - 가는날 값의 형식 맞추기(date_md)는 12/23 확정 뒤에 넣는다. 지금은 같은 형식의 글자로 비교한다.
+ * - 가는날과 달력은 [KorailDate]로 연 · 월 · 일을 비교한다.
  */
 internal object KorailHome {
 
@@ -42,6 +52,10 @@ internal object KorailHome {
         }
         val station = stationScreen(map, session.feature)
         if (station != null && screen == station) return onStation(session, candidates, elements)
+        val goal = KorailDate.goal(session.slots)
+        if (goal != null && !session.pickDone && KorailDate.isCalendar(candidates)) {
+            return KorailDate.choose(candidates, session, goal, elements)
+        }
         return null
     }
 
@@ -70,8 +84,15 @@ internal object KorailHome {
             val button = elements.filter { el ->
                 el.role == (selector?.string("role") ?: "BUTTON") && field.label in el.text && (not == null || not !in el.text)
             }.singleOrNull()
-            button?.text?.replace(field.label, "")?.trim(' ', ',', '\n', ':')?.takeIf { it.isNotBlank() }
+            val value = button?.text?.replace(field.label, "")?.trim(' ', ',', '\n', ':')?.replace(BUTTON_SUFFIX, "")?.trim()
+            // 역 칸은 「출발역 서울 선택됨」처럼 끝에 상태 말이 붙는다(12/4 실측). 「도착역 선택」은 빈 칸이다.
+            val clean = if (field == HomeField.DEPARTURE || field == HomeField.ARRIVAL) value?.replace(STATION_SUFFIX, "") else value
+            clean?.takeIf { it.isNotBlank() }
         }
+
+    /** 「인원, 어른 1명, 버튼」의 끝말(12/4 실측). */
+    private val BUTTON_SUFFIX = Regex(",?\\s*버튼$")
+    private val STATION_SUFFIX = Regex("(^|\\s+)선택[^,]*$")
 
     private fun onHome(
         map: Connectome,
@@ -82,20 +103,29 @@ internal object KorailHome {
         elements: List<UiText>,
     ): ConnectomeDecider.Pick {
         val values = read(fields, elements)
+        val unread = if (session.homeReread) ConnectomeStep.Reason.ASK_HOME else ConnectomeStep.Reason.REREAD_HOME
         for (field in HomeField.entries) {
             val slot = field.slot ?: continue
             val goal = session.slots[slot] ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NEED_SLOT)
             // 비교할 칸을 짚을 길이 없으면 값과 상관없이 넘어가지 않는다.
             val edge = fields[field] ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NO_EDGE)
-            val value = values[field]
-                ?: return ConnectomeDecider.Pick.No(
-                    if (session.homeReread) ConnectomeStep.Reason.ASK_HOME else ConnectomeStep.Reason.REREAD_HOME,
-                )
-            if (!same(value, goal)) return ConnectomeDecider.Pick.Edge(edge)
+            val value = values[field] ?: return ConnectomeDecider.Pick.No(unread)
+            val matched = KorailDate.goal(session.slots).takeIf { field == HomeField.DATE }
+                ?.let { date ->
+                    // 연 · 월 · 일을 읽지 못한 것은 다른 날짜가 아니다. 못 읽은 칸과 같이 다룬다.
+                    KorailDate.sameOnHome(value, date) ?: return ConnectomeDecider.Pick.No(unread)
+                }
+                ?: same(value, goal)
+            if (!matched) return ConnectomeDecider.Pick.Edge(edge)
         }
         val next = map.nextOnRoute(session.feature, screen)
         val search = candidates.singleOrNull { it.to == next } ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NO_EDGE)
-        val readOut = HomeField.entries.mapNotNull { f -> f.sayKey?.let { key -> values[f]?.let { key to it } } }.toMap()
+        val readOut = HomeField.entries.mapNotNull { f ->
+            val key = f.sayKey ?: return@mapNotNull null
+            val value = values[f] ?: return@mapNotNull null
+            // 사용자가 말한 값이 화면과 같으면 읽지 않는다. 다르면 모르고 지나가지 않게 읽어 드린다(3.5.1.3).
+            if (session.slots[f.spokenSlot]?.let { same(value, it) } == true) null else key to value
+        }.toMap()
         return ConnectomeDecider.Pick.Edge(search, readOut)
     }
 

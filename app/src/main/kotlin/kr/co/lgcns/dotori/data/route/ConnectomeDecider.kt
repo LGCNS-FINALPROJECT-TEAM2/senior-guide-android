@@ -89,6 +89,9 @@ internal sealed interface ConnectomeStep {
 
         /** 다시 읽어도 모른다. 서버에 넘기거나 사용자에게 묻는다. 열차 조회는 짚지 않는다. */
         ASK_HOME,
+
+        /** 달력에서 목표 날짜 칸을 하나로 정하지 못했다. 짚지 않고 서버에 넘긴다. */
+        DATE_NOT_FOUND,
     }
 }
 
