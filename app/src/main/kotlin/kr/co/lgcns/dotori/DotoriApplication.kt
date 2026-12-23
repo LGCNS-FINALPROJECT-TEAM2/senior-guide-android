@@ -29,6 +29,10 @@ internal open class DotoriApplication : Application() {
         private set
 
     fun readCurrentHome(): RailFrame? = tracker?.readHome()
+    val trackedRailWindow: Int? get() = tracker?.trackedWindow
+
+    fun showCurrentBubble(expected: RailFrame, show: () -> Unit, hide: () -> Unit): Boolean =
+        tracker?.showBubble(expected, show, hide) ?: false
 
     fun resolveCurrentTarget(target: C1Target, expected: RailFrame): Position =
         tracker?.resolve(target, expected) ?: Position.Hold.STALE
@@ -51,14 +55,18 @@ internal open class DotoriApplication : Application() {
         }
     }
 
-    fun screenChanged(packageName: CharSequence?): (() -> Unit)? {
+    fun screenChanged(packageName: CharSequence?, windowId: Int): (() -> Unit)? {
         onScreenInvalidated()
-        return tracker?.changed(packageName, ::onHomeReady)
+        return tracker?.changed(packageName, windowId, ::onHomeReady)
+    }
+
+    fun windowChanged(id: Int, boundsChanged: Boolean, removed: Boolean, activeWindow: () -> Int?): (() -> Unit)? {
+        onScreenInvalidated()
+        return tracker?.windowChanged(id, boundsChanged, removed, ::onHomeReady, activeWindow)
     }
 
     protected open fun onScreenInvalidated() {}
     protected open fun onHomeReady(frame: RailFrame) {}
-    open fun isGuideOverlay(windowId: Int): Boolean = false
     @androidx.compose.runtime.Composable
     open fun GuideControls() {}
 

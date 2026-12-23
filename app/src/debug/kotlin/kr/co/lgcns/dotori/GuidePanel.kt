@@ -69,10 +69,6 @@ internal class DebugBorder(private val service: AccessibilityService) {
         }
     }
 
-    // Read only this overlay's own node, never an event source or another app's tree.
-    val windowId: Int?
-        get() = if (view.isAttachedToWindow) view.createAccessibilityNodeInfo()?.windowId else null
-
     // Accessibility bounds are physical pixels from the left edge, even in RTL locales.
     @android.annotation.SuppressLint("RtlHardcoded")
     fun show(box: PixelBox): Boolean {
@@ -80,6 +76,7 @@ internal class DebugBorder(private val service: AccessibilityService) {
             LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE or
                 LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply {
+            title = "DotoriHighlight"
             gravity = Gravity.TOP or Gravity.LEFT
             x = box.left
             y = box.top

@@ -26,8 +26,6 @@ internal class DebugGuideConfig : DotoriApplication() {
     private val handler = Handler(Looper.getMainLooper())
     private var session: GuideSession? = null
     private var awaitingHome = false
-    private var displayed: DebugBorder? = null
-    override fun isGuideOverlay(windowId: Int) = displayed?.windowId == windowId
     private var message by mutableStateOf("")
     private var options by mutableStateOf(emptyList<String>())
     private var accepting by mutableStateOf(true)
@@ -105,11 +103,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                 var visible = false
                 showCurrentHighlight(action.target, frame, {
                     visible = border.show(it.bounds)
-                    if (visible) displayed = border
-                }, {
-                    displayed = null
-                    border.hide()
-                })
+                }, border::hide)
                 if (visible) "첫 안내 위치를 확인했습니다." else "현재 화면에서 위치를 확인할 수 없습니다."
             }
             action is GuideAction.Done -> {
