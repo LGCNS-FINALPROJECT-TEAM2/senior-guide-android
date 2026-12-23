@@ -17,8 +17,8 @@ data class BubbleSpot(val box: Box, val tail: TailDirection, val tailX: Float, v
  *
  * - 말풍선은 강조 테두리 바깥(위 또는 아래)에 두어 테두리 · 대상과 겹치지 않는다.
  * - [keepClear]에 넘긴 곳(예: 코레일+ 가는날 줄, 토리 버튼, 이웃 선택 항목)을 덮지 않는 자리를 먼저 고른다.
- * - 기본은 아래. 아래가 화면을 넘거나 비켜야 할 곳을 덮으면 위를 본다. 둘 다 막히면(목록 한가운데 항목처럼 위아래가
- *   모두 다른 선택지일 때) 화면 맨 위, 맨 아래 빈 곳 중 강조와 가까운 쪽부터 본다. 이때는 꼬리를 그리지 않는다.
+ * - 순서는 화면 명세 확정본 5쪽: 누를 곳 바로 위 → 바로 아래 → 화면 맨 위(상태 표시줄 아래) → 화면 맨 아래.
+ *   맨 아래는 맨 위까지 막혔을 때만 쓴다(12/23 해원님). 위아래 빈 곳에는 꼬리를 그리지 않는다.
  * - 모든 자리가 무언가를 덮으면 덮는 넓이가 가장 작은 쪽을 고르고 [BubbleSpot.clear]를 false로 돌려준다.
  *   부르는 쪽([HighlightView])은 이때 말풍선을 그리지 않고 보류한다(가는날 · 역 교환 아이콘 가림 0건).
  * - 상태 표시줄 · 내비게이션 바([safeTop], [safeBottom])는 덮지 않는다. 오버레이 창은 시스템 바 위까지 그려지기 때문이다.
@@ -55,11 +55,11 @@ object BubblePlacement {
 
         val topBand = Box(left, top, left + width, top + bubbleHeight)
         val bottomBand = Box(left, bottom - bubbleHeight, left + width, bottom)
-        // 맨 위 · 맨 아래 빈 곳 중에서는 강조와 가까운 쪽을 먼저 본다.
-        val middle = (highlight.top + highlight.bottom) / 2
-        val bands = listOf(topBand, bottomBand).sortedBy { kotlin.math.abs((it.top + it.bottom) / 2 - middle) }
-        val options = (
-            listOf(below to TailDirection.UP, above to TailDirection.DOWN) + bands.map { it to TailDirection.NONE }
+        val options = listOf(
+            above to TailDirection.DOWN,
+            below to TailDirection.UP,
+            topBand to TailDirection.NONE,
+            bottomBand to TailDirection.NONE,
         ).filter { fits(it.first) && !it.first.overlaps(highlight) }
         val chosen = options.firstOrNull { covered(it.first) == 0f }
             ?: options.minByOrNull { covered(it.first) }
@@ -69,13 +69,15 @@ object BubblePlacement {
         val tailMin = box.left + corner + tailHalfWidth
         val tailMax = box.right - corner - tailHalfWidth
         val tailX = if (tailMin <= tailMax) center.coerceIn(tailMin, tailMax) else (box.left + box.right) / 2
-        val clear = covered(box) == 0f && !box.overlaps(highlight)
+        // 큰 글자 · 작은 창으로 말풍선이 표시 가능한 영역보다 크면 어디에 둬도 넘치므로 보류한다.
+        val clear = fits(box) && covered(box) == 0f && !box.overlaps(highlight)
         return BubbleSpot(box, tail, tailX, clear)
     }
 
     /**
-     * 강조 없이 말풍선만 보일 때의 자리. 가리키는 곳이 없어 꼬리는 그리지 않는다.
-     * 화면 맨 아래 빈 곳(내비게이션 바 위)을 먼저, 막히면 맨 위 빈 곳(상태 표시줄 아래)을 본다. 둘 다 [keepClear]를 덮으면 clear=false.
+     * 강조 없이 말풍선만 보일 때의 자리(확정본 401 「말로 안내」). 가리키는 곳이 없어 꼬리는 그리지 않는다.
+     * 화면 맨 위(상태 표시줄 아래)를 먼저, 막히면 맨 아래(내비게이션 바 위)를 본다. 「오른쪽 아래 담기」처럼 아래 버튼을
+     * 말하는 화면에서 말풍선이 그 버튼을 덮지 않게 하기 위해서다(12/23 해원님). 둘 다 [keepClear]를 덮으면 clear=false.
      */
     fun alone(
         bubbleWidth: Float,
@@ -92,11 +94,13 @@ object BubblePlacement {
         val bottom = screenHeight - safeBottom - margin
         val top = safeTop + margin
         val options = listOf(
-            Box(left, bottom - bubbleHeight, left + width, bottom),
             Box(left, top, left + width, top + bubbleHeight),
+            Box(left, bottom - bubbleHeight, left + width, bottom),
         )
         fun covered(b: Box) = keepClear.sumOf { it.overlapArea(b).toDouble() }.toFloat()
+        // 말풍선이 표시 가능한 높이(상태 표시줄 아래 ~ 내비게이션 바 위)보다 크면 보류한다.
+        val fits = bubbleHeight <= bottom - top
         val box = options.firstOrNull { covered(it) == 0f } ?: options.minBy { covered(it) }
-        return BubbleSpot(box, TailDirection.NONE, (box.left + box.right) / 2, covered(box) == 0f)
+        return BubbleSpot(box, TailDirection.NONE, (box.left + box.right) / 2, fits && covered(box) == 0f)
     }
 }

@@ -52,6 +52,9 @@ class HighlightSession {
     private val spoken = mutableSetOf<String>()
 
     val isShowing: Boolean get() = showing != null
+
+    /** 마지막으로 받아들인 좌표 요청 번호. 같은 좌표라 [HighlightCommand.Keep]이 나왔어도 받아들였으면 이 값이 그 번호다. */
+    val acceptedSeq: Long get() = lastSeq
     val isClosed: Boolean get() = closed
 
     /** 접근성 서비스가 확정한 단계 [step]의 누를 곳 [target]. [seq]는 요청 순서(클수록 최신). */

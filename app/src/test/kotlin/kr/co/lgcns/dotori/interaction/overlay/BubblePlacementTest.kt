@@ -16,18 +16,10 @@ class BubblePlacementTest {
             tailHeight = 33f, tailHalfWidth = 22f, corner = 33f, keepClear = keepClear,
         )
 
-    @Test fun defaultIsBelowWithTailPointingUp() {
+    @Test fun defaultIsAboveWithTailPointingDown() {
+        // 확정본 5쪽: 누를 곳 바로 위가 먼저. 출발역 바로 아래의 가는날을 덮지 않는다.
         val hl = Box(54f, 449f, 519f, 678f)
-        val spot = place(hl)
-        assertEquals(TailDirection.UP, spot.tail)
-        assertTrue(spot.box.top > hl.bottom)
-        assertTrue(spot.clear)
-    }
-
-    @Test fun movesAboveWhenBelowWouldCoverTheDateRow() {
-        // 가는날 줄이 강조 바로 아래에 있으면 말풍선은 위로 간다.
-        val hl = Box(54f, 900f, 519f, 1100f)
-        val dateRow = Box(0f, 1150f, 1080f, 1300f)
+        val dateRow = Box(0f, 700f, 1080f, 830f)
         val spot = place(hl, listOf(dateRow))
         assertEquals(TailDirection.DOWN, spot.tail)
         assertTrue(spot.box.bottom < hl.top)
@@ -35,11 +27,28 @@ class BubblePlacementTest {
         assertTrue(spot.clear)
     }
 
-    @Test fun movesAboveWhenThereIsNoRoomBelow() {
-        val hl = Box(54f, 2000f, 1026f, 2200f)
+    @Test fun abovePickedEvenWhenTheDateRowIsNotPassed() {
+        // 가는날 영역이 연결 때 빠져도 위를 먼저 보므로 가는날을 덮지 않는다(12/23 실기기 가림 재발 방지).
+        val hl = Box(54f, 449f, 519f, 678f)
         val spot = place(hl)
         assertEquals(TailDirection.DOWN, spot.tail)
-        assertTrue(spot.box.bottom <= hl.top)
+        assertTrue(spot.box.bottom < hl.top)
+    }
+
+    @Test fun movesBelowWhenAboveIsTaken() {
+        val hl = Box(54f, 900f, 519f, 1100f)
+        val above = Box(0f, 600f, 1080f, 880f)
+        val spot = place(hl, listOf(above))
+        assertEquals(TailDirection.UP, spot.tail)
+        assertTrue(spot.box.top > hl.bottom)
+        assertTrue(spot.clear)
+    }
+
+    @Test fun movesBelowWhenThereIsNoRoomAbove() {
+        val hl = Box(54f, 100f, 1026f, 300f)
+        val spot = place(hl)
+        assertEquals(TailDirection.UP, spot.tail)
+        assertTrue(spot.box.top >= hl.bottom)
     }
 
     @Test fun avoidsTheToriButton() {
@@ -99,33 +108,54 @@ class BubblePlacementTest {
         assertTrue("내비게이션 바 위", spot.box.bottom <= h - 66f - 33f)
     }
 
-    @Test fun prefersTheFreeBandCloserToTheTarget() {
-        // 열차 목록(화면 아래쪽)에서 위아래가 막히면 화면 맨 아래 빈 곳이 더 가깝다.
+    @Test fun topBandComesBeforeTheBottomBand() {
+        // 열차 목록(화면 아래쪽)에서 바로 위아래가 막혀도 화면 맨 위 빈 곳을 먼저 쓴다.
         val rows = (0 until 3).map { Box(40f, 1500f + it * 170f, 1040f, 1660f + it * 170f) }
         val first = rows[0]
         val blocked = rows.drop(1) + Box(0f, 1100f, 1080f, 1450f)
         val spot = place(first.expand(10f), blocked)
         assertTrue(spot.clear)
         assertEquals(TailDirection.NONE, spot.tail)
+        assertEquals(33f, spot.box.top, 0.01f)
+    }
+
+    @Test fun bottomBandOnlyWhenTheTopBandIsTaken() {
+        val rows = (0 until 3).map { Box(40f, 1500f + it * 170f, 1040f, 1660f + it * 170f) }
+        val first = rows[0]
+        val blocked = rows.drop(1) + Box(0f, 0f, 1080f, 1450f)
+        val spot = place(first.expand(10f), blocked)
+        assertTrue(spot.clear)
+        assertEquals(TailDirection.NONE, spot.tail)
         assertTrue("아래쪽 빈 곳", spot.box.top > first.bottom)
     }
 
-    @Test fun aloneGoesToTheBottomFreeBandWithoutATail() {
+    @Test fun aloneGoesToTheTopUnderTheStatusBar() {
+        // 확정본 401 「말로 안내」: 「오른쪽 아래 담기를 눌러 주세요」 같은 화면에서 아래 버튼을 덮지 않게 위가 먼저.
         val spot = BubblePlacement.alone(800f, 200f, 1080f, 2340f, 22f, safeTop = 63f, safeBottom = 66f)
         assertTrue(spot.clear)
         assertEquals(TailDirection.NONE, spot.tail)
-        assertEquals(2340f - 66f - 22f, spot.box.bottom, 0.01f)
+        assertEquals(63f + 22f, spot.box.top, 0.01f)
     }
 
-    @Test fun aloneMovesToTheTopWhenTheBottomIsTaken() {
-        val bottomButton = Box(0f, 2000f, 1080f, 2300f)
-        val spot = BubblePlacement.alone(800f, 200f, 1080f, 2340f, 22f, listOf(bottomButton), 63f, 66f)
+    @Test fun aloneMovesToTheBottomWhenTheTopIsTaken() {
+        val topBar = Box(0f, 0f, 1080f, 400f)
+        val spot = BubblePlacement.alone(800f, 200f, 1080f, 2340f, 22f, listOf(topBar), 63f, 66f)
         assertTrue(spot.clear)
-        assertEquals(63f + 22f, spot.box.top, 0.01f)
+        assertEquals(2340f - 66f - 22f, spot.box.bottom, 0.01f)
     }
 
     @Test fun aloneIsNotClearWhenEveryBandIsTaken() {
         val all = Box(0f, 0f, 1080f, 2340f)
         assertFalse(BubblePlacement.alone(800f, 200f, 1080f, 2340f, 22f, listOf(all)).clear)
+    }
+
+    @Test fun aBubbleTallerThanTheUsableAreaIsHeld() {
+        val target = Box(40f, 1000f, 1040f, 1130f)
+        val spot = BubblePlacement.place(target, 800f, 2400f, 1080f, 2340f, 22f, 22f, 27f, 27f, 33f, safeTop = 63f, safeBottom = 66f)
+        assertFalse(spot.clear)
+    }
+
+    @Test fun aloneBubbleTallerThanTheUsableAreaIsHeld() {
+        assertFalse(BubblePlacement.alone(800f, 2300f, 1080f, 2340f, 22f, safeTop = 63f, safeBottom = 66f).clear)
     }
 }
