@@ -285,6 +285,94 @@ class ContinuousGuideTest {
     }
 
     @Test
+    fun oldTicketAfterLeavingReservationIsNotDone() {
+        val old = GuideTurn.Hold("K7_PAID", ConnectomeStep.Reason.NO_NEXT)
+        fun reserving() = guide().also { g -> listOf(home(), trains, sheet, seats).forEach { g.see(it) } }
+        // 좌석 화면 뒤 홈으로 돌아와 이전 승차권을 열었다(석주님 #64 리뷰 1).
+        val g = reserving()
+        g.see(home())
+        val before = g.progress
+        assertEquals(old, g.see(paid))
+        assertEquals(before, g.progress)
+        assertTrue(g.isGuiding)
+        // 좌석이나 예약 완료 화면에서 등록되지 않은 승차권 목록을 거쳐 열어도 같다.
+        val list = reserving()
+        list.see(unknown)
+        assertEquals(old, list.see(paid))
+        val unpaid = reserving()
+        listOf(reserved, unknown).forEach { unpaid.see(it) }
+        assertEquals(old, unpaid.see(paid))
+        // 결제 화면에서 홈으로 나왔다가 열어도 같다.
+        val left = reserving()
+        listOf(reserved, payment, home()).forEach { left.see(it) }
+        assertEquals(old, left.see(paid))
+        // 이전 승차권을 봤더라도 이번 결제를 마치면 완료다.
+        listOf(trains, sheet, seats, reserved, payment).forEach { left.see(it) }
+        assertTrue(left.see(paid) is GuideTurn.Done)
+    }
+
+    @Test
+    fun undecidedScreenStillEndsTheScreenBefore() {
+        // 열차 목록과 시트가 비겨 정하지 못한 화면도 앞 화면을 떠난 것이다.
+        val g = guide()
+        listOf(home(), seats, payment).forEach { g.see(it) }
+        assertEquals(ConnectomeStep.Reason.AMBIGUOUS, (g.see(sheet) as GuideTurn.AskServer).reason)
+        assertEquals(GuideTurn.Hold("K7_PAID", ConnectomeStep.Reason.NO_NEXT), g.see(paid))
+        val d = guide()
+        d.see(home(date = other))
+        d.see(date)
+        d.onTap(b("12월 24일 (목)"))
+        d.see(sheet)
+        assertEquals("e05-pick-date", edge(d.see(date)))
+    }
+
+    @Test
+    fun paymentThroughCardScreensIsStillDone() {
+        val g = guide()
+        listOf(home(), trains, sheet, seats, reserved).forEach { g.see(it) }
+        // 결제 화면에 비밀번호 칸이 있어 민감 화면으로 먼저 걸려도 결제 화면을 지난 것으로 본다.
+        val card = payment + UiText("INPUT", "카드 비밀번호", editable = true)
+        assertFalse((g.see(card) as GuideTurn.Wait).step.sendScreen)
+        g.see(loading)
+        g.see(unknown) // 카드사 화면
+        assertTrue(g.see(paid) is GuideTurn.Done)
+    }
+
+    @Test
+    fun sameDayInAnotherYearIsNotPicked() {
+        // 달력 칸에는 연도가 없다. 머리의 연 · 월까지 맞아야 고른 것이다(석주님 #64 리뷰 2).
+        val g = guide()
+        g.see(home(date = other))
+        assertEquals("e05-pick-date", edge(g.see(date)))
+        val nextYear = calendar("2027년 12월", "12월 24일 (금)")
+        assertEquals(ConnectomeStep.Reason.DATE_NOT_FOUND, (g.see(nextYear) as GuideTurn.AskServer).reason)
+        g.onTap(b("12월 24일 (금)"))
+        assertTrue(g.see(nextYear) is GuideTurn.AskServer)
+        assertEquals("e05-pick-date", edge(g.see(date)))
+        // 달력 머리를 못 읽었을 때 누른 것도 골랐다고 보지 않는다.
+        val noHeader = date.filterNot { it.text == "2026년 12월" }
+        g.see(noHeader)
+        g.onTap(b("12월 24일 (목)"))
+        assertTrue(g.see(noHeader) is GuideTurn.AskServer)
+        assertEquals("e05-pick-date", edge(g.see(date)))
+    }
+
+    @Test
+    fun pickedDateIsCheckedAgainAfterMovingMonth() {
+        // 목표 날짜를 고른 뒤 다른 달로 넘기면 고른 상태를 믿지 않는다(석주님 #64 리뷰 3).
+        val g = guide()
+        g.see(home(date = other))
+        g.see(date)
+        g.onTap(b("12월 24일 (목)"))
+        assertEquals("e05b-date-done", edge(g.see(date)))
+        val january = calendar("2027년 1월", "1월 4일 (월)", "1월 24일 (일)")
+        assertEquals(ConnectomeStep.Reason.DATE_NOT_FOUND, (g.see(january) as GuideTurn.AskServer).reason)
+        assertEquals("e05-pick-date", edge(g.see(date)))
+        g.onTap(b("12월 24일 (목)"))
+        assertEquals("e05b-date-done", edge(g.see(date)))
+    }
+
+    @Test
     fun unexpectedScreenDropsOldCommandAndAsksOncePerScreen() {
         val g = guide()
         g.see(home("부산"))

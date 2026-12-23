@@ -15,6 +15,7 @@ import kr.co.lgcns.dotori.data.route.SensitiveScreen
 import kr.co.lgcns.dotori.data.route.UiText
 import kr.co.lgcns.dotori.data.route.string
 import java.time.LocalDate
+import java.time.YearMonth
 
 /**
  * 연속 안내가 다음에 할 일. 새 명령이 나오면 앞 명령의 테두리 · 말풍선 · 음성은 버린다.
@@ -67,6 +68,12 @@ internal class ContinuousGuide(
     private var shown = false
     private var last: Any? = null
 
+    /** 지금 화면에 앞 화면에서 커넥톰의 길로 이어서 왔는지. */
+    private var followed = false
+
+    /** 지금 달력 머리의 연 · 월. 달력이 아니거나 못 읽으면 null이다. */
+    private var month: YearMonth? = null
+
     val isGuiding: Boolean get() = session != null
 
     /** 전체 단계를 모르거나 안내 중이 아니면 null이다. null이면 바를 숨긴다. */
@@ -91,6 +98,8 @@ internal class ContinuousGuide(
         tappedHome = null
         shown = false
         last = null
+        followed = false
+        month = null
     }
 
     /** 사용자가 누른 버튼. 출발역 · 도착역 구분과 날짜를 골랐는지 볼 때만 쓴다. 다음 화면은 [onScreen]으로 받는다. */
@@ -107,9 +116,10 @@ internal class ContinuousGuide(
             return
         }
         // 달력에서 목표 날짜를 누르면 고른 것이다. 다른 날짜를 누르면 다시 고르게 한다. 시간대 버튼은 상관없다.
+        // 칸에는 연도가 없어 달력 머리의 연 · 월까지 맞아야 한다.
         val goal = KorailDate.goal(session.slots) ?: return
         if (KorailDate.isCalendar(edges)) {
-            KorailDate.sameCell(button.text, goal)?.let { this.session = session.copy(pickDone = it) }
+            KorailDate.sameCell(button.text, goal)?.let { this.session = session.copy(pickDone = it && month == YearMonth.from(goal)) }
         }
     }
 
@@ -150,25 +160,50 @@ internal class ContinuousGuide(
     private fun decide(snapshotId: String, elements: List<UiText>, login: LoginFacts): GuideTurn {
         val feature = requireNotNull(session).feature
         if (SensitiveScreen.isSensitive(elements)) {
+            // 결제 화면에 비밀번호 칸이 있으면 여기서 걸린다. 결제를 거쳤다는 것만 기억하고 보내지 않는다.
+            map?.let { m ->
+                val found = ScreenMatcher.identify(m, elements) as? ScreenMatch.Found
+                if (found != null && m.screen(found.key)?.sensitiveKind != null) enter(m, found.key, elements)
+            }
             return GuideTurn.Wait(ConnectomeStep.Wait(null, null, null, false, ConnectomeStep.WaitReason.SENSITIVE))
         }
         if (LoginGate.mustWait(login)) return GuideTurn.WaitLogin
         val map = map ?: return GuideTurn.AskServer(snapshotId, null)
         val screen = when (val match = ScreenMatcher.identify(map, elements)) {
             is ScreenMatch.Found -> match.key
-            is ScreenMatch.Ambiguous -> nearby(map, match.keys)
-                ?: return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.AMBIGUOUS)
+            is ScreenMatch.Ambiguous -> nearby(map, match.keys) ?: run {
+                // 어느 화면인지는 몰라도 앞 화면은 떠난 것이다. 결제에서 이어 온 것이나 고른 상태를 남기지 않는다.
+                current = null
+                return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.AMBIGUOUS)
+            }
             ScreenMatch.None -> return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.UNREGISTERED)
         }
         // 로딩은 지나가는 화면이다. 지금 위치와 고른 상태를 바꾸지 않는다.
         if (!isLoading(map, feature, screen)) enter(map, screen, elements)
-        val session = requireNotNull(session)
+        val session = checkPickedDate(map, screen, elements)
         return when (val step = ConnectomeDecider.decideOn(map, session, screen, elements)) {
             is ConnectomeStep.Guide -> if (step.confirm) GuideTurn.Confirm(step) else show(step)
             is ConnectomeStep.Wait -> GuideTurn.Wait(step)
-            is ConnectomeStep.Done -> GuideTurn.Done(step.screen, progress?.copy(done = true))
+            is ConnectomeStep.Done ->
+                if (followed) GuideTurn.Done(step.screen, progress?.copy(done = true)) else GuideTurn.Hold(step.screen, ConnectomeStep.Reason.NO_NEXT)
             is ConnectomeStep.Unresolved -> unresolved(snapshotId, step)
         }
+    }
+
+    /**
+     * 달력에서 고른 날짜가 아직 맞는지 화면마다 다시 본다. 목표와 다른 달로 넘어갔으면 고른 상태를 지워 돌아와도 다시 고르게 한다.
+     * 머리를 못 읽은 화면에서는 고른 것으로 보지 않되 지우지는 않는다. 판단에 쓸 세션을 돌려준다.
+     */
+    private fun checkPickedDate(map: Connectome, screen: String, elements: List<UiText>): GuideSession {
+        val now = requireNotNull(session)
+        val goal = KorailDate.goal(now.slots)
+        if (goal == null || !KorailDate.isCalendar(map.usableEdges(screen, now.feature))) {
+            month = null
+            return now
+        }
+        month = KorailDate.shownMonth(elements)
+        if (month == YearMonth.from(goal)) return now
+        return now.copy(pickDone = false).also { if (month != null) session = it }
     }
 
     /**
@@ -177,9 +212,8 @@ internal class ContinuousGuide(
      * 열차 시트처럼 위에 뜬 화면은 뒤의 목록 글자도 같이 읽혀 비기기 때문이다.
      */
     private fun nearby(map: Connectome, keys: List<String>): String? {
-        val here = current ?: return null
         val session = requireNotNull(session)
-        val next = map.usableEdges(here, session.feature).map { it.to }.toSet() - here
+        val next = current?.let { here -> map.usableEdges(here, session.feature).map { it.to }.toSet() - here }.orEmpty()
         val ahead = keys.filter { it in next }
         return if (ahead.isEmpty()) session.seen.lastOrNull { it in keys } else ahead.singleOrNull()
     }
@@ -193,6 +227,7 @@ internal class ContinuousGuide(
         val home = homeOf(map, next)
         if (screen != current) {
             if (screen == home) tappedHome = null
+            followed = current?.let { from -> map.usableEdges(from, next.feature).any { it.to == screen } } == true
             next = next.copy(seen = next.seen + screen, pickDone = false, homeReread = false)
             current = screen
         }
@@ -200,9 +235,9 @@ internal class ContinuousGuide(
             next = next.copy(homeItem = stationItem(elements))
         }
         session = next
-        // 이번 예매를 거치지 않은 승차권 화면(이전 승차권)은 순번을 올리지 않는다.
+        // 결제에서 이어서 오지 않은 승차권 화면(이전 승차권)은 순번을 올리지 않는다. 예매하다 홈이나 목록으로 나갔다 연 것도 같다.
         val feature = map.feature(next.feature) ?: return
-        val done = ScreenStatus.classify(map, next.feature, screen, next.seen) == ScreenKind.DONE
+        val done = ScreenStatus.classify(map, next.feature, screen, next.seen) == ScreenKind.DONE && followed
         if (screen != feature.done?.screen || done) progress = progress?.at(feature.route, screen)
     }
 
