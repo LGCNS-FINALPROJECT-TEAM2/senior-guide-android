@@ -36,7 +36,9 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-    override fun onInterrupt() = app.closeGuide()
+
+    // Only stop ongoing feedback here. This service emits no speech or vibration yet.
+    override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
         toriButton.hide()

@@ -94,8 +94,42 @@ class IntegratedGuideTest {
 
     @Test fun simulatedPairCannotChangeInstalledApps() {
         val flow = GuideFlow { _, _ -> error("unexpected network") }
-        assertTrue(candidateSummary(true, false).contains("모의"))
-        assertEquals(0, flow.intent("", "example", railInstalled = false).getAsJsonArray("installedApps").size())
-        assertEquals(1, flow.intent("", "example", railInstalled = true).getAsJsonArray("installedApps").size())
+        assertTrue(candidateSummary(true, null) { error("mock must not query packages") }.contains("모의"))
+        assertEquals(0, flow.intent("", "example", installed = emptyList()).getAsJsonArray("installedApps").size())
+        assertEquals(1, flow.intent("", "example", installed = listOf(RAIL)).getAsJsonArray("installedApps").size())
+    }
+
+    @Test fun installedPreviewUsesOnlySupportedNames() {
+        assertEquals("코레일톡", installedSummary(listOf(RAIL)))
+        assertEquals("배달의민족", installedSummary(listOf(BAEMIN)))
+        assertEquals("코레일톡, 배달의민족", installedSummary(GUIDE_APPS))
+        assertFalse(installedSummary(listOf("private.app")).contains("private.app"))
+        assertTrue(candidateSummary(false, null) { emptyList() }.contains("요청 전"))
+    }
+
+    @Test fun followUpAndWaitKeepActualListDistinctFromMockAndUnknown() = runBlocking {
+        val diagnostics = ProbeDiagnostics()
+        for (apps in listOf(null, emptyList(), listOf(BAEMIN), GUIDE_APPS)) {
+            val sent = mutableListOf<JsonObject>()
+            val flow = GuideFlow { _, q ->
+                sent.add(q)
+                reply(q, if (sent.size == 1) "WAIT" else "ASK").apply {
+                    add("utteranceId", q["utteranceId"])
+                }
+            }
+            flow.run("intent", flow.intent("s", "YES", button = true, installed = apps),
+                diagnostics = diagnostics) {}
+            assertEquals(2, sent.size)
+            for (q in sent) assertEquals(apps, q.getAsJsonArray("installedApps")?.map { it.asString })
+            assertFalse(sent.last().has("input"))
+            val actual = candidateSummary(false, diagnostics.lastApps) { error("unexpected lookup") }
+            assertTrue(actual.contains("마지막 발화 요청"))
+            assertTrue(actual.contains(when {
+                apps == null -> "조회 실패 · 설치 목록 생략"
+                apps.isEmpty() -> "설치된 지원 앱 없음 · 빈 목록"
+                else -> "배달의민족"
+            }))
+            assertFalse(actual.contains("모의"))
+        }
     }
 }
