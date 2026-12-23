@@ -9,7 +9,11 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.StaticLayout
+import android.text.TextUtils
+import android.text.style.LineHeightSpan
 import android.text.TextPaint
 import android.util.TypedValue
 import android.view.Gravity
@@ -155,10 +159,16 @@ internal class HighlightView(
         // 말풍선: 테두리 바깥에, 비켜야 할 곳을 덮지 않는 쪽으로(BubblePlacement).
         val pad = BUBBLE_PADDING_DP * dp
         val margin = DotoriTokens.OVERLAY_SCREEN_MARGIN_DP * dp
-        val textWidth = (minOf(width - 2 * margin, BUBBLE_MAX_WIDTH_DP * dp) - 2 * pad).toInt().coerceAtLeast(1)
-        val layout = StaticLayout.Builder.obtain(message, 0, message.length, type, textWidth)
+        // 확정본 4 · 5쪽: 폭은 화면의 90%까지, 글자 20sp · 줄 높이 30, 한 줄 54dp · 두 줄 84dp(위아래 여백 12dp).
+        val textWidth = (minOf(width - 2 * margin, width * BUBBLE_MAX_WIDTH_RATIO) - 2 * pad).toInt().coerceAtLeast(1)
+        val lineHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BUBBLE_LINE_SP, resources.displayMetrics)
+        val text = SpannableString(message).apply {
+            setSpan(LineHeightSpan.Standard(lineHeight.toInt()), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        }
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, type, textWidth)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setMaxLines(BUBBLE_MAX_LINES)
+            .setEllipsize(TextUtils.TruncateAt.END)
             .build()
         // 시스템 바 높이. 창이 시스템 바 위까지 덮으므로 말풍선이 시계 · 배터리 · 내비게이션 바를 가리지 않게 뺀다.
         val bars = rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())
@@ -223,11 +233,12 @@ internal class HighlightView(
     private fun Box.toRectF() = RectF(left, top, right, bottom)
 
     private companion object {
-        // 말풍선 값은 화면 명세 확정본에 수치가 없어 프로브(RailMark) 값을 옮긴 임시값이다. 해원님 시안이 오면 DotoriTokens로 옮긴다.
-        const val BUBBLE_TEXT_SP = 17f
+        // 크기는 화면 명세 확정본 4 · 5쪽 값(12/23 해원님). 색 · 모서리 · 좌우 여백은 12/28 Design token이 오면 DotoriTokens로 옮긴다.
+        const val BUBBLE_TEXT_SP = 20f
+        const val BUBBLE_LINE_SP = 30f
         const val BUBBLE_PADDING_DP = 12f
-        const val BUBBLE_MAX_WIDTH_DP = 290f
-        const val BUBBLE_MAX_LINES = 3
+        const val BUBBLE_MAX_WIDTH_RATIO = 0.9f
+        const val BUBBLE_MAX_LINES = 2
         const val BUBBLE_GAP_DP = 8f
         const val BUBBLE_TAIL_DP = 10f
         const val BUBBLE_CORNER_DP = 12f
