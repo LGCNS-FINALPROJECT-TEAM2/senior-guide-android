@@ -59,6 +59,8 @@ class GuideSessionTest {
     }
 
     private fun Sent.guide() = reply("GUIDE") {
+        put("source", "MAP")
+        put("confidence", 1.0)
         putJsonObject("target") { put("idx", 4); put("text", "도착") }
     }
 
@@ -287,6 +289,8 @@ class GuideSessionTest {
         for (key in listOf("sessionId", "snapshotId", "requestId")) {
             session.guideNext(frame, env)
             sent.last().reply("GUIDE") {
+                put("source", "MAP")
+                put("confidence", 1.0)
                 put(key, "other")
                 putJsonObject("target") { put("idx", 4) }
             }
@@ -317,6 +321,8 @@ class GuideSessionTest {
         for (idx in listOf(104, 3)) {
             session.guideNext(frame, env)
             sent.last().reply("GUIDE") {
+                put("source", "MAP")
+                put("confidence", 1.0)
                 putJsonObject("target") { put("idx", idx); put("text", "도착") }
             }
         }
