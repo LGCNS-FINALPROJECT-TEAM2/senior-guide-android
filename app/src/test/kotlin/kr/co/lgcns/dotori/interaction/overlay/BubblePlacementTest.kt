@@ -128,4 +128,14 @@ class BubblePlacementTest {
         val all = Box(0f, 0f, 1080f, 2340f)
         assertFalse(BubblePlacement.alone(800f, 200f, 1080f, 2340f, 22f, listOf(all)).clear)
     }
+
+    @Test fun aBubbleTallerThanTheUsableAreaIsHeld() {
+        val target = Box(40f, 1000f, 1040f, 1130f)
+        val spot = BubblePlacement.place(target, 800f, 2400f, 1080f, 2340f, 22f, 22f, 27f, 27f, 33f, safeTop = 63f, safeBottom = 66f)
+        assertFalse(spot.clear)
+    }
+
+    @Test fun aloneBubbleTallerThanTheUsableAreaIsHeld() {
+        assertFalse(BubblePlacement.alone(800f, 2300f, 1080f, 2340f, 22f, safeTop = 63f, safeBottom = 66f).clear)
+    }
 }

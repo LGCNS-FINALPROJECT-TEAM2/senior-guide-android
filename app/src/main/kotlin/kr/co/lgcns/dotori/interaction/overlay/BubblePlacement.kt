@@ -69,7 +69,8 @@ object BubblePlacement {
         val tailMin = box.left + corner + tailHalfWidth
         val tailMax = box.right - corner - tailHalfWidth
         val tailX = if (tailMin <= tailMax) center.coerceIn(tailMin, tailMax) else (box.left + box.right) / 2
-        val clear = covered(box) == 0f && !box.overlaps(highlight)
+        // 큰 글자 · 작은 창으로 말풍선이 표시 가능한 영역보다 크면 어디에 둬도 넘치므로 보류한다.
+        val clear = fits(box) && covered(box) == 0f && !box.overlaps(highlight)
         return BubbleSpot(box, tail, tailX, clear)
     }
 
@@ -96,7 +97,9 @@ object BubblePlacement {
             Box(left, top, left + width, top + bubbleHeight),
         )
         fun covered(b: Box) = keepClear.sumOf { it.overlapArea(b).toDouble() }.toFloat()
+        // 말풍선이 표시 가능한 높이(상태 표시줄 아래 ~ 내비게이션 바 위)보다 크면 보류한다.
+        val fits = bubbleHeight <= bottom - top
         val box = options.firstOrNull { covered(it) == 0f } ?: options.minBy { covered(it) }
-        return BubbleSpot(box, TailDirection.NONE, (box.left + box.right) / 2, covered(box) == 0f)
+        return BubbleSpot(box, TailDirection.NONE, (box.left + box.right) / 2, fits && covered(box) == 0f)
     }
 }

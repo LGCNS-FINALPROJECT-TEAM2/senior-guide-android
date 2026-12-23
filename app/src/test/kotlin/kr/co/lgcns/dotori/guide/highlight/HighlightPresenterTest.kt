@@ -9,11 +9,13 @@ import org.junit.Test
 class HighlightPresenterTest {
     private class FakeDisplay(var works: Boolean = true) : HighlightDisplay {
         val shown = mutableListOf<String>()
+        val keepClears = mutableListOf<List<Box>>()
         var visible = false
         var hides = 0
         override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
             if (!works) return false
             shown += command.step
+            keepClears += keepClear
             visible = true
             return true
         }
@@ -123,5 +125,44 @@ class HighlightPresenterTest {
         assertTrue(presenter.show("302", departure, "출발역을 눌러 주세요"))
         assertEquals(2, display.shown.size)
         assertEquals(listOf("302"), spoken) // 같은 단계라 다시 읽지 않음
+    }
+
+    private val dateRow = Box(40f, 700f, 1040f, 830f)
+    private val swapIcon = Box(480f, 520f, 600f, 610f)
+
+    @Test fun sameTargetWithNewKeepClearIsLaidOutAgainWithoutSpeaking() {
+        presenter.show("302", departure, "출발역을 눌러 주세요", keepClear = listOf(dateRow))
+        presenter.show("302", departure, "출발역을 눌러 주세요", keepClear = listOf(dateRow, swapIcon))
+        assertEquals(2, display.shown.size)
+        assertEquals(listOf(dateRow, swapIcon), display.keepClears.last())
+        assertEquals(listOf("302"), spoken)
+    }
+
+    @Test fun sameTargetWithNewNeighborsIsLaidOutAgain() {
+        presenter.show("305", station, "대전을 눌러 주세요", neighbors = listOf(station))
+        presenter.show("305", station, "대전을 눌러 주세요", neighbors = listOf(station, Box(40f, 1180f, 1040f, 1310f)))
+        assertEquals(2, display.shown.size)
+        assertEquals(listOf("305"), spoken)
+    }
+
+    @Test fun sameTargetAndSameAreasAreNotRedrawn() {
+        presenter.show("302", departure, "출발역을 눌러 주세요", keepClear = listOf(dateRow))
+        presenter.show("302", departure, "출발역을 눌러 주세요", keepClear = listOf(dateRow))
+        assertEquals(1, display.shown.size)
+    }
+
+    @Test fun bubbleOnlyWithNewKeepClearIsLaidOutAgainWithoutSpeaking() {
+        presenter.showBubble("300", "코레일톡 첫 화면이에요", listOf(dateRow))
+        presenter.showBubble("300", "코레일톡 첫 화면이에요", listOf(dateRow, swapIcon))
+        assertEquals(2, display.shown.size)
+        assertEquals(listOf("300"), spoken)
+    }
+
+    @Test fun nothingIsRelaidWhileScrolling() {
+        presenter.show("305", station, "대전을 눌러 주세요", keepClear = listOf(dateRow))
+        presenter.scrollStarted()
+        presenter.show("305", station, "대전을 눌러 주세요", keepClear = listOf(swapIcon))
+        assertEquals(1, display.shown.size)
+        assertFalse(display.visible)
     }
 }

@@ -31,6 +31,8 @@ interface HighlightDisplay {
  * - 말풍선 놓을 자리가 없으면(가는날 버튼 · 역 교환 아이콘 등을 덮게 되면) 말풍선은 그리지 않고 보류한다. 강조선은 남고 안내는 음성으로 간다.
  * - 접근성 권한 해제 · 안내 종료는 [close]. 이 뒤로는 표시 · 음성 0건이다. 토리 버튼 창은 서비스가 따로 지운다.
  *
+ * - 강조 대상 좌표가 같아도 [show]·[showBubble]에 넘긴 neighbors · keepClear가 바뀌면 배치만 다시 계산한다. 이때는 읽지 않는다.
+ *
  * 읽기는 [speak]로 넘긴다. 표시에 성공한 뒤, 단계마다 한 번만 부른다. 메인 스레드에서만 부른다.
  */
 class HighlightPresenter(
@@ -39,6 +41,10 @@ class HighlightPresenter(
 ) {
     private var session = HighlightSession()
     private var seq = 0L
+    /** 지금 그려 둔 것과 그때의 배치 조건. 같은 좌표라도 비켜야 할 곳이 바뀌면 다시 배치한다(읽지 않음). */
+    private var drawn: HighlightCommand.Show? = null
+    private var drawnNeighbors: List<Box> = emptyList()
+    private var drawnKeepClear: List<Box> = emptyList()
 
     val isShowing: Boolean get() = session.isShowing
 
@@ -63,29 +69,55 @@ class HighlightPresenter(
             val shown = display.show(command, neighbors, keepClear)
             if (shown) {
                 session.displayed(command.step)
+                remember(command, neighbors, keepClear)
                 if (command.speak) speak(command.step, command.message)
             } else {
                 session.displayFailed()
+                drawn = null
             }
             shown
         }
         is HighlightCommand.Hide -> {
             display.hide()
+            drawn = null
             false
         }
-        HighlightCommand.Keep -> session.isShowing
+        HighlightCommand.Keep -> {
+            relayout(neighbors, keepClear)
+            session.isShowing
+        }
+    }
+
+    /**
+     * 같은 단계 · 같은 좌표를 이번 요청으로 다시 받았는데(늦은 응답 · 스크롤 중 · 종료 뒤가 아니라) 비켜야 할 곳이 바뀌었으면
+     * 배치만 다시 한다. 단계는 이미 읽었으므로 음성 · 진동은 없다.
+     */
+    private fun relayout(neighbors: List<Box>, keepClear: List<Box>) {
+        val current = drawn ?: return
+        if (!session.isShowing || session.acceptedSeq != seq) return
+        if (neighbors == drawnNeighbors && keepClear == drawnKeepClear) return
+        val again = current.copy(speak = false)
+        if (display.show(again, neighbors, keepClear)) remember(again, neighbors, keepClear)
+    }
+
+    private fun remember(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>) {
+        drawn = command
+        drawnNeighbors = neighbors
+        drawnKeepClear = keepClear
     }
 
     /** 화면 전환 · 기존 강조 교체. 지금까지 받은 좌표는 늦게 와도 쓰지 않는다. */
     fun hide() {
         session.unexpectedScreen(seq)
         display.hide()
+        drawn = null
     }
 
     /** 스크롤 시작: 숨긴다. 멈춘 뒤([scrollSettled]) 새 좌표가 [show]로 와야 다시 보인다. */
     fun scrollStarted() {
         session.scrollStarted(seq)
         display.hide()
+        drawn = null
     }
 
     fun scrollSettled() = session.scrollSettled()
@@ -94,17 +126,20 @@ class HighlightPresenter(
     fun waiting() {
         session.waiting()
         display.hide()
+        drawn = null
     }
 
     /** 안내 종료 · 접근성 권한 해제. 다음 안내는 [restart]로 새로 시작한다. */
     fun close() {
         session.cancel()
         display.hide()
+        drawn = null
     }
 
     /** 새 안내를 시작한다. 읽은 단계 기록도 처음부터. */
     fun restart() {
         display.hide()
+        drawn = null
         session = HighlightSession()
         seq = 0
     }
