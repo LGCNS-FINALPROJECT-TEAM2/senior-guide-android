@@ -29,6 +29,40 @@ import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 import kr.co.lgcns.dotori.guide.session.GuideCloseGate
 import java.io.IOException
 
+// Keep the close attempt tied to this guide, even if the user resets the screen.
+internal class ProbeClose {
+    private var gate = GuideCloseGate()
+    var ending by mutableStateOf(false)
+        private set
+
+    fun interrupt(session: String) = gate.claim(GuideCloseGate.Event.INTERRUPTED, session)
+
+    fun claim(last: Reply): Boolean {
+        if (last.clarificationEnded || !gate.claim(GuideCloseGate.Event.CLOSE, last.session)) return false
+        ending = true
+        return true
+    }
+
+    // Preserve the end type without restoring old input choices or guidance.
+    fun retryReply(last: Reply) = Reply(
+        session = last.session,
+        status = if (last.status == "DONE") "DONE" else "ERROR",
+        reason = last.reason,
+    )
+
+    suspend fun request(send: suspend () -> Reply): Reply = try {
+        // GuideFlow only returns after validating DONE for this session.
+        send()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // Reopen for an explicit tap only. Never retry an end automatically.
+        gate = GuideCloseGate()
+        ending = false
+        throw e
+    }
+}
+
 class GuideActivity : ComponentActivity() {
     private val voice by lazy { GuideVoice(applicationContext) }
 
@@ -91,15 +125,14 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
     }
     var direct by remember { mutableStateOf(false) }
     var demo by remember { mutableStateOf(false) }
-    var ending by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf("") }
     val sid = reply.session
     var diagnostics by remember { mutableStateOf(ProbeDiagnostics()) }
-    var closeGate by remember { mutableStateOf(GuideCloseGate()) }
+    var close by remember { mutableStateOf(ProbeClose()) }
     var interrupted by remember { mutableStateOf(false) }
     var mockPair by remember(demo) { mutableStateOf(false) }
     fun newGuide() {
-        closeGate = GuideCloseGate()
+        close = ProbeClose()
         diagnostics = ProbeDiagnostics()
         interrupted = false
     }
@@ -138,12 +171,14 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
         voice.silence()
         focus.clearFocus()
         val start = System.nanoTime()
-        ending = route == "end"
+        val attempt = close
         info = "$route · 요청 중"
         reply = reply.copy(highlight = null, message = "")
         val task = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val result = api.run(route, api.build(), diagnostics = diagnostics) {
+                val result = if (route == "end") attempt.request {
+                    api.run(route, api.build(), diagnostics = diagnostics) {}
+                } else api.run(route, api.build(), diagnostics = diagnostics) {
                     reply = it
                     info = "$route · WAIT"
                 }
@@ -162,7 +197,10 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                     is IOException -> "연결 실패 · 주소, 인증서, 네트워크와 응답 시간을 확인하세요."
                     else -> "응답 형식 또는 요청·세션·대상 번호 불일치"
                 }
-                reply = Reply(session = reply.session, status = "ERROR")
+                reply = if (route == "end" && !attempt.ending) {
+                    info += "\n종료를 확인하지 못했습니다. 세션 종료를 다시 눌러 주세요."
+                    attempt.retryReply(reply)
+                } else Reply(session = reply.session, status = "ERROR")
             } finally {
                 if (isActive) job = null
             }
@@ -172,7 +210,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
     // 예약한 재조회와 진행 중인 요청을 멈춘다. 주소, 토큰, 세션은 남겨 세션 종료를 보낼 수 있게 한다.
     fun cancelGuide() {
         val running = job ?: return
-        if (ending || !running.isActive) return
+        if (close.ending || !running.isActive) return
         diagnostics.cancelled()
         running.cancel()
         job = null
@@ -182,8 +220,8 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
         info = "안내를 취소했습니다. 서버에 다시 묻지 않습니다."
     }
     fun interruptGuide() {
-        if (ending || interrupted || reply.session.isBlank() || reply.clarificationEnded) return
-        closeGate.claim(GuideCloseGate.Event.INTERRUPTED, reply.session)
+        if (close.ending || interrupted || reply.session.isBlank() || reply.clarificationEnded) return
+        close.interrupt(reply.session)
         job?.cancel()
         job = null
         voice.cancelInput()
@@ -194,7 +232,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
     }
     fun closeSession() {
         val last = reply
-        if (flow == null || last.clarificationEnded || !closeGate.claim(GuideCloseGate.Event.CLOSE, last.session)) return
+        if (flow == null || !close.claim(last)) return
         job?.cancel()
         job = null
         interrupted = false
@@ -275,7 +313,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
             if (reply.message.isNotBlank()) Text(reply.message)
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (busy && !ending) {
+        if (busy && !close.ending) {
             Button(onClick = { cancelGuide() }, Modifier.fillMaxWidth()) { Text("안내 취소") }
         }
         if (!direct && !busy && (unlocked || reply.status == "ASK")) {
@@ -346,7 +384,6 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                 focus.clearFocus()
                 if (sid.isEmpty()) newGuide()
                 reply = reply.copy(highlight = null, message = "")
-                ending = false
                 info = "예매 홈 대기 중 · 팝업은 직접 닫아 주세요."
                 val task = scope.launch(start = CoroutineStart.LAZY) {
                     try {
@@ -395,10 +432,10 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                 info = ""
             }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("새 안내 시작") }
         } else if (sid.isNotEmpty()) {
-            if (!interrupted && !ending) {
+            if (!interrupted && !close.ending) {
                 TextButton(onClick = ::interruptGuide) { Text("503 · 중단 진입") }
             }
-            OutlinedButton(onClick = ::closeSession, enabled = !ending,
+            OutlinedButton(onClick = ::closeSession, enabled = !close.ending,
                 modifier = Modifier.fillMaxWidth()) {
                 Text(if (interrupted) "닫기" else "세션 종료 · end")
             }
