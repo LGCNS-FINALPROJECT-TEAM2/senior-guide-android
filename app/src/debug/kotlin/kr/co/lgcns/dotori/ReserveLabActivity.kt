@@ -51,7 +51,7 @@ class ReserveLabActivity : ComponentActivity() {
                 }
                 var card by remember { mutableStateOf<ReserveCard?>(null) }
                 var shown by remember { mutableIntStateOf(0) }
-                val full = ReserveJourney("서울 → 대전", "12월 24일(목) 09:00", "5호차 12A")
+                val full = ReserveJourney("서울 → 대전", "12월 24일(목) 15:45", "18호차 6C, 어른 1명")
                 fun open(next: ReserveCard) {
                     card = next
                     shown++
@@ -64,7 +64,7 @@ class ReserveLabActivity : ComponentActivity() {
                             OutlinedButton(onClick = { open(flow.show(full.copy(seat = null), "c-${++nextId}")) }) { Text("자리 못 읽음") }
                             OutlinedButton(onClick = { open(flow.show(ReserveJourney(), "c-${++nextId}")) }) { Text("못 읽음") }
                             OutlinedButton(onClick = { open(flow.checking()) }) { Text("확인 중") }
-                            OutlinedButton(onClick = { open(flow.show(full.copy(date = "12월 25일(금) 10:00"), "c-${++nextId}")) }) { Text("날짜 바꿈") }
+                            OutlinedButton(onClick = { open(flow.show(full.copy(date = "12월 24일(목) 16:15"), "c-${++nextId}")) }) { Text("날짜 바꿈") }
                             OutlinedButton(onClick = {
                                 flow.close()
                                 card = null

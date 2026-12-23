@@ -1,16 +1,18 @@
 package kr.co.lgcns.dotori.guide.confirm
 
-/** 313에 보일 여정. 화면에서 읽은 값만 담는다. 읽지 못한 값은 null. */
+/**
+ * 313에 보일 여정. 수경님 3.5.3.2가 세 줄로 준다(12/23 합의). 한 줄에 들어갈 값이 하나라도 없으면 그 줄은 null.
+ */
 data class ReserveJourney(
     /** 「서울 → 대전」 */
     val route: String? = null,
-    /** 「12월 24일(목) 09:00」 */
+    /** 「12월 24일(목) 15:45」 */
     val date: String? = null,
-    /** 「5호차 12A」 */
+    /** 「18호차 6C, 어른 1명」 */
     val seat: String? = null,
 ) {
-    /** 카드 본문 한 줄. 읽은 값만 「 · 」로 잇는다. */
-    fun line(): String = listOfNotNull(route, date, seat).joinToString(" · ")
+    /** 카드 본문. 읽은 줄만 한 줄에 하나씩 둔다(값 중간에서 줄이 바뀌지 않게). */
+    fun lines(): String = listOfNotNull(route, date, seat).filter { it.isNotBlank() }.joinToString("\n")
 }
 
 /** 313 카드 상태(화면 명세 313: 기본 · 내용을 확인하는 중 · 값을 읽지 못함). */
@@ -22,10 +24,10 @@ sealed interface ReserveCard {
     data class Journey(val journey: ReserveJourney) : ReserveCard
 
     /**
-     * 값을 읽지 못함: 「내용을 직접 봐 주세요」(자리만 못 읽었으면 「고른 자리가 맞는지 봐 주세요」),
-     * 「수정하기」 · 「확인했어요」. [journey]는 읽은 값(본문에 함께 보인다).
+     * 값을 읽지 못함(APP-06-13): 제목 「내용을 직접 봐 주세요」, 본문 「고른 자리가 맞는지 봐 주세요」와 읽은 줄,
+     * 「수정하기」 · 「확인했어요」.
      */
-    data class Unreadable(val journey: ReserveJourney, val seatOnly: Boolean) : ReserveCard
+    data class Unreadable(val journey: ReserveJourney) : ReserveCard
 }
 
 /** 313에서 사용자가 고른 것. 수경님 상태 처리기(3.5.3.2, PR #67 `onChoice(confirmId, choice)`)로 한 번씩 전달한다. */
@@ -43,7 +45,9 @@ enum class ReserveChoice {
 /**
  * 313 되돌릴 수 없는 버튼 전 확인(3.5.3.3, APP-06-13, SFR-053).
  *
- * - 예매 버튼을 강조하기 바로 앞에 띄운다. 맞다고 한 뒤에만 예매 버튼을 강조한다([isApproved]). 버튼을 대신 누르지 않는다.
+ * - 예매 버튼을 강조하기 바로 앞에 띄운다. 버튼을 대신 누르지 않는다.
+ * - 예매 버튼 강조는 이 카드의 승인이 아니라 3.5.3.2가 Highlight를 낼 때만 한다(서버가 허락해야 함, 12/23 합의).
+ *   [isApproved]는 기록 · 시험용이다. 3.5.3.2가 Clear를 내면(버튼을 누른 직후 포함) [close]를 부른다.
  * - 204의 승인과 따로 센다. 204에서 「네, 맞아요」를 눌렀어도 313은 새로 받는다.
  * - 여정을 다 읽으면 「네, 맞아요 / 수정하기」, 하나라도 못 읽으면 「내용을 직접 봐 주세요」와 「수정하기 / 확인했어요」.
  * - 한 카드에서 선택은 한 번만 전달한다(빠른 두 번 누름, 두 버튼 동시 누름은 첫 번째만). 새 여정으로 [show]하면 다시 받는다.
@@ -72,12 +76,8 @@ class ReserveConfirmFlow(private val deliver: (confirmId: String?, choice: Reser
      */
     fun show(journey: ReserveJourney, confirmId: String? = null): ReserveCard {
         this.confirmId = confirmId
-        val missing = listOf(journey.route, journey.date, journey.seat).count { it.isNullOrBlank() }
-        val next = when {
-            missing == 0 -> ReserveCard.Journey(journey)
-            missing == 1 && journey.seat.isNullOrBlank() -> ReserveCard.Unreadable(journey, seatOnly = true)
-            else -> ReserveCard.Unreadable(journey, seatOnly = false)
-        }
+        val complete = listOf(journey.route, journey.date, journey.seat).none { it.isNullOrBlank() }
+        val next = if (complete) ReserveCard.Journey(journey) else ReserveCard.Unreadable(journey)
         return open(next)
     }
 

@@ -12,26 +12,22 @@ class ReserveConfirmFlowTest {
         ids += id
         delivered += choice
     }
-    private val full = ReserveJourney("서울 → 대전", "12월 24일(목) 09:00", "5호차 12A")
+    private val full = ReserveJourney("서울 → 대전", "12월 24일(목) 15:45", "18호차 6C, 어른 1명")
 
     @Test fun fullJourneyShowsTheDefaultCard() {
         assertEquals(ReserveCard.Journey(full), flow.show(full))
-        assertEquals("서울 → 대전 · 12월 24일(목) 09:00 · 5호차 12A", full.line())
+        assertEquals("서울 → 대전\n12월 24일(목) 15:45\n18호차 6C, 어른 1명", full.lines())
     }
 
-    @Test fun missingSeatAsksToCheckTheSeat() {
-        val card = flow.show(full.copy(seat = null))
-        assertEquals(ReserveCard.Unreadable(full.copy(seat = null), seatOnly = true), card)
+    @Test fun anyMissingLineAsksToLookDirectly() {
+        assertEquals(ReserveCard.Unreadable(full.copy(seat = null)), flow.show(full.copy(seat = null)))
+        assertEquals(ReserveCard.Unreadable(full.copy(date = null)), flow.show(full.copy(date = null)))
+        assertEquals(ReserveCard.Unreadable(ReserveJourney()), flow.show(ReserveJourney()))
     }
 
-    @Test fun nothingReadAsksToLookDirectly() {
-        val card = flow.show(ReserveJourney())
-        assertEquals(ReserveCard.Unreadable(ReserveJourney(), seatOnly = false), card)
-    }
-
-    @Test fun missingRouteOrDateIsNotSeatOnly() {
-        val card = flow.show(full.copy(date = null)) as ReserveCard.Unreadable
-        assertFalse(card.seatOnly)
+    @Test fun onlyReadLinesAreShown() {
+        assertEquals("서울 → 대전\n18호차 6C, 어른 1명", full.copy(date = null).lines())
+        assertEquals("", ReserveJourney().lines())
     }
 
     @Test fun approveIsDeliveredOnceAndAllowsTheReserveButton() {
@@ -82,7 +78,7 @@ class ReserveConfirmFlowTest {
     @Test fun aNewJourneyAsksAgainAndDropsTheOldApproval() {
         flow.show(full)
         flow.approve()
-        flow.show(full.copy(seat = "5호차 13A"))
+        flow.show(full.copy(seat = "18호차 7C, 어른 1명"))
         assertFalse(flow.isApproved)
         assertTrue(flow.approve())
         assertEquals(listOf(ReserveChoice.APPROVE, ReserveChoice.APPROVE), delivered)

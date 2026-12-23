@@ -17,8 +17,8 @@ import kr.co.lgcns.dotori.ui.theme.DotoriTheme
  * 313 되돌릴 수 없는 버튼 전 확인 카드(3.5.3.3). 204와 같은 [DotoriCard] · [ChoiceButtons] 배치를 쓰되 승인 상태는 따로 둔다
  * ([kr.co.lgcns.dotori.guide.confirm.ReserveConfirmFlow]).
  *
- * - 기본: 「이대로 예매할까요?」 + 「서울 → 대전 · 12월 24일(목) 09:00 · 5호차 12A」, 「수정하기」 · 「네, 맞아요」
- * - 값을 읽지 못함: 「내용을 직접 봐 주세요」(자리만 못 읽으면 「고른 자리가 맞는지 봐 주세요」) + 읽은 값, 「수정하기」 · 「확인했어요」
+ * - 기본: 「이대로 예매할까요?」 + 세 줄(구간 / 날짜 / 자리), 「수정하기」 · 「네, 맞아요」
+ * - 값을 읽지 못함(APP-06-13): 제목 「내용을 직접 봐 주세요」, 본문 「고른 자리가 맞는지 봐 주세요」와 읽은 줄, 「수정하기」 · 「확인했어요」
  * - 확인하는 중: 「내용을 확인하고 있어요」, 버튼 없음
  *
  * [onChoice]: [Choice.Primary] = 승인(네, 맞아요 · 확인했어요), [Choice.Secondary] = 수정하기. 한 카드에서 한 번만 불린다.
@@ -40,7 +40,7 @@ internal fun ReserveConfirmCard(
         is ReserveCard.Journey -> DotoriCard(
             title = stringResource(R.string.reserve_title),
             modifier = modifier,
-            body = card.journey.line(),
+            body = card.journey.lines(),
             maxHeight = maxHeight,
         ) {
             ChoiceButtons(
@@ -51,9 +51,10 @@ internal fun ReserveConfirmCard(
             )
         }
         is ReserveCard.Unreadable -> DotoriCard(
-            title = stringResource(if (card.seatOnly) R.string.reserve_check_seat else R.string.reserve_look_yourself),
+            title = stringResource(R.string.reserve_look_yourself),
             modifier = modifier,
-            body = card.journey.line().takeIf { it.isNotBlank() },
+            body = listOf(stringResource(R.string.reserve_check_seat), card.journey.lines())
+                .filter { it.isNotBlank() }.joinToString("\n"),
             maxHeight = maxHeight,
         ) {
             ChoiceButtons(
@@ -66,7 +67,7 @@ internal fun ReserveConfirmCard(
     }
 }
 
-private val previewJourney = ReserveJourney("서울 → 대전", "12월 24일(목) 09:00", "5호차 12A")
+private val previewJourney = ReserveJourney("서울 → 대전", "12월 24일(목) 15:45", "18호차 6C, 어른 1명")
 
 @Preview(name = "313 기본", widthDp = 360, heightDp = 780)
 @Preview(name = "313 기본 200%", widthDp = 360, heightDp = 780, fontScale = 2f)
@@ -78,14 +79,14 @@ private fun JourneyPreview() {
 @Preview(name = "313 자리 못 읽음", widthDp = 360, heightDp = 780)
 @Composable
 private fun SeatPreview() {
-    DotoriTheme { ReserveConfirmCard(ReserveCard.Unreadable(previewJourney.copy(seat = null), seatOnly = true), onChoice = {}) }
+    DotoriTheme { ReserveConfirmCard(ReserveCard.Unreadable(previewJourney.copy(seat = null)), onChoice = {}) }
 }
 
 @Preview(name = "313 못 읽음", widthDp = 360, heightDp = 780)
 @Preview(name = "313 못 읽음 200%", widthDp = 360, heightDp = 780, fontScale = 2f)
 @Composable
 private fun UnreadablePreview() {
-    DotoriTheme { ReserveConfirmCard(ReserveCard.Unreadable(ReserveJourney(), seatOnly = false), onChoice = {}) }
+    DotoriTheme { ReserveConfirmCard(ReserveCard.Unreadable(ReserveJourney()), onChoice = {}) }
 }
 
 @Preview(name = "313 확인 중", widthDp = 360, heightDp = 780)
