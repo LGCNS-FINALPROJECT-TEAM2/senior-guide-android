@@ -230,6 +230,7 @@ class ConfirmingGuideTest {
         toCard()
         choose("c1", ConfirmChoice.EDIT)
         run(g.onEdited(mapOf("seat" to "창가")))
+        assertEquals("NO", sent(see(seats)).answer) // 「아니요」를 먼저 보내고 다음 화면에서 안내한다.
         assertEquals("e10a-pick-seat", edge(see(seats)))
     }
 
@@ -378,5 +379,127 @@ class ConfirmingGuideTest {
         run(g.askAgain())
         assertNull(sent(see(seats)).confirmId)
         assertEquals(1, highlights.size)
+    }
+
+    @Test
+    fun changedBookingClosesTheCardAndIsConfirmedAgain() {
+        toCard()
+        assertTrue(see(seats).isEmpty()) // 다시 읽기만 한 것으로는 닫지 않는다.
+        journey = full.copy(seat = "18호차 7A")
+        val changed = see(seats)
+        assertEquals(ConfirmCommand.Clear, changed.first())
+        val again = sent(changed)
+        assertNull(again.confirmId)
+        assertTrue(choose("c1", ConfirmChoice.APPROVE).isEmpty()) // 옛 카드의 버튼
+        val card = reply(again, confirm("c2")).single() as ConfirmCommand.ShowCard
+        assertEquals("18호차 7A, 어른 1명", card.journey.seatAndPassengers)
+        choose("c2", ConfirmChoice.APPROVE)
+        reply(sent(see(seats)), allow("c2"))
+        assertEquals(1, highlights.size)
+    }
+
+    @Test
+    fun changedBookingRightAfterApprovalIsNotAnsweredYes() {
+        toCard()
+        choose("c1", ConfirmChoice.APPROVE)
+        journey = full.copy(seat = "18호차 7A")
+        assertNull(sent(see(seats)).confirmId)
+        assertTrue(log.filterIsInstance<ConfirmCommand.Send>().none { it.request.answer == "YES" })
+    }
+
+    @Test
+    fun changedScreenTextClosesTheDirectCard() {
+        journey = null // 여정을 못 읽으면 화면 글자로 본다.
+        toCard()
+        assertTrue(see(seats).isEmpty())
+        val changed = see(seats + t("18호차 7A 선택됨"))
+        assertEquals(ConfirmCommand.Clear, changed.first())
+        assertNull(sent(changed).confirmId)
+    }
+
+    @Test
+    fun changedBookingOnTheSameSnapshotIsReadAgainFirst() {
+        toCard()
+        journey = full.copy(passengers = "어른 2명")
+        assertEquals(listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen), run(g.onScreen("s$snapshot", seats)))
+        assertNull(sent(see(seats)).confirmId)
+    }
+
+    @Test
+    fun changedBookingDropsThePermissionOnTheSameSnapshot() {
+        toCard()
+        choose("c1", ConfirmChoice.APPROVE)
+        val yes = sent(see(seats))
+        journey = full.copy(seat = "18호차 7A")
+        assertEquals(listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen), run(g.onScreen("s$snapshot", seats)))
+        assertTrue(reply(yes, allow("c1")).isEmpty()) // 옛 자리로 받은 허락
+        assertTrue(highlights.isEmpty())
+        assertNull(sent(see(seats)).confirmId)
+    }
+
+    @Test
+    fun changedBookingClearsTheHighlightOnTheSameSnapshot() {
+        toCard()
+        choose("c1", ConfirmChoice.APPROVE)
+        reply(sent(see(seats)), allow("c1"))
+        assertTrue(run(g.onScreen("s$snapshot", seats)).isEmpty())
+        journey = full.copy(seat = "18호차 7A")
+        assertEquals(listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen), run(g.onScreen("s$snapshot", seats)))
+        assertNull(sent(see(seats)).confirmId)
+    }
+
+    @Test
+    fun noIsSentEvenIfTheNewValueComesBeforeTheReread() {
+        toCard()
+        choose("c1", ConfirmChoice.EDIT)
+        run(g.onEdited(mapOf("arrival" to "부산")))
+        assertTrue(run(g.onScreen("s$snapshot", seats)).isEmpty()) // 카드 때의 화면 번호로는 보내지 않는다.
+        val commands = see(seats)
+        val no = sent(commands)
+        assertEquals("c1" to "NO", no.confirmId to no.answer)
+        // 「아니요」와 다음 물음은 화면 번호가 다르다.
+        assertEquals(ConfirmCommand.ReadScreen, commands.last())
+        val ask = (see(seats).single() as ConfirmCommand.Guide).turn as GuideTurn.AskServer
+        assertEquals(ConnectomeStep.Reason.GOAL_CHANGED, ask.reason)
+        assertNotEquals(no.snapshotId, ask.snapshotId)
+        assertEquals("e03b-arrival", edge(see(home())))
+        assertEquals(1, log.filterIsInstance<ConfirmCommand.Send>().count { it.request.answer == "NO" })
+    }
+
+    @Test
+    fun noIsSentBeforeSeatIsPickedAgainOrEditIsCancelled() {
+        toCard()
+        choose("c1", ConfirmChoice.EDIT)
+        run(g.askAgain())
+        assertEquals("c1" to "NO", sent(see(seats)).let { it.confirmId to it.answer })
+        val again = sent(see(seats))
+        assertEquals("USER", again.stuck)
+        assertNull(again.answer)
+        reply(again, confirm("c2"))
+        choose("c2", ConfirmChoice.EDIT)
+        run(g.onEdited(mapOf("seat" to "창가")))
+        assertEquals("c2" to "NO", sent(see(seats)).let { it.confirmId to it.answer })
+        assertEquals("e10a-pick-seat", edge(see(seats)))
+    }
+
+    @Test
+    fun noIsDroppedWhenTheScreenWasLeft() {
+        toCard()
+        choose("c1", ConfirmChoice.EDIT)
+        run(g.onEdited(mapOf("arrival" to "부산")))
+        assertEquals("e03b-arrival", edge(see(home())))
+        assertTrue(log.filterIsInstance<ConfirmCommand.Send>().none { it.request.answer == "NO" })
+    }
+
+    @Test
+    fun sameWaitTwiceStartsOneTimer() {
+        val wait = """"status":"WAIT","reason":"AI_TIMEOUT","retryAfterMs":3000"""
+        val first = toReserve()
+        assertTrue(reply(first, wait).single() is ConfirmCommand.Wait)
+        assertTrue(reply(first, wait).isEmpty())
+        val retry = sent(run(g.askWaiting(first.requestId)))
+        assertTrue(reply(first, wait).isEmpty()) // 늦게 온 앞 WAIT
+        assertTrue(reply(retry, wait).single() is ConfirmCommand.Wait) // 다시 물은 것의 WAIT는 새로 기다린다.
+        assertTrue(reply(retry, wait).isEmpty())
     }
 }

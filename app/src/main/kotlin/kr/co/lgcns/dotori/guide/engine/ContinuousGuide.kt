@@ -77,6 +77,10 @@ internal class ContinuousGuide(
 
     val isGuiding: Boolean get() = session != null
 
+    /** 방금 읽은 화면의 이름. 하나로 못 정했거나 로딩 · 민감 화면이면 null이다. */
+    var screen: String? = null
+        private set
+
     /** 전체 단계를 모르거나 안내 중이 아니면 null이다. null이면 바를 숨긴다. */
     var progress: GuideProgress? = null
         private set
@@ -102,6 +106,7 @@ internal class ContinuousGuide(
         followed = false
         month = null
         returning = false
+        screen = null
     }
 
     /**
@@ -168,6 +173,7 @@ internal class ContinuousGuide(
      */
     fun onScreen(snapshotId: String, elements: List<UiText>, login: LoginFacts = LoginFacts.UNKNOWN): GuideTurn? {
         if (!isGuiding) return null
+        screen = null
         val turn = decide(snapshotId, elements, login)
         // 말이나 첫 단계 표시만 다른 것은 같은 명령이다. 화면을 떠났다 오면 사이에 다른 명령이 있어 다시 낸다.
         val key: Any = when (turn) {
@@ -209,7 +215,10 @@ internal class ContinuousGuide(
             ScreenMatch.None -> return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.UNREGISTERED)
         }
         // 로딩은 지나가는 화면이다. 지금 위치와 고른 상태를 바꾸지 않는다.
-        if (!isLoading(map, feature, screen)) enter(map, screen, elements)
+        if (!isLoading(map, feature, screen)) {
+            enter(map, screen, elements)
+            this.screen = screen
+        }
         val session = checkPickedDate(map, screen, elements)
         val step = ConnectomeDecider.decideOn(map, session, screen, elements)
         // 결제 · 로딩에서 기다리기와 공지 닫기(공통 길)는 그대로 둔다. 결제 화면은 서버에 보내지 않는다.

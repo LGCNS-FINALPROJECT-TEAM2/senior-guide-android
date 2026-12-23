@@ -94,10 +94,11 @@ internal sealed interface ConfirmCommand {
  * 순서: 확인할 버튼 → 서버에 묻기 → 카드(313) → 「네」 → 화면 다시 읽기 → 새 번호로 대답 → 허락이 오면 한 번 짚기.
  *
  * - 카드를 띄운 것, 204에서 받은 확인, 커넥톰에서 찾은 것은 허락이 아니다. CONFIRM_THEN_GUIDE와 대답한 confirmId가 맞아야 짚는다.
+ * - 카드를 띄운 뒤 여정이 달라지면 그 카드와 그 카드로 받은 허락은 버리고 새로 확인한다. 화면 번호가 그대로여도 같다.
  * - 요청 번호와 화면 번호가 지금 기다리는 것과 다른 응답은 버린다.
  * - 통신 · 표시 · 음성은 하지 않는다. 같은 스레드(메인)에서 부른다고 가정한다.
  *
- * @param journey 지금 화면의 여정. 모르면 null.
+ * @param journey 지금 화면의 여정. 모르면 null. [onScreen]을 부르기 전에 그 화면의 값으로 바꿔 둔다.
  * @param newRequestId 부를 때마다 새 번호를 준다.
  */
 internal class ConfirmingGuide(
@@ -105,22 +106,30 @@ internal class ConfirmingGuide(
     private val journey: () -> Journey?,
     private val newRequestId: () -> String,
 ) {
+    /** 카드를 띄울 때 본 것. 여정을 다 읽지 못했으면 [texts]로 달라졌는지 본다. */
+    private data class Basis(val journey: Journey, val texts: List<UiText>)
+
+    /** 화면을 다시 읽은 뒤 보낼 「아니요」. [screen]은 카드를 띄운 화면이다. */
+    private data class OwedNo(val confirmId: String, val oldSnapshotId: String, val screen: String?)
+
     private sealed interface State {
         /** 확인할 버튼 앞이 아니다. */
         data object Idle : State
 
-        /** 응답을 기다린다. [approved]는 이번에 「네」라고 한 confirmId다. */
-        data class Asking(val request: ConfirmRequest, val approved: String?) : State
+        /** 응답을 기다린다. [approved]는 이번에 「네」라고 한 confirmId, [basis]는 그 카드 때 본 것, [waiting]은 이 요청의 WAIT를 이미 받았는지다. */
+        data class Asking(val request: ConfirmRequest, val approved: String?, val basis: Basis? = null, val waiting: Boolean = false) : State
 
-        data class Card(val confirmId: String, val snapshotId: String, val direct: Boolean) : State
+        data class Card(val confirmId: String, val snapshotId: String, val basis: Basis) : State {
+            val direct: Boolean get() = !basis.journey.isComplete
+        }
 
         /** 「네」를 들었고 새 화면을 기다린다. */
-        data class Rereading(val confirmId: String, val oldSnapshotId: String) : State
+        data class Rereading(val confirmId: String, val oldSnapshotId: String, val basis: Basis) : State
 
-        /** 바꿀 값을 듣는다. [confirmId]는 아직 보내지 않은 「아니요」다. */
-        data class Editing(val confirmId: String?, val oldSnapshotId: String) : State
+        /** 바꿀 값을 듣는다. */
+        data object Editing : State
 
-        data class Highlighted(val snapshotId: String) : State
+        data class Highlighted(val snapshotId: String, val basis: Basis?) : State
 
         /** 사용자가 버튼을 눌렀다. 다음 화면까지 다시 짚지 않는다. */
         data object Tapped : State
@@ -132,6 +141,9 @@ internal class ConfirmingGuide(
     private var state: State = State.Idle
     private var edge: Connectome.Edge? = null
     private var userAsked = false
+    private var texts: List<UiText> = emptyList()
+    private var confirmScreen: String? = null
+    private var owedNo: OwedNo? = null
 
     /** 응답을 못 받은 요청. 끊김 · 429 · 503 뒤에는 이 값을 그대로(같은 requestId로) 다시 보낸다. */
     val pending: ConfirmRequest? get() = (state as? State.Asking)?.request
@@ -139,9 +151,16 @@ internal class ConfirmingGuide(
     fun onScreen(snapshotId: String, elements: List<UiText>, login: LoginFacts = LoginFacts.UNKNOWN): List<ConfirmCommand> {
         if (!guide.isGuiding) return emptyList()
         val turn = guide.onScreen(snapshotId, elements, login)
-        (state as? State.Editing)?.let { return onScreenWhileEditing(it, turn, snapshotId) }
+        texts = elements
+        sendOwedNo(snapshotId)?.let { return it }
+        if (state == State.Editing) {
+            // 듣는 사이 지나간 명령은 답을 들은 뒤 다시 낸다.
+            if (turn != null) guide.repeatLast()
+            return emptyList()
+        }
         if (turn is GuideTurn.Confirm) {
             edge = turn.step.edge
+            confirmScreen = guide.screen
             // 자리 고르기처럼 앞 단계의 테두리와 말도 지우고 묻는다.
             return listOf(ConfirmCommand.Clear) + ask(snapshotId)
         }
@@ -151,13 +170,30 @@ internal class ConfirmingGuide(
             return clear + ConfirmCommand.Guide(turn)
         }
         return when (val now = state) {
-            is State.Rereading -> if (snapshotId == now.oldSnapshotId) emptyList() else answer(snapshotId, now.confirmId, YES)
+            is State.Rereading -> when {
+                snapshotId == now.oldSnapshotId -> emptyList()
+                isChanged(now.basis) -> ask(snapshotId)
+                else -> answer(snapshotId, now)
+            }
             // 같은 단계라도 화면이 새로 읽혔으면 앞 화면의 요청과 허락은 쓰지 않는다. 처음부터 다시 확인한다.
-            is State.Asking -> if (snapshotId == now.request.snapshotId) emptyList() else ask(snapshotId)
-            is State.Highlighted -> if (snapshotId == now.snapshotId) emptyList() else listOf(ConfirmCommand.Clear) + ask(snapshotId)
+            is State.Asking -> when {
+                snapshotId != now.request.snapshotId -> ask(snapshotId)
+                now.basis != null && isChanged(now.basis) -> readForNewCard(snapshotId)
+                else -> emptyList()
+            }
+            is State.Highlighted -> when {
+                snapshotId != now.snapshotId -> listOf(ConfirmCommand.Clear) + ask(snapshotId)
+                now.basis != null && isChanged(now.basis) -> readForNewCard(snapshotId)
+                else -> emptyList()
+            }
             is State.Held -> if (snapshotId == now.snapshotId || !now.retryOnNewScreen) emptyList() else ask(snapshotId)
-            // 카드가 떠 있으면 그대로 둔다. 화면이 달라졌는지는 「네」 뒤에 서버가 다시 읽은 화면으로 본다.
-            is State.Card, is State.Editing, State.Idle, State.Tapped -> emptyList()
+            // 다시 읽기만 했으면 카드를 그대로 둔다. 자리 등이 달라졌으면 옛 카드를 닫고 다시 확인한다.
+            is State.Card -> when {
+                !isChanged(now.basis) -> emptyList()
+                snapshotId != now.snapshotId -> listOf(ConfirmCommand.Clear) + ask(snapshotId)
+                else -> readForNewCard(snapshotId)
+            }
+            State.Editing, State.Idle, State.Tapped -> emptyList()
         }
     }
 
@@ -167,22 +203,26 @@ internal class ConfirmingGuide(
         if (response.requestId != request.requestId || response.key != request.snapshotId) return emptyList()
         return when (val action = response.action) {
             is GuideAction.ConfirmBeforeTap -> {
-                val read = journey() ?: Journey(null, null, null, null, null, null)
-                state = State.Card(action.confirm.confirmId, request.snapshotId, direct = !read.isComplete)
+                val read = journey() ?: NOTHING_READ
+                state = State.Card(action.confirm.confirmId, request.snapshotId, Basis(read, texts))
                 listOf(ConfirmCommand.ShowCard(action.confirm, read, direct = !read.isComplete))
             }
             is GuideAction.Highlight -> {
                 val allowed = action.tapPolicy == TapPolicy.CONFIRM_THEN_GUIDE &&
                     asking.approved != null && action.confirmedId == asking.approved
                 if (allowed) {
-                    state = State.Highlighted(request.snapshotId)
+                    state = State.Highlighted(request.snapshotId, asking.basis)
                     listOf(ConfirmCommand.Highlight(action.target, request.snapshotId, action.say, action.sub))
                 } else {
                     state = State.Held(request.snapshotId, retryOnNewScreen = true)
                     listOf(ConfirmCommand.Refused)
                 }
             }
-            is GuideAction.Wait -> listOf(ConfirmCommand.Wait(request.requestId, action.retryAfterMs, action.say))
+            // 같은 요청의 WAIT가 또 와도 한 번만 기다린다.
+            is GuideAction.Wait -> if (asking.waiting) emptyList() else {
+                state = asking.copy(waiting = true)
+                listOf(ConfirmCommand.Wait(request.requestId, action.retryAfterMs, action.say))
+            }
             else -> {
                 // 멈춤(STOP)은 같은 화면에서 저절로 다시 묻지 않는다. 직접 고르기만 새 화면에서 다시 찾는다.
                 state = State.Held(request.snapshotId, retryOnNewScreen = action is GuideAction.PickByUser)
@@ -201,7 +241,7 @@ internal class ConfirmingGuide(
         val asking = state as? State.Asking ?: return emptyList()
         if (asking.request.requestId != requestId) return emptyList()
         val request = ConfirmRequest(asking.request.snapshotId, newRequestId(), stuck = "WAITING")
-        state = asking.copy(request = request)
+        state = asking.copy(request = request, waiting = false)
         return listOf(ConfirmCommand.Send(request))
     }
 
@@ -213,35 +253,36 @@ internal class ConfirmingGuide(
             ConfirmChoice.APPROVE -> if (card.direct) return emptyList()
             ConfirmChoice.CHECKED -> if (!card.direct) return emptyList()
             ConfirmChoice.EDIT -> {
-                state = State.Editing(confirmId, card.snapshotId)
+                state = State.Editing
+                owedNo = OwedNo(confirmId, card.snapshotId, confirmScreen)
                 return listOf(ConfirmCommand.Clear, ConfirmCommand.AskWhatToChange, ConfirmCommand.ReadScreen)
             }
         }
-        state = State.Rereading(confirmId, card.snapshotId)
+        state = State.Rereading(confirmId, card.snapshotId, card.basis)
         return listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen)
     }
 
     /** 306 메뉴의 「수정하기」. 짚고 있던 것과 기다리던 응답을 모두 버린다. */
     fun onMenuEdit(): List<ConfirmCommand> {
-        if (!guide.isGuiding || state is State.Editing) return emptyList()
+        if (!guide.isGuiding || state == State.Editing) return emptyList()
         val card = state as? State.Card
         if (card != null) return onChoice(card.confirmId, ConfirmChoice.EDIT)
-        state = State.Editing(confirmId = null, oldSnapshotId = "")
+        state = State.Editing
         return listOf(ConfirmCommand.Clear, ConfirmCommand.AskWhatToChange)
     }
 
     /** 바꿀 값을 들었다. [changes]에는 바뀐 값만 넣는다. 바뀐 것이 없으면 다시 확인한다. */
     fun onEdited(changes: Map<String, String>): List<ConfirmCommand> {
-        if (state !is State.Editing) return emptyList()
+        if (state != State.Editing) return emptyList()
         if (!guide.changeGoal(changes)) return askAgain()
-        reset()
+        resetKeepingNo()
         return listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen)
     }
 
     /** 「무엇을 바꿀까요?」에서 「그만하기」, 또는 [다시 해 볼게요]. 값은 그대로 두고 새 카드를 받는다. */
     fun askAgain(): List<ConfirmCommand> {
-        if (state !is State.Editing && state !is State.Held) return emptyList()
-        reset()
+        if (state != State.Editing && state !is State.Held) return emptyList()
+        resetKeepingNo()
         guide.repeatLast()
         userAsked = true
         return listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen)
@@ -254,6 +295,7 @@ internal class ConfirmingGuide(
         if (state == State.Idle || state == State.Tapped) return emptyList()
         if (ConnectomeDecider.isVisible(target, emptyMap(), listOf(button)) != true) return emptyList()
         state = State.Tapped
+        owedNo = null
         return listOf(ConfirmCommand.Clear)
     }
 
@@ -265,15 +307,30 @@ internal class ConfirmingGuide(
         return listOf(ConfirmCommand.Clear)
     }
 
-    /** 확인 화면 그대로일 때만 「아니요」를 보낸다. 듣는 동안에는 다른 안내를 하지 않는다. */
-    private fun onScreenWhileEditing(now: State.Editing, turn: GuideTurn?, snapshotId: String): List<ConfirmCommand> {
-        // 듣는 사이 지나간 명령은 답을 들은 뒤 다시 낸다.
-        if (turn != null) guide.repeatLast()
-        val confirmId = now.confirmId ?: return emptyList()
-        if (snapshotId == now.oldSnapshotId) return emptyList()
-        state = now.copy(confirmId = null)
-        if (turn != null) return emptyList()
-        return listOf(ConfirmCommand.Send(ConfirmRequest(snapshotId, newRequestId(), confirmId = confirmId, answer = NO)))
+    /**
+     * 아직 보내지 않은 「아니요」를 보낸다. 바꿀 값을 먼저 들었어도 확인 화면 그대로면 보낸다. 보낼 것이 없으면 null이다.
+     * 이미 값을 들었으면 화면을 한 번 더 읽게 해, 다음 안내가 「아니요」와 같은 화면 번호를 쓰지 않게 한다.
+     */
+    private fun sendOwedNo(snapshotId: String): List<ConfirmCommand>? {
+        val no = owedNo ?: return null
+        val sameSnapshot = snapshotId == no.oldSnapshotId
+        if (!sameSnapshot && (no.screen == null || guide.screen != no.screen)) return null
+        guide.repeatLast()
+        if (sameSnapshot) return emptyList()
+        owedNo = null
+        val send = ConfirmCommand.Send(ConfirmRequest(snapshotId, newRequestId(), confirmId = no.confirmId, answer = NO))
+        return if (state == State.Editing) listOf(send) else listOf(send, ConfirmCommand.ReadScreen)
+    }
+
+    private fun isChanged(basis: Basis): Boolean {
+        val now = journey() ?: NOTHING_READ
+        return now != basis.journey || !now.isComplete && texts != basis.texts
+    }
+
+    /** 화면 번호는 그대로인데 여정이 달라졌다. 앞의 카드와 허락을 버리고, 새 번호로 읽은 화면에서 다시 확인한다. */
+    private fun readForNewCard(snapshotId: String): List<ConfirmCommand> {
+        state = State.Held(snapshotId, retryOnNewScreen = true)
+        return listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen)
     }
 
     private fun ask(snapshotId: String): List<ConfirmCommand> {
@@ -283,9 +340,9 @@ internal class ConfirmingGuide(
         return listOf(ConfirmCommand.Send(request))
     }
 
-    private fun answer(snapshotId: String, confirmId: String, answer: String): List<ConfirmCommand> {
-        val request = ConfirmRequest(snapshotId, newRequestId(), confirmId = confirmId, answer = answer)
-        state = State.Asking(request, approved = confirmId)
+    private fun answer(snapshotId: String, card: State.Rereading): List<ConfirmCommand> {
+        val request = ConfirmRequest(snapshotId, newRequestId(), confirmId = card.confirmId, answer = YES)
+        state = State.Asking(request, approved = card.confirmId, basis = card.basis)
         return listOf(ConfirmCommand.Send(request))
     }
 
@@ -293,12 +350,18 @@ internal class ConfirmingGuide(
         if (state == State.Idle || state == State.Tapped) emptyList() else listOf(ConfirmCommand.Clear)
 
     private fun reset() {
+        resetKeepingNo()
+        owedNo = null
+    }
+
+    private fun resetKeepingNo() {
         state = State.Idle
         edge = null
         userAsked = false
     }
 
     private companion object {
+        val NOTHING_READ = Journey(null, null, null, null, null, null)
         const val YES = "YES"
         const val NO = "NO"
         const val NO_AI_CONSENT = "NO_AI_CONSENT"
