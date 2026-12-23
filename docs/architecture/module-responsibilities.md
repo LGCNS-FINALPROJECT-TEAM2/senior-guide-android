@@ -56,7 +56,7 @@
 
 | 참조 초안 | 앱에서 확인할 부분 |
 |---|---|
-| [C1 0.11.0](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/070979ccf8b4326da55ed589b26d0be431fabcc8/contracts/c1-app-server.openapi.yaml) | 앱과 서버의 요청·응답. `GUIDE`의 대상과 스크롤을 구별하고, `ASK`는 질문, `PICK_BY_USER`는 사용자 선택으로 돌린다. `choices` 두 곳은 명시적 선택지다. 탐색이 모호하다는 이유로 임의의 두 후보를 만들지 않는다. |
+| [C1 0.11.0](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/070979ccf8b4326da55ed589b26d0be431fabcc8/contracts/c1-app-server.openapi.yaml) | 앱과 서버의 요청·응답. `GUIDE`의 대상과 스크롤을 구별하고, `ASK`는 질문, `PICK_BY_USER`는 사용자 선택으로 돌린다. 후보(`choices`)는 0.17.3부터 없으며 와도 쓰지 않는다. 탐색이 모호하다는 이유로 임의의 두 후보를 만들지 않는다. |
 | [C2 0.5.0](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/070979ccf8b4326da55ed589b26d0be431fabcc8/contracts/c2-server-ai.openapi.yaml) | 서버와 AI 사이의 계약이다. 매진 등은 C1의 `STOP / SCREEN_BLOCKED`와 사유로 받는다. 권한을 잃은 앱 상태 `BLOCKED`와 구분한다. |
 | [C3 0.3.0](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/070979ccf8b4326da55ed589b26d0be431fabcc8/contracts/c3-maps.openapi.yaml) | M14가 지원 앱, 지도 버전, 대상 앱 버전별 호환성을 확인한다. |
 | [C4 0.2.2](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/070979ccf8b4326da55ed589b26d0be431fabcc8/contracts/c4-common.yaml) | 식별자, 오류, 시간 한도와 마스킹 정책을 대조한다. 결제·로그인은 [팀 결정과의 차이](android-overview.md)를 먼저 확인한다. |

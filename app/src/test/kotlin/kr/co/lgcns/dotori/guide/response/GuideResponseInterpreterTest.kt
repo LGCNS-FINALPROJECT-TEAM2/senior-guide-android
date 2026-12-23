@@ -9,6 +9,7 @@ import org.junit.Test
 /**
  * 예시 파일은 senior-guide-backend `contracts/examples/korail`의 C1 0.11.0본(커밋 070979c)을 그대로 옮겼다.
  * 플랫폼(김우진) 12/17 답변: 18일 통합은 0.11.0 기준이고, 아래 10개는 0.14.0과 내용이 같다.
+ * ok04와 fail02의 confidence만 0.17.5본(0.92 · 0.91)으로 맞췄다.
  */
 class GuideResponseInterpreterTest {
 
@@ -86,7 +87,6 @@ class GuideResponseInterpreterTest {
 
         assertEquals("AI_RETRY_EXHAUSTED", pick.reason)
         assertTrue(pick.canRetry)
-        assertTrue(pick.choices.isEmpty())
     }
 
     @Test
@@ -145,7 +145,7 @@ class GuideResponseInterpreterTest {
 
     @Test
     fun unknownExtraFieldsAreIgnored() {
-        val body = """{"requestId":"r","snapshotId":"s","status":"GUIDE","target":{"idx":2},"newField":{"a":1}}"""
+        val body = """{"requestId":"r","snapshotId":"s","status":"GUIDE","source":"MAP","target":{"idx":2},"newField":{"a":1}}"""
 
         GuideResponseInterpreter.next(body).action.expect<GuideAction.Highlight>()
     }
@@ -212,7 +212,7 @@ class GuideResponseInterpreterTest {
 
     @Test
     fun confirmDoesNotHighlightYet() {
-        val body = """{"requestId":"r","snapshotId":"s","status":"CONFIRM","target":{"idx":7},
+        val body = """{"requestId":"r","snapshotId":"s","status":"CONFIRM","source":"MAP","target":{"idx":7},
             "confirm":{"confirmId":"c1","say":"28,600원 예매 버튼이에요. 누를까요?","kind":"BOOK"}}"""
 
         val confirm = GuideResponseInterpreter.next(body).action.expect<GuideAction.ConfirmBeforeTap>()
@@ -230,10 +230,47 @@ class GuideResponseInterpreterTest {
     }
 
     @Test
-    fun pickByUserChoicesMustBeTwo() {
-        val body = """{"requestId":"r","snapshotId":"s","status":"PICK_BY_USER","reason":"AI_UNSURE","choices":[{"idx":1}]}"""
+    fun pickByUserIgnoresChoicesOfAnyCount() {
+        for (choices in listOf("", ""","choices":[]""", ""","choices":[{"idx":1}]""", ""","choices":[{"idx":1},{"idx":2},{"idx":3}]""")) {
+            val body = """{"requestId":"r","snapshotId":"s","status":"PICK_BY_USER","reason":"AI_UNSURE","say":"직접 골라 주세요"$choices}"""
+            assertEquals(GuideAction.PickByUser("AI_UNSURE", canRetry = false, say = "직접 골라 주세요"), GuideResponseInterpreter.next(body).action)
+        }
+    }
 
-        GuideResponseInterpreter.next(body).action.expect<GuideAction.Reject>()
+    // ---------- 확신도 0.9(C1 0.17.0) ----------
+
+    private fun pointed(status: String, extra: String): GuideAction {
+        val confirm = if (status == "CONFIRM") ""","confirm":{"confirmId":"c1","say":"누를까요?","kind":"BOOK"}""" else ""
+        return GuideResponseInterpreter.next(
+            """{"requestId":"r","snapshotId":"s","status":"$status","target":{"idx":7},"say":"'예매'를 누르세요"$confirm$extra}""",
+        ).action
+    }
+
+    @Test
+    fun unsureAiNeverPointsAndTurnsIntoDirectPick() {
+        val unsure = GuideAction.PickByUser("AI_UNSURE", canRetry = false, say = null)
+        for (status in listOf("GUIDE", "CONFIRM")) {
+            for (source in listOf(""","source":"AI"""", ""","source":"LEARN"""", "")) {
+                for (score in listOf("", ""","confidence":null""", ""","confidence":0""", ""","confidence":0.89""", ""","confidence":0.8999""")) {
+                    assertEquals("$status$source$score", unsure, pointed(status, source + score))
+                }
+                assertFalse(pointed(status, """$source,"confidence":0.9""") is GuideAction.PickByUser)
+            }
+        }
+    }
+
+    @Test
+    fun mapAndRuleDoNotUseTheScore() {
+        for (source in listOf("MAP", "RULE")) {
+            pointed("GUIDE", ""","source":"$source"""").expect<GuideAction.Highlight>()
+            pointed("CONFIRM", ""","source":"$source","confidence":0.1""").expect<GuideAction.ConfirmBeforeTap>()
+        }
+    }
+
+    @Test
+    fun scoreIsOnlyForPointingAtATarget() {
+        val scroll = """{"requestId":"r","snapshotId":"s","status":"GUIDE","source":"AI","confidence":0.5,"scroll":{"dir":"NEXT"}}"""
+        GuideResponseInterpreter.next(scroll).action.expect<GuideAction.Scroll>()
     }
 
     @Test

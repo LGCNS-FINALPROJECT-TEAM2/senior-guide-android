@@ -8,7 +8,7 @@
   },
   "say": "'출발'을 누르세요",
   "source": "AI",
-  "confidence": 0.81,
+  "confidence": 0.91,
   "expectNext": "역 고르기",
   "timing": {
     "serverMs": 6,
