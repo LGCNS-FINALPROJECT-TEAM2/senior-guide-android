@@ -124,7 +124,7 @@ class WaitRetryTest {
         retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
         timer.fire()
 
-        retry.onResponse(next("fail02-next-waiting"))
+        retry.onResponse("6f0d2c1e-0006", next("fail02-next-waiting"))
 
         assertEquals(listOf("waiting", "result"), listener.events)
         assertTrue(listener.results.single() is GuideAction.Highlight)
@@ -137,9 +137,9 @@ class WaitRetryTest {
         val retry = retry("r1", "r2")
         retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
         timer.fire()
-        retry.onResponse(nextBody("r1", "WAIT", ""","reason":"AI_TIMEOUT","retryAfterMs":3000"""))
+        retry.onResponse("r1", nextBody("r1", "WAIT", ""","reason":"AI_TIMEOUT","retryAfterMs":3000"""))
         timer.fire()
-        retry.onResponse(nextBody("r2", "GUIDE", ""","target":{"idx":3}"""))
+        retry.onResponse("r2", nextBody("r2", "GUIDE", ""","target":{"idx":3}"""))
 
         assertEquals(listOf("r1", "r2"), sender.sent.map { it.requestId })
         assertEquals(listOf("waiting", "waiting", "result"), listener.events)
@@ -151,7 +151,7 @@ class WaitRetryTest {
         retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
         timer.fire()
 
-        retry.onResponse(next("fail03-next-give-up"))
+        retry.onResponse("6f0d2c1e-0009", next("fail03-next-give-up"))
 
         val pick = listener.results.single() as GuideAction.PickByUser
         assertEquals("AI_RETRY_EXHAUSTED", pick.reason)
@@ -169,7 +169,7 @@ class WaitRetryTest {
         assertEquals(RetryKind.INTENT, sent.kind)
         assertEquals("utt_0001", sent.key)
 
-        retry.onResponse(intent("fail10-intent-waiting"))
+        retry.onResponse("6f0d2c1e-0003", intent("fail10-intent-waiting"))
         assertTrue(listener.results.single() is GuideAction.Ask)
     }
 
@@ -179,7 +179,7 @@ class WaitRetryTest {
         retry.begin(RetryKind.INTENT, "gs_8a1f", "utt_0001", intent("fail09-intent-wait").action as GuideAction.Wait)
         timer.fire()
 
-        retry.onResponse(intent("fail11-intent-give-up"))
+        retry.onResponse("6f0d2c1e-0004", intent("fail11-intent-give-up"))
 
         assertEquals("AI_RETRY_EXHAUSTED", (listener.results.single() as GuideAction.Ask).reason)
     }
@@ -190,7 +190,7 @@ class WaitRetryTest {
         retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
         timer.fire()
 
-        retry.onResponse(nextBody("r1", "JUMP"))
+        retry.onResponse("r1", nextBody("r1", "JUMP"))
 
         assertEquals(listOf("waiting", "problem"), listener.events)
         assertEquals(WaitRetry.State.IDLE, retry.state)
@@ -202,7 +202,7 @@ class WaitRetryTest {
         retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
         timer.fire()
 
-        retry.onResponse(GuideResponseInterpreter.next("{broken"))
+        retry.onResponse("r1", GuideResponseInterpreter.next("{broken"))
 
         assertEquals(listOf("waiting", "problem"), listener.events)
     }
@@ -213,9 +213,93 @@ class WaitRetryTest {
         retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
         timer.fire()
 
-        retry.onSendFailed("10초 안에 답 없음")
+        retry.onSendFailed("r1", "10초 안에 답 없음")
 
         assertEquals(listOf("waiting", "problem"), listener.events)
+        assertEquals(WaitRetry.State.IDLE, retry.state)
+    }
+
+    @Test
+    fun lateFailureOfCancelledRequestKeepsNewRequest() {
+        val retry = retry("a1", "b1")
+        // A 요청: 재조회를 보내고 답을 기다리다 취소
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+        timer.fire()
+        retry.cancel()
+        // B 요청: 새로 재조회를 보내고 답을 기다림
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+        timer.fire()
+
+        // 취소한 A의 실패 알림이 늦게 도착
+        retry.onSendFailed("a1", "10초 안에 답 없음")
+
+        assertEquals(WaitRetry.State.AWAITING, retry.state)
+        assertEquals(listOf("waiting", "stopped", "waiting"), listener.events)
+
+        // B의 정상 응답은 그대로 처리
+        retry.onResponse("b1", nextBody("b1", "GUIDE", ""","target":{"idx":3}"""))
+
+        assertEquals(listOf("waiting", "stopped", "waiting", "result"), listener.events)
+        assertTrue(listener.results.single() is GuideAction.Highlight)
+        assertEquals(listOf("a1", "b1"), sender.sent.map { it.requestId })
+        assertEquals(WaitRetry.State.IDLE, retry.state)
+    }
+
+    @Test
+    fun failureWhileCountingIsIgnored() {
+        val retry = retry("a1", "b1")
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+        timer.fire()
+        retry.cancel()
+        // B는 아직 시간을 세는 중(보내기 전)
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+
+        retry.onSendFailed("a1", "10초 안에 답 없음")
+        timer.fire()
+
+        assertEquals(listOf("waiting", "stopped", "waiting"), listener.events)
+        assertEquals(listOf("a1", "b1"), sender.sent.map { it.requestId })
+        assertEquals(WaitRetry.State.AWAITING, retry.state)
+    }
+
+    @Test
+    fun lateUnreadableAnswerOfCancelledRequestKeepsNewRequest() {
+        val retry = retry("a1", "b1")
+        // A 요청: 재조회를 보내고 답을 기다리다 취소
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+        timer.fire()
+        retry.cancel()
+        // B 요청: 새로 재조회를 보내고 답을 기다림
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+        timer.fire()
+
+        // 취소한 A의 응답이 늦게 왔는데 읽지 못함(응답 안에 번호표 없음)
+        retry.onResponse("a1", GuideResponseInterpreter.next("{broken"))
+
+        assertEquals(WaitRetry.State.AWAITING, retry.state)
+        assertEquals(listOf("waiting", "stopped", "waiting"), listener.events)
+
+        // B의 정상 응답은 그대로 처리
+        retry.onResponse("b1", nextBody("b1", "GUIDE", ""","target":{"idx":3}"""))
+
+        assertEquals(listOf("waiting", "stopped", "waiting", "result"), listener.events)
+        assertTrue(listener.results.single() is GuideAction.Highlight)
+        assertEquals(WaitRetry.State.IDLE, retry.state)
+    }
+
+    @Test
+    fun unreadableAnswerOfNewRequestStopsWithProblem() {
+        val retry = retry("a1", "b1")
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+        timer.fire()
+        retry.cancel()
+        retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
+        timer.fire()
+
+        // 지금 기다리는 B의 응답을 읽지 못함
+        retry.onResponse("b1", GuideResponseInterpreter.next("{broken"))
+
+        assertEquals(listOf("waiting", "stopped", "waiting", "problem"), listener.events)
         assertEquals(WaitRetry.State.IDLE, retry.state)
     }
 
@@ -253,7 +337,7 @@ class WaitRetryTest {
         timer.fire()
 
         retry.cancel()
-        retry.onResponse(next("fail02-next-waiting"))
+        retry.onResponse("6f0d2c1e-0006", next("fail02-next-waiting"))
 
         assertEquals(listOf("waiting", "stopped"), listener.events)
         assertEquals(1, sender.sent.size)
@@ -291,7 +375,7 @@ class WaitRetryTest {
         timer.fire()
 
         retry.onScreenChanged()
-        retry.onResponse(next("fail02-next-waiting"))
+        retry.onResponse("6f0d2c1e-0006", next("fail02-next-waiting"))
 
         assertEquals(listOf("waiting", "askAgain"), listener.events)
     }
@@ -302,7 +386,7 @@ class WaitRetryTest {
         retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
         timer.fire()
 
-        retry.onResponse(nextBody("r0", "GUIDE", ""","target":{"idx":3}"""))
+        retry.onResponse("r1", nextBody("r0", "GUIDE", ""","target":{"idx":3}"""))
 
         assertEquals(listOf("waiting"), listener.events)
         assertEquals(WaitRetry.State.AWAITING, retry.state)
@@ -314,7 +398,7 @@ class WaitRetryTest {
         retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
         timer.fire()
 
-        retry.onResponse(InterpretedResponse("r1", "snap_9999", GuideAction.Done(null, false)))
+        retry.onResponse("r1", InterpretedResponse("r1", "snap_9999", GuideAction.Done(null, false)))
 
         assertEquals(listOf("waiting"), listener.events)
     }

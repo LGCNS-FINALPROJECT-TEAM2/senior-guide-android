@@ -1,4 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <application android:name=".DebugGuideConfig" tools:replace="android:name" />
+    <queries>
+        <package android:name="com.korail.talk" />
+    </queries>
+    <application android:name=".DebugGuideConfig" tools:replace="android:name">
+        <activity android:name=".MapCheckActivity" android:exported="true"
+            android:label="@string/map_check_title" android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.mapcheck">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>
