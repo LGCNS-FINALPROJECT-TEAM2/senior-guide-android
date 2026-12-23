@@ -54,6 +54,18 @@ class GuideApiTest {
         assertNull(apps("s", null))
     }
 
+    @Test fun sendsOnlySupportedAppsForEachInstallState() {
+        val rail = "com.korail.talk"
+        val baemin = "com.sampleapp"
+        val others = setOf("com.example.shopping", "com.example.chat")
+        val flow = GuideFlow { _, req -> req }
+        for (expected in listOf(listOf(rail), listOf(baemin), listOf(rail, baemin), emptyList())) {
+            val phone = others + expected
+            val body = flow.intent("", "주문 취소", installed = installedGuideApps { it in phone })
+            assertEquals(expected, body.getAsJsonArray("installedApps").map { it.asString })
+        }
+    }
+
     @Test fun failedInstallCheckIsUnknownNotEmpty() {
         assertEquals(listOf(RAIL), installedGuideApps { it == RAIL })
         assertEquals(emptyList<String>(), installedGuideApps { false })
