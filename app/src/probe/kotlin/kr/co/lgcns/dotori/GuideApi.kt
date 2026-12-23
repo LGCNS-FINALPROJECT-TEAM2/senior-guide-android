@@ -16,6 +16,11 @@ import kotlin.coroutines.resumeWithException
 
 private fun id() = UUID.randomUUID().toString()
 internal const val RAIL = "com.korail.talk"
+// shortcut: 12월 서버 등록 앱 2개를 고정한다. GET /v1/maps를 받게 되면 그 목록으로 바꾼다.
+internal val GUIDE_APPS = listOf(RAIL, "com.sampleapp")
+// 조회가 실패하면 "깔린 앱 없음"([])과 구분되게 null을 준다.
+internal fun installedGuideApps(canOpen: (String) -> Boolean): List<String>? =
+    try { GUIDE_APPS.filter(canOpen) } catch (_: RuntimeException) { null }
 internal val sample by lazy {
     val file = checkNotNull(GuideApi::class.java.getResourceAsStream("/korail-p0.json"))
     file.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
@@ -70,7 +75,8 @@ internal data class Reply(
 )
 
 internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonObject) {
-    fun intent(session: String, text: String, button: Boolean = false, voice: Boolean = false) = JsonObject().apply {
+    fun intent(session: String, text: String, button: Boolean = false, voice: Boolean = false,
+               installed: List<String>? = null) = JsonObject().apply {
         require(text.isNotBlank() && text.length <= 500)
         addProperty("sessionId", session.ifEmpty { null })
         addProperty("utteranceId", id())
@@ -78,7 +84,8 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             addProperty("type", when { button -> "BUTTON"; voice -> "VOICE"; else -> "TEXT" })
             addProperty(if (button) "value" else "text", text)
         })
-        if (session.isEmpty()) add("installedApps", com.google.gson.JsonArray().apply { add(RAIL) })
+        // 서버는 요청마다 이 목록으로 앱 보기를 거른다. 확인하지 못했으면(null) 칸을 뺀다(C1 정보 없음).
+        installed?.let { apps -> add("installedApps", com.google.gson.JsonArray().apply { apps.forEach { add(it) } }) }
     }
 
     fun next(session: String, frame: JsonObject = sample) = frame.deepCopy().apply {
@@ -144,10 +151,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             delay(ms)
             body.addProperty("sessionId", sid)
             body.addProperty("stuck", "WAITING")
-            if (route == "intent") {
-                body.remove("input")
-                body.remove("installedApps")
-            }
+            if (route == "intent") body.remove("input")
         }
     }
 

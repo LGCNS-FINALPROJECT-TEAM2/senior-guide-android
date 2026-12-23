@@ -98,6 +98,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
             else -> null
         }
     }
+    fun installedApps() = installedGuideApps { context.packageManager.getLaunchIntentForPackage(it) != null }
     fun startRequest(task: Job) {
         // Continuing an existing session (including end) is not a second start.
         if (sid.isNotEmpty()) {
@@ -229,7 +230,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
         if (!direct && !busy && (unlocked || reply.status == "ASK")) {
             if (reply.options.isNotEmpty()) {
                 reply.options.forEach { choice ->
-                    FilledTonalButton(onClick = { send("intent") { intent(sid, choice, true) } }, Modifier.fillMaxWidth()) {
+                    FilledTonalButton(onClick = { send("intent") { intent(sid, choice, true, installed = installedApps()) } }, Modifier.fillMaxWidth()) {
                         Text(when (choice) { "YES" -> "네"; "NO" -> "아니요"; else -> choice })
                     }
                 }
@@ -268,7 +269,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                 }
                 Button(onClick = {
                     if (!demo) save(base.trim())
-                    send("intent") { intent(sid, input.trim(), voice = fromVoice) }
+                    send("intent") { intent(sid, input.trim(), voice = fromVoice, installed = installedApps()) }
                 }, enabled = ready && !voice.listening && input.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                     Text("발화 전송 · intent")
                 }
