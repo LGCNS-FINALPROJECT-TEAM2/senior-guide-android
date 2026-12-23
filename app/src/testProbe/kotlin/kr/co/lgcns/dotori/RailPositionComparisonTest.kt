@@ -11,6 +11,13 @@ import org.junit.Test
 class RailPositionComparisonTest {
     private val sent = requireNotNull(PositionSamples.screen.homeFrame())
 
+    @Test fun popupBeforeAndAfterCaptureNeverProducesAHighlight() {
+        val covered = PositionSamples.screen.copy(covers = listOf(PositionSamples.parent))
+        assertEquals(null, covered.homeFrame())
+        assertEquals(Position.Hold.COVERED, covered.probePosition(sent, 3))
+        assertEquals(Position.Hold.COVERED, covered.guidePosition(C1Target(3, "출발"), sent.window))
+    }
+
     @Test fun compareSameScreensAcrossBothEntryPoints() {
         for ((name, current, expected) in PositionSamples.cases) {
             val app = current.guidePosition(C1Target(3, "출발"), sent.window)

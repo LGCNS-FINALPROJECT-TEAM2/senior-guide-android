@@ -38,6 +38,15 @@ class RailEvidenceTest {
         assertFalse(summary.contains(secret))
     }
 
+    @Test fun malformedTargetCannotCountAsDeparture() {
+        for (bad in listOf("""{"idx":"3"}""", """{"idx":[3]}""", """{"idx":3,"text":["출발"]}""")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                runGuide { it.add("target", com.google.gson.JsonParser.parseString(bad)) }
+            }
+            checkSummary("단일 강조 미확인")
+        }
+    }
+
     @Test fun validReplyRequiresExactlyOneDraw() {
         runGuide { it.getAsJsonObject("target").addProperty("text", "출발") }
         checkSummary("금지 필드 0개", "요소 3개", "BUTTON 3개", "3 출발", "4 도착", "5 열차 조회",
