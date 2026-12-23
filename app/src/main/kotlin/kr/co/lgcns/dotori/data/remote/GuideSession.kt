@@ -93,20 +93,17 @@ internal class GuideSession(
     }
 
     fun guideNext(frame: RailFrame, env: RailEnvironment): Boolean {
-        if (closed || session == null || pending != null || !frame.valid(env.screenW, env.screenH) ||
-            !env.fontScale.isFinite() || env.fontScale <= 0 || env.versionName.isBlank() || env.versionCode <= 0
-        ) return false
+        if (closed || session == null || pending != null || env.versionName.isBlank() || env.versionCode <= 0) return false
+        // Use the current window measured for this frame, not the maximum display size.
+        val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return false
+        if (!frame.valid(device.screenW, device.screenH)) return false
         val fields = buildJsonObject {
             putJsonObject("app") {
                 put("package", PrivacyGuard.RAIL)
                 put("versionName", env.versionName)
                 put("versionCode", env.versionCode)
             }
-            putJsonObject("device") {
-                put("fontScale", env.fontScale)
-                put("screenW", env.screenW)
-                put("screenH", env.screenH)
-            }
+            put("device", device.toJson())
             put("screen", PayloadValidator.screen(frame, PayloadValidator.Contract.BUTTONS_ONLY))
         }
         send(Pending(RetryKind.NEXT, id(), fields, frame))

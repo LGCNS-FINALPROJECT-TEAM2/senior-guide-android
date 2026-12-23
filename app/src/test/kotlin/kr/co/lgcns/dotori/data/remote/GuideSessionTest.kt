@@ -4,7 +4,9 @@ import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.BuildConfig
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
+import kr.co.lgcns.dotori.perception.parser.RailScreenTracker
 import kr.co.lgcns.dotori.perception.privacy.*
+import kr.co.lgcns.dotori.perception.resolver.PositionSamples
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -227,6 +229,64 @@ class GuideSessionTest {
         assertEquals(listOf(true), ended)
         assertEquals(listOf("intent","next","end"), sent.map { it.request.url.pathSegments.last() })
         sent.forEach { assertEquals(BuildConfig.VERSION_CODE.toString(), it.request.header("X-App-Version")) }
+    }
+
+    @Test fun boundsRecoverySendsFreshDeviceAndStationCancelsThePendingPoll() {
+        open()
+        var screen = PositionSamples.screen
+        var currentEnv = env
+        val tracker = RailScreenTracker({ true }, { screen }) {}
+        val window = screen.window
+        val send: (RailFrame) -> Unit = { assertTrue(session.guideNext(it, currentEnv)) }
+        fun resize(): () -> Unit {
+            session.screenChanged()
+            return tracker.windowChanged(window, true, false, send) { window }!!
+        }
+        tracker.changed(PrivacyGuard.RAIL, window, send)!!.invoke()
+        val first = sent.last()
+        val stale = resize()
+        assertTrue(first.cancelled)
+        val fresh = resize()
+        currentEnv = env.copy(fontScale = 2f, screenW = 2400, screenH = 1080)
+        stale()
+        assertEquals(2, sent.size)
+        fresh()
+        val next = sent.last()
+        assertEquals(3, sent.size)
+        assertNotEquals(first.body["snapshotId"], next.body["snapshotId"])
+        assertEquals(Json.parseToJsonElement("""{"fontScale":2.0,"screenW":2400,"screenH":1080}"""), next.body["device"])
+        first.guide()
+        assertEquals(1, results.size)
+        next.waiting()
+        val late = requireNotNull(tick)
+        screen = screen.copy(station = true)
+        session.screenChanged()
+        tracker.changed(PrivacyGuard.RAIL, window, send)!!.invoke()
+        late()
+        assertEquals(3, sent.size)
+        assertEquals(1, results.size)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun measuredDeviceMatchesRequestAndWaitRetry() {
+        open()
+        val sample = requireNotNull(javaClass.classLoader?.getResource("device/korail-home-1222.json"))
+        val expected = Json.parseToJsonElement(sample.readText())
+        assertTrue(session.guideNext(frame, env.copy(fontScale = 1f, screenH = 2340)))
+        assertEquals(expected, sent.last().body["device"])
+        sent.last().waiting()
+        tick!!()
+        assertEquals(expected, sent.last().body["device"])
+    }
+
+    @Test fun rejectBadDeviceAndOutOfWindowControlsBeforeSending() {
+        open()
+        val count = sent.size
+        for (bad in listOf(env.copy(screenW = 0), env.copy(screenH = -1), env.copy(screenW = 299),
+            env.copy(screenH = 379), env.copy(fontScale = Float.POSITIVE_INFINITY), env.copy(fontScale = 0f))) {
+            assertFalse(session.guideNext(frame, bad))
+        }
+        assertEquals(count, sent.size)
     }
 
     @Test fun voiceAndTextShareTheSameInputAndPackageFilter() {
