@@ -4,7 +4,9 @@ import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.BuildConfig
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
+import kr.co.lgcns.dotori.perception.parser.RailScreenTracker
 import kr.co.lgcns.dotori.perception.privacy.*
+import kr.co.lgcns.dotori.perception.resolver.PositionSamples
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -59,6 +61,8 @@ class GuideSessionTest {
     }
 
     private fun Sent.guide() = reply("GUIDE") {
+        put("source", "MAP")
+        put("confidence", 1.0)
         putJsonObject("target") { put("idx", 4); put("text", "도착") }
     }
 
@@ -117,6 +121,33 @@ class GuideSessionTest {
         assertEquals(1, results.count { it.first is GuideAction.Highlight })
         assertSame(frame, results.last().second)
         assertNull(tick)
+    }
+
+    @Test fun invalidDeviceBlocksBookingAndInvalidatesPendingApproval() {
+        val confirm = prompt()
+        val count = sent.size
+        assertFalse(session.answerBooking(confirm, true, env.copy(fontScale = Float.NaN)) { frame })
+        assertFalse(session.answerBooking(confirm, true, env) { frame })
+        assertFalse(session.requestBooking(frame, env.copy(screenH = 379), 4))
+        assertEquals(count, sent.size)
+        assertNull(tick)
+        noHighlight()
+    }
+
+    @Test fun bookingAnswerUsesOnlyCurrentDeviceFieldsForBothChoices() {
+        for (approved in listOf(true, false)) {
+            val confirm = prompt()
+            val initial = sent.last().body
+            assertEquals(DeviceInfo.KEYS.toSet(), initial["device"]!!.jsonObject.keys)
+            val updated = env.copy(fontScale = 2f)
+            assertTrue(session.answerBooking(confirm, approved, updated) { frame })
+            val body = sent.last().body
+            assertEquals(Json.parseToJsonElement("""{"fontScale":2.0,"screenW":1080,"screenH":2400}"""), body["device"])
+            assertNotEquals(initial["snapshotId"], body["snapshotId"])
+            assertEquals(JsonPrimitive(if (approved) "YES" else "NO"), body["confirmation"]!!.jsonObject["answer"])
+            session.screenChanged()
+        }
+        noHighlight()
     }
 
     @Test fun rejectCannotBeConvertedToApproval() {
@@ -362,6 +393,64 @@ class GuideSessionTest {
         sent.forEach { assertEquals(BuildConfig.VERSION_CODE.toString(), it.request.header("X-App-Version")) }
     }
 
+    @Test fun boundsRecoverySendsFreshDeviceAndStationCancelsThePendingPoll() {
+        open()
+        var screen = PositionSamples.screen
+        var currentEnv = env
+        val tracker = RailScreenTracker({ true }, { screen }) {}
+        val window = screen.window
+        val send: (RailFrame) -> Unit = { assertTrue(session.guideNext(it, currentEnv)) }
+        fun resize(): () -> Unit {
+            session.screenChanged()
+            return tracker.windowChanged(window, true, false, send) { window }!!
+        }
+        tracker.changed(PrivacyGuard.RAIL, window, send)!!.invoke()
+        val first = sent.last()
+        val stale = resize()
+        assertTrue(first.cancelled)
+        val fresh = resize()
+        currentEnv = env.copy(fontScale = 2f, screenW = 2400, screenH = 1080)
+        stale()
+        assertEquals(2, sent.size)
+        fresh()
+        val next = sent.last()
+        assertEquals(3, sent.size)
+        assertNotEquals(first.body["snapshotId"], next.body["snapshotId"])
+        assertEquals(Json.parseToJsonElement("""{"fontScale":2.0,"screenW":2400,"screenH":1080}"""), next.body["device"])
+        first.guide()
+        assertEquals(1, results.size)
+        next.waiting()
+        val late = requireNotNull(tick)
+        screen = screen.copy(station = true)
+        session.screenChanged()
+        tracker.changed(PrivacyGuard.RAIL, window, send)!!.invoke()
+        late()
+        assertEquals(3, sent.size)
+        assertEquals(1, results.size)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun measuredDeviceMatchesRequestAndWaitRetry() {
+        open()
+        val sample = requireNotNull(javaClass.classLoader?.getResource("device/korail-home-1222.json"))
+        val expected = Json.parseToJsonElement(sample.readText())
+        assertTrue(session.guideNext(frame, env.copy(fontScale = 1f, screenH = 2340)))
+        assertEquals(expected, sent.last().body["device"])
+        sent.last().waiting()
+        tick!!()
+        assertEquals(expected, sent.last().body["device"])
+    }
+
+    @Test fun rejectBadDeviceAndOutOfWindowControlsBeforeSending() {
+        open()
+        val count = sent.size
+        for (bad in listOf(env.copy(screenW = 0), env.copy(screenH = -1), env.copy(screenW = 299),
+            env.copy(screenH = 379), env.copy(fontScale = Float.POSITIVE_INFINITY), env.copy(fontScale = 0f))) {
+            assertFalse(session.guideNext(frame, bad))
+        }
+        assertEquals(count, sent.size)
+    }
+
     @Test fun voiceAndTextShareTheSameInputAndPackageFilter() {
         open(GuideInput.VOICE)
         open()
@@ -422,6 +511,8 @@ class GuideSessionTest {
         for (key in listOf("sessionId", "snapshotId", "requestId")) {
             session.guideNext(frame, env)
             sent.last().reply("GUIDE") {
+                put("source", "MAP")
+                put("confidence", 1.0)
                 put(key, "other")
                 putJsonObject("target") { put("idx", 4) }
             }
@@ -452,6 +543,8 @@ class GuideSessionTest {
         for (idx in listOf(104, 3)) {
             session.guideNext(frame, env)
             sent.last().reply("GUIDE") {
+                put("source", "MAP")
+                put("confidence", 1.0)
                 putJsonObject("target") { put("idx", idx); put("text", "도착") }
             }
         }

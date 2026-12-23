@@ -17,8 +17,10 @@ internal class RailScreenTracker(
     private val publish: (RailScreen) -> Unit,
 ) {
     private var current: RailFrame? = null
+    private var railWindow: Int? = null
     private var generation = 0L
     private var dismiss: (() -> Unit)? = null
+    val trackedWindow: Int? get() = current?.window ?: railWindow
 
     private fun invalidateDisplay() {
         val remove = dismiss
@@ -27,18 +29,45 @@ internal class RailScreenTracker(
     }
 
     fun clear() {
+        railWindow = null
+        invalidateFrame()
+    }
+
+    private fun invalidateFrame() {
         generation++
         current = null
         invalidateDisplay()
         publish(RailScreen.NONE)
     }
 
-    fun changed(packageName: CharSequence?, onHome: (RailFrame) -> Unit = {}): (() -> Unit)? {
+    fun changed(
+        packageName: CharSequence?, windowId: Int = -1, onHome: (RailFrame) -> Unit = {},
+    ): (() -> Unit)? {
         clear()
         if (!active() || packageName?.toString() != PrivacyGuard.RAIL) return null
+        railWindow = windowId.takeIf { it >= 0 }
+        return pendingRead(onHome)
+    }
+
+    // Android can report the final window bounds without an app package.
+    // Never use such an event to establish a new owner or reuse an old frame.
+    fun windowChanged(
+        id: Int, boundsChanged: Boolean, removed: Boolean,
+        onHome: (RailFrame) -> Unit = {}, activeWindow: () -> Int?,
+    ): (() -> Unit)? {
+        invalidateFrame()
+        if (!active() || removed && id == railWindow) {
+            railWindow = null
+            return null
+        }
+        if (!boundsChanged || id != railWindow) return null
+        return pendingRead(onHome) { activeWindow() == id }
+    }
+
+    private fun pendingRead(onHome: (RailFrame) -> Unit, allowed: () -> Boolean = { true }): () -> Unit {
         val expected = generation
         return {
-            if (expected == generation && active()) {
+            if (expected == generation && active() && allowed()) {
                 refresh()
                 current?.let(onHome)
             }
@@ -71,6 +100,17 @@ internal class RailScreenTracker(
         val latest = refresh() ?: return Position.Hold.STALE
         if (current !== expected) return Position.Hold.STALE
         return latest.guidePosition(target, expected.window)
+    }
+
+    // A bubble without a target still belongs to one verified screen, never just a window ID.
+    fun showBubble(expected: RailFrame, show: () -> Unit, hide: () -> Unit): Boolean {
+        if (current !== expected) return false
+        invalidateDisplay()
+        refresh()
+        if (current !== expected) return false
+        dismiss = hide
+        show()
+        return true
     }
 
     /** Bind the border and speech bubble to the verified frame, independently of the Tori button. */

@@ -34,6 +34,82 @@ class RailScreenTrackerTest {
         assertEquals(Position.Hold.STALE, tracker.resolve(from, frame))
     }
 
+    @Test fun onlyLatestBoundsOnActiveWindowCanResumeFirstRequest() {
+        val frames = mutableListOf<kr.co.lgcns.dotori.perception.privacy.RailFrame>()
+        val id = PositionSamples.screen.window
+        fun schedule(activeId: Int) =
+            tracker.windowChanged(id, true, false, { frames.add(it) }) { activeId }!!
+        val initial = tracker.changed(PrivacyGuard.RAIL, id) { frames.add(it) }!!
+        schedule(id + 1).invoke()
+        val stale = schedule(id)
+        val latest = schedule(id)
+        initial()
+        stale()
+        assertEquals(0, reads)
+        latest()
+        assertEquals(1, reads)
+        val first = frames.single()
+        tracker.showBubble(first, {}, {})
+        assertEquals(1, frames.size)
+        input = PositionSamples.screen.copy(station = true)
+        schedule(id).invoke()
+        assertEquals(RailScreen.STATION, state)
+        assertEquals(1, frames.size)
+        assertEquals(Position.Hold.STALE, tracker.resolve(from, first))
+    }
+
+    private fun bounds(id: Int, current: Int? = id) =
+        tracker.windowChanged(id, boundsChanged = true, removed = false) { current }
+
+    @Test fun finalBoundsRecoverHomeAfterEmptyViewportWithoutReusingFirstFrame() {
+        val valid = PositionSamples.screen
+        input = valid.copy(viewport = valid.viewport.copy(right = valid.viewport.left))
+        tracker.changed(PrivacyGuard.RAIL, valid.window)!!.invoke()
+        assertEquals(RailScreen.NONE, state)
+        val first = bounds(valid.window)!!
+        val last = bounds(valid.window)!!
+        input = valid
+        first()
+        assertEquals(1, reads)
+        last()
+        assertEquals(2, reads)
+        assertEquals(RailScreen.HOME, state)
+        val old = tracker.readHome()!!
+        bounds(valid.window)!!.invoke()
+        assertEquals(Position.Hold.STALE, tracker.resolve(from, old))
+    }
+
+    @Test fun windowAddedMayCancelInitialReadButBoundsCanRecoverSameWindow() {
+        val id = PositionSamples.screen.window
+        val pending = tracker.changed(PrivacyGuard.RAIL, id)!!
+        assertNull(tracker.windowChanged(id, false, false) { error("not a bounds change") })
+        pending()
+        assertEquals(0, reads)
+        bounds(id)!!.invoke()
+        assertEquals(RailScreen.HOME, state)
+    }
+
+    @Test fun unknownRemovedInactiveAndProtectedWindowsNeverTriggerCollection() {
+        assertNull(bounds(7))
+        tracker.changed(PrivacyGuard.RAIL, 7)
+        assertNull(bounds(8))
+        bounds(7, null)!!.invoke()
+        bounds(7, 8)!!.invoke()
+        assertNull(tracker.windowChanged(7, true, true) { 7 })
+        assertNull(bounds(7))
+        tracker.changed(PrivacyGuard.RAIL, 7)
+        val stale = bounds(7)!!
+        tracker.changed("example.other", 7)
+        stale()
+        assertNull(bounds(7))
+        tracker.changed(PrivacyGuard.RAIL, 7)
+        val closing = bounds(7)!!
+        tracker.clear()
+        closing()
+        assertNull(bounds(7))
+        assertEquals(0, reads)
+    }
+
     @Test fun explicitStartRequired() {
         active = false
         assertNull(tracker.changed(PrivacyGuard.RAIL))

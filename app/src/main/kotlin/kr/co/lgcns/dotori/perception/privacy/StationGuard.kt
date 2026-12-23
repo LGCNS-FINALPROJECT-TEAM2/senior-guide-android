@@ -4,6 +4,23 @@ package kr.co.lgcns.dotori.perception.privacy
 internal class StationGuard(private val enabled: Boolean) {
     private var heading: String? = null
     private var searchSeen = false
+    private var wrappedSearch = false
+    private var nearbyTab = false
+    private var majorTab = false
+
+    // KorailTalk 7.1.5 exposes a composite EditText without a platform hint.
+    // Skip its entire subtree. Only independent station controls can confirm it.
+    fun skipWrappedSearch(
+        password: Boolean, marked: Boolean, visible: Boolean, focused: Boolean,
+        childCount: Int, editText: Boolean, showingHint: Boolean,
+        hasHint: () -> Boolean, hasSelection: () -> Boolean,
+    ): Boolean {
+        if (!enabled || searchSeen || password || marked || !visible || focused ||
+            childCount != 2 || !editText || showingHint || hasHint() || hasSelection()) return false
+        searchSeen = true
+        wrappedSearch = true
+        return true
+    }
 
     // The caller supplies only the placeholder, never the editable value.
     fun skipSearch(
@@ -16,9 +33,14 @@ internal class StationGuard(private val enabled: Boolean) {
         return true
     }
 
-    fun acceptLabel(label: String, standalone: Boolean): Boolean {
+    fun acceptLabel(label: String, standalone: Boolean, visible: Boolean = true): Boolean {
         if (protectedLabel(label)) return false
-        if (!enabled || !standalone || !isStationTitle(label)) return true
+        if (!enabled || !visible) return true
+        when (label.filterNot(Char::isWhitespace)) {
+            "가까운역" -> nearbyTab = true
+            "주요역" -> majorTab = true
+        }
+        if (!standalone || !isStationTitle(label)) return true
         val title = label.trim()
         if (heading != null && heading != title) return false
         heading = title
@@ -27,6 +49,7 @@ internal class StationGuard(private val enabled: Boolean) {
 
     /** Reject a matching hint on an unrelated screen, regardless of traversal order. */
     fun finish(): Boolean? = when {
+        wrappedSearch && !(nearbyTab && majorTab) -> null
         heading != null -> true
         searchSeen -> null
         else -> false
