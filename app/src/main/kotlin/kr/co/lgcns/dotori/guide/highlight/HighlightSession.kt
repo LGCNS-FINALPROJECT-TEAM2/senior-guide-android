@@ -20,10 +20,11 @@ enum class HideReason {
 /** [HighlightSession]이 그리는 쪽(오버레이)에 시키는 일. */
 sealed interface HighlightCommand {
     /**
-     * [target]에 강조와 말풍선을 보인다. [speak]가 true면 **표시가 성공한 뒤에만** 안내를 읽는다
+     * [target]에 강조와 말풍선을 보인다. [target]이 null이면 강조 없이 말풍선만 보인다([HighlightSession.bubble]).
+     * [speak]가 true면 **표시가 성공한 뒤에만** 안내를 읽는다
      * (성공하면 [HighlightSession.displayed]를 부른다). 같은 단계를 다시 보이는 단순 복구는 speak=false다.
      */
-    data class Show(val step: String, val target: Box, val message: String, val speak: Boolean) : HighlightCommand
+    data class Show(val step: String, val target: Box?, val message: String, val speak: Boolean) : HighlightCommand
 
     data class Hide(val reason: HideReason) : HighlightCommand
 
@@ -54,7 +55,16 @@ class HighlightSession {
     val isClosed: Boolean get() = closed
 
     /** 접근성 서비스가 확정한 단계 [step]의 누를 곳 [target]. [seq]는 요청 순서(클수록 최신). */
-    fun confirmed(step: String, target: Box, message: String, seq: Long): HighlightCommand {
+    fun confirmed(step: String, target: Box, message: String, seq: Long): HighlightCommand =
+        accept(step, target, message, seq)
+
+    /**
+     * 강조는 보류하고 말풍선만 보인다(누를 곳 좌표가 없거나 아직 확정되지 않은 화면). 규칙은 [confirmed]와 같다:
+     * 늦은 응답 · 스크롤 중 · 종료 뒤에는 보이지 않고, 같은 단계는 한 번만 읽는다.
+     */
+    fun bubble(step: String, message: String, seq: Long): HighlightCommand = accept(step, null, message, seq)
+
+    private fun accept(step: String, target: Box?, message: String, seq: Long): HighlightCommand {
         if (closed || moving) return HighlightCommand.Keep
         if (seq <= lastSeq || seq <= staleUpTo) return HighlightCommand.Keep
         lastSeq = seq

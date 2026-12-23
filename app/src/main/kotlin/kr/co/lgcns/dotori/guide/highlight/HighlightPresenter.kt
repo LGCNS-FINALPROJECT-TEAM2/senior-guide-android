@@ -24,6 +24,11 @@ interface HighlightDisplay {
  * - [show]: 확인된 버튼 위치에 강조선과 말풍선을 띄운다. 같은 단계의 위치만 바뀐 경우에는 다시 읽지 않는다.
  * - [hide]: 화면 전환 · 기존 강조 교체 때 강조선과 말풍선을 바로 지운다. 그 전에 계산한 좌표가 늦게 와도 다시 띄우지 않는다.
  *   토리 버튼은 그대로 둔다(겹쳐서 비켜 있었다면 원래 자리로 돌아간다).
+ * - 강조 없이 말풍선만: [showBubble] · [hideBubble]. #27 `showCurrentBubble(frame, show, hide)`에 넘긴다.
+ *   ```
+ *   app.showCurrentBubble(frame, show = { presenter.showBubble(step, message, keepClear) }, hide = presenter::hideBubble)
+ *   ```
+ * - 말풍선 놓을 자리가 없으면(가는날 버튼 · 역 교환 아이콘 등을 덮게 되면) 말풍선은 그리지 않고 보류한다. 강조선은 남고 안내는 음성으로 간다.
  * - 접근성 권한 해제 · 안내 종료는 [close]. 이 뒤로는 표시 · 음성 0건이다. 토리 버튼 창은 서비스가 따로 지운다.
  *
  * 읽기는 [speak]로 넘긴다. 표시에 성공한 뒤, 단계마다 한 번만 부른다. 메인 스레드에서만 부른다.
@@ -44,7 +49,16 @@ class HighlightPresenter(
         message: String,
         neighbors: List<Box> = emptyList(),
         keepClear: List<Box> = emptyList(),
-    ): Boolean = when (val command = session.confirmed(step, target, message, ++seq)) {
+    ): Boolean = present(session.confirmed(step, target, message, ++seq), neighbors, keepClear)
+
+    /** 강조는 보류하고 단계 [step]의 안내 [message]를 말풍선으로만 띄운다. [keepClear]는 덮지 않는다. 보이는 중이면 true. */
+    fun showBubble(step: String, message: String, keepClear: List<Box> = emptyList()): Boolean =
+        present(session.bubble(step, message, ++seq), emptyList(), keepClear)
+
+    /** 말풍선만 보이던 것을 지운다. 강조와 한 창이라 [hide]와 같다(화면 전환 · 교체). */
+    fun hideBubble() = hide()
+
+    private fun present(command: HighlightCommand, neighbors: List<Box>, keepClear: List<Box>): Boolean = when (command) {
         is HighlightCommand.Show -> {
             val shown = display.show(command, neighbors, keepClear)
             if (shown) {

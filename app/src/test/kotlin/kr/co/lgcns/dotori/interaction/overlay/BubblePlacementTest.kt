@@ -109,4 +109,23 @@ class BubblePlacementTest {
         assertEquals(TailDirection.NONE, spot.tail)
         assertTrue("아래쪽 빈 곳", spot.box.top > first.bottom)
     }
+
+    @Test fun aloneGoesToTheBottomFreeBandWithoutATail() {
+        val spot = BubblePlacement.alone(800f, 200f, 1080f, 2340f, 22f, safeTop = 63f, safeBottom = 66f)
+        assertTrue(spot.clear)
+        assertEquals(TailDirection.NONE, spot.tail)
+        assertEquals(2340f - 66f - 22f, spot.box.bottom, 0.01f)
+    }
+
+    @Test fun aloneMovesToTheTopWhenTheBottomIsTaken() {
+        val bottomButton = Box(0f, 2000f, 1080f, 2300f)
+        val spot = BubblePlacement.alone(800f, 200f, 1080f, 2340f, 22f, listOf(bottomButton), 63f, 66f)
+        assertTrue(spot.clear)
+        assertEquals(63f + 22f, spot.box.top, 0.01f)
+    }
+
+    @Test fun aloneIsNotClearWhenEveryBandIsTaken() {
+        val all = Box(0f, 0f, 1080f, 2340f)
+        assertFalse(BubblePlacement.alone(800f, 200f, 1080f, 2340f, 22f, listOf(all)).clear)
+    }
 }

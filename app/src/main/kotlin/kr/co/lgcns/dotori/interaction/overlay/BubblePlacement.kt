@@ -19,8 +19,8 @@ data class BubbleSpot(val box: Box, val tail: TailDirection, val tailX: Float, v
  * - [keepClear]에 넘긴 곳(예: 코레일+ 가는날 줄, 토리 버튼, 이웃 선택 항목)을 덮지 않는 자리를 먼저 고른다.
  * - 기본은 아래. 아래가 화면을 넘거나 비켜야 할 곳을 덮으면 위를 본다. 둘 다 막히면(목록 한가운데 항목처럼 위아래가
  *   모두 다른 선택지일 때) 화면 맨 위, 맨 아래 빈 곳 중 강조와 가까운 쪽부터 본다. 이때는 꼬리를 그리지 않는다.
- * - 모든 자리가 무언가를 덮으면 덮는 넓이가 가장 작은 쪽을 고르고 [BubbleSpot.clear]를 false로 돌려준다
- *   (부르는 쪽이 기록하고, 가림 0건 판정에서 실패로 센다).
+ * - 모든 자리가 무언가를 덮으면 덮는 넓이가 가장 작은 쪽을 고르고 [BubbleSpot.clear]를 false로 돌려준다.
+ *   부르는 쪽([HighlightView])은 이때 말풍선을 그리지 않고 보류한다(가는날 · 역 교환 아이콘 가림 0건).
  * - 상태 표시줄 · 내비게이션 바([safeTop], [safeBottom])는 덮지 않는다. 오버레이 창은 시스템 바 위까지 그려지기 때문이다.
  * - 가로는 대상 가운데에 맞추되 화면 여백 안에 둔다. 꼬리는 대상 가운데를 가리키되 말풍선 모서리 안에 머문다.
  */
@@ -71,5 +71,32 @@ object BubblePlacement {
         val tailX = if (tailMin <= tailMax) center.coerceIn(tailMin, tailMax) else (box.left + box.right) / 2
         val clear = covered(box) == 0f && !box.overlaps(highlight)
         return BubbleSpot(box, tail, tailX, clear)
+    }
+
+    /**
+     * 강조 없이 말풍선만 보일 때의 자리. 가리키는 곳이 없어 꼬리는 그리지 않는다.
+     * 화면 맨 아래 빈 곳(내비게이션 바 위)을 먼저, 막히면 맨 위 빈 곳(상태 표시줄 아래)을 본다. 둘 다 [keepClear]를 덮으면 clear=false.
+     */
+    fun alone(
+        bubbleWidth: Float,
+        bubbleHeight: Float,
+        screenWidth: Float,
+        screenHeight: Float,
+        margin: Float,
+        keepClear: List<Box> = emptyList(),
+        safeTop: Float = 0f,
+        safeBottom: Float = 0f,
+    ): BubbleSpot {
+        val width = bubbleWidth.coerceAtMost(screenWidth - 2 * margin)
+        val left = ((screenWidth - width) / 2).coerceAtLeast(margin)
+        val bottom = screenHeight - safeBottom - margin
+        val top = safeTop + margin
+        val options = listOf(
+            Box(left, bottom - bubbleHeight, left + width, bottom),
+            Box(left, top, left + width, top + bubbleHeight),
+        )
+        fun covered(b: Box) = keepClear.sumOf { it.overlapArea(b).toDouble() }.toFloat()
+        val box = options.firstOrNull { covered(it) == 0f } ?: options.minBy { covered(it) }
+        return BubbleSpot(box, TailDirection.NONE, (box.left + box.right) / 2, covered(box) == 0f)
     }
 }

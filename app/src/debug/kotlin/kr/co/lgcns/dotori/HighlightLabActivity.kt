@@ -64,6 +64,7 @@ class HighlightLabActivity : Activity() {
             "305 대전" to { confirm("305", mock.daejeon(scrolled), "대전을 눌러 주세요") },
             "303 열차" to { confirm("303", mock.train(scrolled), "탈 열차를 눌러 주세요") },
             "같은 좌표 다시" to { resendLast() },
+            "말풍선만" to { bubbleOnly() },
         ))
         root.addView(row(
             "스크롤 시작" to { scrollStart() },
@@ -85,6 +86,12 @@ class HighlightLabActivity : Activity() {
         last = Triple(step, target, message)
         issued = ++seq
         run(session.confirmed(step, screen, message, issued), "좌표 $step (#$issued)", neighbors = mock.neighborsOf(step, scrolled))
+    }
+
+    /** 강조는 보류하고 말풍선만(좌표가 없는 화면). 가짜 화면의 모든 칸을 피해 아래 · 위 빈 곳에 꼬리 없이 뜬다. */
+    private fun bubbleOnly() {
+        issued = ++seq
+        run(session.bubble("300", "코레일톡 첫 화면이에요", issued), "말풍선만 (#$issued)")
     }
 
     private fun resendLast() {

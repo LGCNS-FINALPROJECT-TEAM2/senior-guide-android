@@ -103,4 +103,25 @@ class HighlightPresenterTest {
         presenter.waiting()
         assertFalse(display.visible)
     }
+
+    @Test fun bubbleOnlyShowsWithoutATargetAndSpeaksOnce() {
+        assertTrue(presenter.showBubble("300", "코레일톡 첫 화면이에요"))
+        assertTrue(presenter.showBubble("300", "코레일톡 첫 화면이에요"))
+        assertEquals(listOf("300"), display.shown)
+        assertEquals(listOf("300"), spoken)
+    }
+
+    @Test fun bubbleOnlyIsRemovedOnScreenChange() {
+        presenter.showBubble("300", "코레일톡 첫 화면이에요")
+        presenter.hideBubble()
+        assertFalse(display.visible)
+        assertFalse(presenter.isShowing)
+    }
+
+    @Test fun highlightReplacesABubbleOfTheSameStep() {
+        presenter.showBubble("302", "출발역을 눌러 주세요")
+        assertTrue(presenter.show("302", departure, "출발역을 눌러 주세요"))
+        assertEquals(2, display.shown.size)
+        assertEquals(listOf("302"), spoken) // 같은 단계라 다시 읽지 않음
+    }
 }

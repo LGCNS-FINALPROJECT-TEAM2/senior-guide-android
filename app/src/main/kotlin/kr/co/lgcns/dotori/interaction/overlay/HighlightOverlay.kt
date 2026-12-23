@@ -95,7 +95,8 @@ class HighlightOverlay(
 @SuppressLint("ViewConstructor")
 internal class HighlightView(
     context: Context,
-    private val target: Box,
+    /** null이면 강조 없이 말풍선만 그린다. */
+    private val target: Box?,
     private val message: String,
     private val neighbors: List<Box>,
     private val keepClear: List<Box>,
@@ -130,25 +131,27 @@ internal class HighlightView(
         val dx = -origin[0].toFloat()
         val dy = -origin[1].toFloat()
         fun Box.local() = Box(left + dx, top + dy, right + dx, bottom + dy)
-        val local = target.local()
-
-        val side = HighlightFit.side(target, neighbors, dp)
-        val shape = if (side == HighlightSide.INSIDE) {
-            HighlightFit.inside(local, dp)
-        } else {
-            HighlightGeometry.shape(local, dp, width.toFloat(), height.toFloat())
+        val aim = target
+        val side = aim?.let { HighlightFit.side(it, neighbors, dp) }
+        if (aim != null) {
+            val local = aim.local()
+            val shape = if (side == HighlightSide.INSIDE) {
+                HighlightFit.inside(local, dp)
+            } else {
+                HighlightGeometry.shape(local, dp, width.toFloat(), height.toFloat())
+            }
+            val corner = DotoriTokens.HIGHLIGHT_CORNER_DP * dp
+            paint.style = Paint.Style.STROKE
+            paint.color = DotoriTokens.HIGHLIGHT_OUTER_ARGB.toInt()
+            paint.strokeWidth = shape.outerWidth
+            canvas.drawRoundRect(shape.outer.toRectF(), corner + shape.strokeWidth, corner + shape.strokeWidth, paint)
+            paint.color = DotoriTokens.HIGHLIGHT_ARGB.toInt()
+            paint.strokeWidth = shape.strokeWidth
+            canvas.drawRoundRect(shape.stroke.toRectF(), corner, corner, paint)
         }
-        val corner = DotoriTokens.HIGHLIGHT_CORNER_DP * dp
-        paint.style = Paint.Style.STROKE
-        paint.color = DotoriTokens.HIGHLIGHT_OUTER_ARGB.toInt()
-        paint.strokeWidth = shape.outerWidth
-        canvas.drawRoundRect(shape.outer.toRectF(), corner + shape.strokeWidth, corner + shape.strokeWidth, paint)
-        paint.color = DotoriTokens.HIGHLIGHT_ARGB.toInt()
-        paint.strokeWidth = shape.strokeWidth
-        canvas.drawRoundRect(shape.stroke.toRectF(), corner, corner, paint)
 
-        val drawn = if (side == HighlightSide.INSIDE) target else HighlightFit.outsideReach(target, dp)
-        if (message.isBlank()) return report(listOf(drawn))
+        val drawn = aim?.let { if (side == HighlightSide.INSIDE) it else HighlightFit.outsideReach(it, dp) }
+        if (message.isBlank()) return report(listOfNotNull(drawn))
         // 말풍선: 테두리 바깥에, 비켜야 할 곳을 덮지 않는 쪽으로(BubblePlacement).
         val pad = BUBBLE_PADDING_DP * dp
         val margin = DotoriTokens.OVERLAY_SCREEN_MARGIN_DP * dp
@@ -157,11 +160,21 @@ internal class HighlightView(
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setMaxLines(BUBBLE_MAX_LINES)
             .build()
-        val reach = if (side == HighlightSide.INSIDE) local else HighlightFit.outsideReach(local, dp)
         // 시스템 바 높이. 창이 시스템 바 위까지 덮으므로 말풍선이 시계 · 배터리 · 내비게이션 바를 가리지 않게 뺀다.
         val bars = rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())
-        val spot = BubblePlacement.place(
-            highlight = reach,
+        // 같은 화면의 다른 선택지도 덮지 않는다(305 역 목록, 303 열차 목록).
+        val avoid = (keepClear + neighbors.filter { it != aim }).map { it.local() }
+        val spot = if (aim == null) BubblePlacement.alone(
+            bubbleWidth = textWidth + 2 * pad,
+            bubbleHeight = layout.height + 2 * pad,
+            screenWidth = width.toFloat(),
+            screenHeight = height.toFloat(),
+            margin = margin,
+            keepClear = avoid,
+            safeTop = bars?.top?.toFloat() ?: 0f,
+            safeBottom = bars?.bottom?.toFloat() ?: 0f,
+        ) else BubblePlacement.place(
+            highlight = drawn!!.local(),
             bubbleWidth = textWidth + 2 * pad,
             bubbleHeight = layout.height + 2 * pad,
             screenWidth = width.toFloat(),
@@ -171,11 +184,12 @@ internal class HighlightView(
             tailHeight = BUBBLE_TAIL_DP * dp,
             tailHalfWidth = BUBBLE_TAIL_DP * dp,
             corner = BUBBLE_CORNER_DP * dp,
-            // 같은 화면의 다른 선택지도 덮지 않는다(305 역 목록, 303 열차 목록).
-            keepClear = (keepClear + neighbors.filter { it != target }).map { it.local() },
+            keepClear = avoid,
             safeTop = bars?.top?.toFloat() ?: 0f,
             safeBottom = bars?.bottom?.toFloat() ?: 0f,
         )
+        // 놓을 자리가 없으면(가는날 · 역 교환 아이콘 등을 덮게 되면) 말풍선은 보류하고 강조만 남긴다. 안내는 음성으로 간다.
+        if (!spot.clear) return report(listOfNotNull(drawn))
         val box = spot.box
         val tailSize = BUBBLE_TAIL_DP * dp
         paint.style = Paint.Style.FILL
@@ -203,7 +217,7 @@ internal class HighlightView(
         canvas.translate(box.left + pad, box.top + pad)
         layout.draw(canvas)
         canvas.restore()
-        report(listOf(drawn, Box(box.left - dx, box.top - dy, box.right - dx, box.bottom - dy)))
+        report(listOfNotNull(drawn, Box(box.left - dx, box.top - dy, box.right - dx, box.bottom - dy)))
     }
 
     private fun Box.toRectF() = RectF(left, top, right, bottom)

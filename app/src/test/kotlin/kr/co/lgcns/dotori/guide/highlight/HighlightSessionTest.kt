@@ -100,4 +100,16 @@ class HighlightSessionTest {
         assertEquals(HighlightCommand.Keep, session.waiting())
         assertEquals(HighlightCommand.Keep, session.unexpectedScreen(0))
     }
+
+    @Test fun bubbleOnlyFollowsTheSameRules() {
+        val s = HighlightSession()
+        val first = s.bubble("300", "코레일톡 첫 화면이에요", 1)
+        assertTrue(first is HighlightCommand.Show && first.target == null && first.speak)
+        s.displayed("300")
+        assertEquals(HighlightCommand.Keep, s.bubble("300", "코레일톡 첫 화면이에요", 2))
+        s.unexpectedScreen(2)
+        assertEquals(HighlightCommand.Keep, s.bubble("300", "코레일톡 첫 화면이에요", 2)) // 늦은 응답
+        s.cancel()
+        assertEquals(HighlightCommand.Keep, s.bubble("301", "다음", 9))
+    }
 }
