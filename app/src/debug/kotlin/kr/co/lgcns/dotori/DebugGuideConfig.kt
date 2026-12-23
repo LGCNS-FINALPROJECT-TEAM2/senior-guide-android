@@ -24,6 +24,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun connection() = current
 
     private val handler = Handler(Looper.getMainLooper())
+    private val speech = DebugGuideSpeech(this, handler)
     private var session: GuideSession? = null
     private var awaitingHome = false
     private var message by mutableStateOf("")
@@ -82,6 +83,18 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     private fun receive(action: GuideAction, frame: RailFrame?) {
         awaitingHome = false
+        if (action is GuideAction.Notify) {
+            openRail = false
+            val owner = session ?: return
+            message = action.messages.joinToString("\n")
+            speech.read(message) {
+                if (owner !== session || activeSource == null) return@read
+                // Never launch the app again or send the frame from before the user's answer.
+                awaitingHome = true
+                readCurrentHome()?.let(::onHomeReady)
+            }
+            return
+        }
         if (GuideResponseInterpreter.consentRevoked(action)) {
             closeGuide()
             android.widget.Toast.makeText(this, "외부 AI 동의가 철회되어 안내를 종료했습니다.", android.widget.Toast.LENGTH_SHORT).show()
@@ -149,6 +162,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     override fun closeGuide() {
+        speech.cancel()
         awaitingHome = false
         canRetry = false
         session?.guideEnd()

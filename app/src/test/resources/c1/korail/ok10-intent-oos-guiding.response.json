@@ -1,0 +1,23 @@
+{
+  "sessionId": "gs_8a1f",
+  "requestId": "6f0d2c1e-0020",
+  "utteranceId": "utt_0020",
+  "status": "GUIDE",
+  "goal": {
+    "package": "com.korail.talk",
+    "task": "book_ticket",
+    "slots": {
+      "departure": "서울",
+      "arrival": "대전",
+      "date": "2026-12-05",
+      "passengers": 2
+    }
+  },
+  "notices": [
+    {
+      "reason": "DEVICE_SETTING",
+      "text": "글자 크기는 폰 설정이라 제가 바꿔 드릴 수 없어요. 기차표는 계속 찾아볼게요"
+    }
+  ],
+  "say": "기차표는 계속 찾아볼게요"
+}

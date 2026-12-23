@@ -71,6 +71,70 @@ class GuideSessionTest {
         put("retryAfterMs", 300)
     }
 
+    private fun Sent.changed(arrival: String, session: String = "s") = reply("GUIDE") {
+        put("sessionId", session)
+        putJsonObject("goal") {
+            put("package", PrivacyGuard.RAIL)
+            put("task", "book_ticket")
+            putJsonObject("slots") { put("arrival", arrival) }
+        }
+        put("say", "이어서 안내할게요")
+    }
+
+    @Test fun waitAndDuplicateCallbacksCannotReplaceAcceptedGoal() {
+        open()
+        assertTrue(session.guideIntent("YES", GuideInput.BUTTON, supportedPackages))
+        val initial = sent.last()
+        initial.waiting()
+        tick!!()
+        val poll = sent.last()
+        initial.changed("잘못된 역")
+        assertNull(session.currentGoal)
+        poll.changed("부산")
+        poll.changed("대전")
+        assertTrue(errors.isEmpty())
+        assertEquals(1, results.count { it.first is GuideAction.Notify })
+        assertEquals("부산", session.currentGoal!!["slots"]!!.jsonObject["arrival"]!!.jsonPrimitive.content)
+        assertTrue(session.guideIntent("글자 크기", GuideInput.TEXT, supportedPackages))
+        sent.last().reply("GUIDE") {
+            putJsonArray("notices") { addJsonObject { put("reason", "DEVICE_SETTING"); put("text", "설정에서 바꿔 주세요") } }
+        }
+        assertEquals("부산", session.currentGoal!!["slots"]!!.jsonObject["arrival"]!!.jsonPrimitive.content)
+        session.guideEnd()
+        assertNull(session.currentGoal)
+    }
+
+    @Test fun intentResumeUsesOnlyTheNewFrameAndSameSession() {
+        open()
+        assertTrue(session.guideNext(frame, env))
+        val old = sent.last()
+        session.screenChanged()
+        assertTrue(session.guideIntent("NO", GuideInput.BUTTON, supportedPackages))
+        session.screenChanged()
+        sent.last().changed("대전")
+        val fresh = frame.copy(window = 9)
+        assertTrue(session.guideNext(fresh, env))
+        val next = sent.last()
+        assertEquals("s", next.body["sessionId"]!!.jsonPrimitive.content)
+        assertNotEquals(old.body["snapshotId"], next.body["snapshotId"])
+        assertFalse(next.body.toString().contains("대전"))
+        old.guide()
+        next.guide()
+        assertSame(fresh, results.single { it.first is GuideAction.Highlight }.second)
+    }
+
+    @Test fun mismatchedSessionAndClosedGuideCannotAdoptGoal() {
+        open()
+        assertTrue(session.guideIntent("YES", GuideInput.BUTTON, supportedPackages))
+        val request = sent.last()
+        request.changed("부산", "other")
+        assertEquals(1, errors.size)
+        session.guideEnd()
+        request.changed("부산")
+        assertNull(session.currentGoal)
+        assertTrue(results.none { it.first is GuideAction.Notify })
+    }
+
     private fun Sent.http(status: Int, body: String, retryAfter: String? = null) {
         val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
             .code(status).message("test").body(body.toResponseBody())

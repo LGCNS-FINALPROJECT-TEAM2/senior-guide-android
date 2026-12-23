@@ -64,13 +64,17 @@ internal class GuideSession(
 ) {
     private data class Pending(val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?)
     private var session: String? = null
+    // The server owns the session goal. Do not echo arbitrary response fields into a screen payload.
+    var currentGoal: JsonObject? = null
+        private set
     private var pending: Pending? = null
     private var call: Cancelable? = null
     private var busyRetry: (() -> Unit)? = null
     private var closed = false
     private val gate = GuideCloseGate()
     private val retry = WaitRetry(timer, { request ->
-        pending?.let { send(it, request.requestId, waiting = true) }
+        // Keep the utterance id but invalidate callbacks from every previous poll.
+        pending?.let { send(it.copy(), request.requestId, waiting = true) }
     }, object : RetryListener {
         override fun onWaiting(say: String?) = Unit
         override fun onResult(action: GuideAction) = finish(action)
@@ -94,6 +98,7 @@ internal class GuideSession(
 
     fun guideNext(frame: RailFrame, env: RailEnvironment): Boolean {
         if (closed || session == null || pending != null || env.versionName.isBlank() || env.versionCode <= 0) return false
+        if (currentGoal?.get("package")?.jsonPrimitive?.content?.let { it != PrivacyGuard.RAIL } == true) return false
         // Use the current window measured for this frame, not the maximum display size.
         val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return false
         if (!frame.valid(device.screenW, device.screenH)) return false
@@ -152,7 +157,10 @@ internal class GuideSession(
             if (session == null) session = returned
             when {
                 waiting -> retry.onResponse(reply)
-                reply.action is GuideAction.Wait -> retry.begin(item.kind, requireNotNull(session), item.key, reply.action)
+                reply.action is GuideAction.Wait -> {
+                    pending = item.copy()
+                    retry.begin(item.kind, requireNotNull(session), item.key, reply.action)
+                }
                 else -> finish(reply.action)
             }
         }
@@ -191,10 +199,17 @@ internal class GuideSession(
     private fun finish(action: GuideAction) {
         val frame = pending?.frame
         pending = null
+        if (action is GuideAction.Notify && action.goal != null) {
+            val previous = currentGoal
+            if (previous != null && (previous["package"] != action.goal["package"] ||
+                    previous["task"] != action.goal["task"])) return fail(null)
+            currentGoal = action.goal
+        }
         if (GuideResponseInterpreter.consentRevoked(action)) {
             // 서버가 이미 종료했다. UI의 닫기 콜백보다 먼저 후속 송신을 막는다.
             closed = true
             session = null
+            currentGoal = null
             retry.cancel()
             result(action, null)
             return
@@ -220,6 +235,7 @@ internal class GuideSession(
     fun guideEnd(completed: Boolean = false) {
         if (closed) return
         closed = true
+        currentGoal = null
         pending = null
         clearBusyRetry()
         retry.cancel()
