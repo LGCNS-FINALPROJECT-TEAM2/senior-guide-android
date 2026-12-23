@@ -62,7 +62,15 @@ internal class GuideSession(
     private val ended: (Boolean) -> Unit,
     private val retryAvailable: (Boolean) -> Unit,
 ) {
-    private data class Pending(val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?)
+    private data class Booking(
+        val target: Int, val question: C1Confirm? = null, val approved: Boolean = false,
+    )
+    private data class Pending(
+        val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
+        val booking: Booking? = null,
+    )
+    private var question: Pending? = null
+    private var expiry: Cancelable? = null
     private var session: String? = null
     private var pending: Pending? = null
     private var call: Cancelable? = null
@@ -70,7 +78,7 @@ internal class GuideSession(
     private var closed = false
     private val gate = GuideCloseGate()
     private val retry = WaitRetry(timer, { request ->
-        pending?.let { send(it, request.requestId, waiting = true) }
+        pending?.let { send(it.copy(), request.requestId, waiting = true) }
     }, object : RetryListener {
         override fun onWaiting(say: String?) = Unit
         override fun onResult(action: GuideAction) = finish(action)
@@ -81,6 +89,7 @@ internal class GuideSession(
 
     fun guideIntent(text: String, type: GuideInput, installed: Set<String>): Boolean {
         if (closed || pending != null || text.isBlank() || text.length > 500) return false
+        discardBooking()
         val fields = buildJsonObject {
             putJsonArray("installedApps") { supportedPackages.filter { it in installed }.forEach { add(it) } }
             putJsonObject("input") {
@@ -92,7 +101,38 @@ internal class GuideSession(
         return true
     }
 
-    fun guideNext(frame: RailFrame, env: RailEnvironment): Boolean {
+    fun guideNext(frame: RailFrame, env: RailEnvironment): Boolean =
+        question == null && next(frame, env, null)
+
+    // The caller must resolve the booking button before asking. Never infer it from home labels.
+    fun requestBooking(frame: RailFrame, env: RailEnvironment, target: Int): Boolean =
+        question == null && frame.buttons.keys.any { it.idx == target } &&
+            next(frame, env, Booking(target))
+
+    // Re-read through the tracker. An unchanged screen retains its original frame identity.
+    fun answerBooking(confirm: C1Confirm, approved: Boolean, env: RailEnvironment, read: () -> RailFrame?): Boolean {
+        val prompt = question ?: return false
+        val booking = prompt.booking ?: return false
+        if (booking.question !== confirm) return false
+        val frame = read()
+        if (question !== prompt) return false
+        question = null
+        if (frame != null && frame === prompt.frame && next(frame, env, booking.copy(approved = approved))) {
+            return true
+        }
+        discardBooking()
+        return false
+    }
+
+    // Editing the journey is local. Never encode EDIT as a server answer.
+    fun discardBooking() {
+        question = null
+        expiry?.cancel()
+        expiry = null
+        if (pending?.booking != null) cancelNext()
+    }
+
+    private fun next(frame: RailFrame, env: RailEnvironment, booking: Booking?): Boolean {
         if (closed || session == null || pending != null || !frame.valid(env.screenW, env.screenH) ||
             !env.fontScale.isFinite() || env.fontScale <= 0 || env.versionName.isBlank() || env.versionCode <= 0
         ) return false
@@ -108,8 +148,14 @@ internal class GuideSession(
                 put("screenH", env.screenH)
             }
             put("screen", PayloadValidator.screen(frame, PayloadValidator.Contract.BUTTONS_ONLY))
+            booking?.question?.let {
+                putJsonObject("confirmation") {
+                    put("confirmId", it.confirmId)
+                    put("answer", if (booking.approved) "YES" else "NO")
+                }
+            }
         }
-        send(Pending(RetryKind.NEXT, id(), fields, frame))
+        send(Pending(RetryKind.NEXT, id(), fields, frame, booking))
         return true
     }
 
@@ -134,7 +180,7 @@ internal class GuideSession(
             call = null
             val raw = response.getOrElse {
                 val error = (it as? HttpFailure)?.error
-                if (error?.serverBusy == true) {
+                if (error?.serverBusy == true && item.booking == null) {
                     return@receive offerRetry(item, requestId, waiting, error)
                 }
                 return@receive fail(error)
@@ -143,8 +189,33 @@ internal class GuideSession(
             if (reply.requestId != requestId || reply.key != item.key || reply.action is GuideAction.Reject)
                 return@receive fail(null)
             // The resolver also knows child ids, but this request advertised parents only.
-            val target = (reply.action as? GuideAction.Highlight)?.target
+            val action = reply.action
+            val booking = item.booking
+            val target = when (action) {
+                is GuideAction.ConfirmBeforeTap -> {
+                    if (booking == null || booking.question != null || action.confirm.kind != "BOOK" ||
+                        action.confirm.confirmId.isBlank() || action.confirm.say.isBlank() ||
+                        (action.confirm.expiresInMs ?: 1) <= 0) return@receive fail(null)
+                    action.target
+                }
+                is GuideAction.Highlight -> {
+                    if (booking != null) {
+                        if (!booking.approved || action.tapPolicy != TapPolicy.CONFIRM_THEN_GUIDE ||
+                            action.confirmedId != booking.question?.confirmId) return@receive fail(null)
+                    } else if (action.tapPolicy == TapPolicy.CONFIRM_THEN_GUIDE || action.confirmedId != null) {
+                        return@receive fail(null)
+                    }
+                    action.target
+                }
+                else -> {
+                    // Never replay an answer on WAIT or expose alternate targets through a choice.
+                    if (booking != null && action !is GuideAction.Stop && action !is GuideAction.Done &&
+                        !(action is GuideAction.Wait && booking.question == null)) return@receive fail(null)
+                    null
+                }
+            }
             if (target != null) {
+                if (booking != null && booking.target != target.idx) return@receive fail(null)
                 val control = item.frame?.buttons?.keys?.singleOrNull { it.idx == target.idx }
                 if (control == null || !target.text.isNullOrBlank() && target.text != control.label)
                     return@receive fail(null)
@@ -155,7 +226,10 @@ internal class GuideSession(
             if (session == null) session = returned
             when {
                 waiting -> retry.onResponse(reply)
-                reply.action is GuideAction.Wait -> retry.begin(item.kind, requireNotNull(session), item.key, reply.action)
+                reply.action is GuideAction.Wait -> {
+                    pending = item.copy()
+                    retry.begin(item.kind, requireNotNull(session), item.key, reply.action)
+                }
                 else -> finish(reply.action)
             }
         }
@@ -192,8 +266,22 @@ internal class GuideSession(
     }
 
     private fun finish(action: GuideAction) {
-        val frame = pending?.frame
+        val item = pending ?: return
+        val frame = item.frame
         pending = null
+        if (action is GuideAction.ConfirmBeforeTap) {
+            val booking = requireNotNull(item.booking)
+            question = item.copy(booking = booking.copy(question = action.confirm))
+            action.confirm.expiresInMs?.let { ms ->
+                expiry = timer.schedule(ms) {
+                    if (question?.booking?.question === action.confirm ||
+                        pending?.booking?.question === action.confirm) {
+                        discardBooking()
+                        failed(null)
+                    }
+                }
+            }
+        } else if (item.booking != null) discardBooking()
         if (GuideResponseInterpreter.consentRevoked(action)) {
             // 서버가 이미 종료했다. UI의 닫기 콜백보다 먼저 후속 송신을 막는다.
             closed = true
@@ -207,11 +295,17 @@ internal class GuideSession(
 
     private fun fail(error: GuideHttpError?) {
         pending = null
+        discardBooking()
         retry.cancel()
         failed(error)
     }
 
     fun screenChanged() {
+        discardBooking()
+        cancelNext()
+    }
+
+    private fun cancelNext() {
         if (pending?.kind != RetryKind.NEXT) return
         pending = null
         clearBusyRetry()
@@ -223,6 +317,7 @@ internal class GuideSession(
     fun guideEnd(completed: Boolean = false) {
         if (closed) return
         closed = true
+        discardBooking()
         pending = null
         clearBusyRetry()
         retry.cancel()

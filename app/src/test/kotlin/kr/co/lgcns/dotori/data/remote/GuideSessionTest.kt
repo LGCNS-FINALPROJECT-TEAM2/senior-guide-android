@@ -74,6 +74,141 @@ class GuideSessionTest {
         callback(runCatching { response.use { it.guideBody() } })
     }
 
+    // Use the existing synthetic target 4 to test transport only. It is not a booking mapping.
+    private fun prompt(): C1Confirm {
+        open()
+        assertTrue(session.requestBooking(frame, env, 4))
+        sent.last().reply("CONFIRM") {
+            putJsonObject("target") { put("idx", 4) }
+            putJsonObject("confirm") {
+                put("kind", "BOOK")
+                put("say", "가상 여정 정보")
+                put("confirmId", "c1")
+                put("expiresInMs", 5000)
+            }
+        }
+        return (results.last().first as GuideAction.ConfirmBeforeTap).confirm
+    }
+
+    private fun Sent.confirmed(extra: JsonObjectBuilder.() -> Unit = {}) = reply("GUIDE") {
+        putJsonObject("target") { put("idx", 4) }
+        put("tapPolicy", "CONFIRM_THEN_GUIDE")
+        put("confirmedId", "c1")
+        extra()
+    }
+
+    private fun noHighlight() = assertTrue(results.none { it.first is GuideAction.Highlight })
+
+    @Test fun bookingApprovalSendsOnlyDecisionAndFreshIdsAndReturnsOnce() {
+        val confirm = prompt()
+        val initial = sent.last().body
+        assertFalse("confirmation" in initial)
+        assertFalse(session.guideNext(frame, env))
+        assertTrue(session.answerBooking(confirm, true, env) { frame })
+        assertFalse(session.answerBooking(confirm, true, env) { frame })
+        val answer = sent.last().body
+        for (key in listOf("requestId", "snapshotId")) assertNotEquals(initial[key], answer[key])
+        assertEquals(initial["screen"], answer["screen"])
+        assertEquals(buildJsonObject { put("confirmId", "c1"); put("answer", "YES") }, answer["confirmation"])
+        assertFalse(answer.toString().contains(confirm.say))
+        noHighlight()
+        sent.last().confirmed()
+        sent.last().confirmed()
+        assertEquals(1, results.count { it.first is GuideAction.Highlight })
+        assertSame(frame, results.last().second)
+        assertNull(tick)
+    }
+
+    @Test fun rejectCannotBeConvertedToApproval() {
+        val confirm = prompt()
+        assertTrue(session.answerBooking(confirm, false, env) { frame })
+        assertEquals(JsonPrimitive("NO"), sent.last().body["confirmation"]!!.jsonObject["answer"])
+        sent.last().confirmed()
+        noHighlight()
+    }
+
+    @Test fun editOrReplacedFrameCannotSendOldAnswer() {
+        val old = prompt()
+        session.discardBooking()
+        assertFalse(session.answerBooking(old, true, env) { frame })
+        val fresh = prompt()
+        val count = sent.size
+        assertFalse(session.answerBooking(old, true, env) { frame })
+        assertFalse(session.answerBooking(fresh, true, env) { frame.copy() })
+        assertFalse(session.answerBooking(fresh, true, env) { frame })
+        assertEquals(count, sent.size)
+        noHighlight()
+    }
+
+    @Test fun screenChangeEndOrExpiryCancelsApproval() {
+        for (cancel in listOf<() -> Unit>({ session.screenChanged() }, { tick!!() }, { session.guideEnd() })) {
+            val confirm = prompt()
+            assertTrue(session.answerBooking(confirm, true, env) { frame })
+            val request = sent.last()
+            cancel()
+            assertTrue(request.cancelled)
+            request.confirmed()
+            noHighlight()
+        }
+    }
+
+    @Test fun unapprovedGuideAndUnknownTargetAreBlocked() {
+        open()
+        assertFalse(session.requestBooking(frame, env, 99))
+        assertTrue(session.requestBooking(frame, env, 4))
+        sent.last().guide()
+        assertTrue(session.guideNext(frame, env))
+        sent.last().confirmed()
+        assertTrue(session.requestBooking(frame, env, 4))
+        sent.last().confirmed()
+        assertEquals(3, errors.size)
+        noHighlight()
+    }
+
+    @Test fun wrongIdsPolicyTargetOrSessionNeverHighlight() {
+        val changes = listOf<JsonObjectBuilder.() -> Unit>(
+            { put("confirmedId", "other") }, { put("tapPolicy", "GUIDE") },
+            { put("requestId", "old") }, { put("snapshotId", "old") }, { put("sessionId", "old") },
+            { putJsonObject("target") { put("idx", 3) } },
+            { putJsonObject("target") { put("idx", 4); put("text", "다른 버튼") } },
+        )
+        for (change in changes) {
+            val confirm = prompt()
+            assertTrue(session.answerBooking(confirm, true, env) { frame })
+            sent.last().confirmed(change)
+        }
+        assertEquals(changes.size, errors.size)
+        noHighlight()
+    }
+
+    @Test fun waitingOrBusyCannotReplayAnswer() {
+        val confirm = prompt()
+        assertTrue(session.answerBooking(confirm, true, env) { frame })
+        sent.last().waiting()
+        assertNull(tick)
+        val next = prompt()
+        assertTrue(session.answerBooking(next, true, env) { frame })
+        sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", "4")
+        assertTrue(errors.last()!!.serverBusy)
+        assertFalse(session.retryBusy())
+        assertNull(tick)
+        noHighlight()
+    }
+
+    @Test fun expiredOrChangedQuestionCannotBeAnswered() {
+        val expired = prompt()
+        tick!!()
+        assertFalse(session.answerBooking(expired, true, env) { frame })
+        val changed = prompt()
+        val count = sent.size
+        assertFalse(session.answerBooking(changed, true, env) {
+            session.screenChanged()
+            frame
+        })
+        assertEquals(count, sent.size)
+        noHighlight()
+    }
+
     @Test fun revokedIntentClosesLocallyWithoutEndOrFurtherRequests() {
         session.guideIntent("예매", GuideInput.TEXT, supportedPackages)
         sent.single().reply("STOP") { put("reason", "NO_AI_CONSENT") }
