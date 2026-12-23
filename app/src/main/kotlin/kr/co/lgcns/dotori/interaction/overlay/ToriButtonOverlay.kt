@@ -1,0 +1,114 @@
+package kr.co.lgcns.dotori.interaction.overlay
+
+import android.content.Context
+import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.WindowManager
+
+/**
+ * 201 토리 버튼 창. 접근성 서비스가 다른 앱 위에 하나만 띄운다.
+ *
+ * - 창 크기는 버튼 크기(60dp)와 같고 FLAG_NOT_TOUCH_MODAL이라, 버튼 밖 터치는 대상 앱으로 그대로 간다.
+ * - FLAG_NOT_FOCUSABLE이라 키보드 입력과 뒤로 가기를 가져가지 않는다.
+ * - [show]를 두 번 불러도 창은 하나다([SingleOverlay]). [hide] 뒤에는 남는 창이 없다.
+ *
+ * - 창 추가가 실패해도(서비스 연결 직후 BadTokenException 등) 앱을 끄지 않는다. [hide] 전까지
+ *   [RETRY_DELAY_MS] 간격으로 [MAX_RETRIES]번까지 다시 띄워 본다.
+ *
+ * [context]는 TYPE_ACCESSIBILITY_OVERLAY를 띄울 수 있는 접근성 서비스여야 한다.
+ */
+internal class ToriButtonOverlay(
+    private val context: Context,
+    private val onTap: () -> Unit,
+) {
+    private val wm: WindowManager = context.getSystemService(WindowManager::class.java)
+    private val density: Float get() = context.resources.displayMetrics.density
+
+    private val params = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        title = "DotoriToriButton"
+    }
+
+    private var origin = ToriSpot(0, 0)
+
+    private val single = SingleOverlay<ToriButtonView>(
+        add = { wm.addView(it, params) },
+        remove = { wm.removeViewImmediate(it) },
+    )
+
+    val isShowing: Boolean get() = single.isShowing
+
+    private val main = Handler(Looper.getMainLooper())
+    private val retry = Runnable { attempt() }
+    private val retries = OverlayRetry(MAX_RETRIES)
+
+    /** 버튼을 띄운다. 바로 실패하면 false를 돌려주고 뒤에서 다시 시도한다. */
+    fun show(): Boolean {
+        retries.start()
+        return attempt()
+    }
+
+    fun hide(): Boolean {
+        retries.stop()
+        main.removeCallbacks(retry)
+        return single.hide()
+    }
+
+    private fun attempt(): Boolean {
+        if (!retries.wanted) return false
+        val shown = single.show(::create)
+        if (single.lastFailure != null && retries.next()) {
+            main.postDelayed(retry, RETRY_DELAY_MS)
+        }
+        return shown
+    }
+
+    private fun create(): ToriButtonView {
+        val bounds = wm.currentWindowMetrics.bounds
+        val size = ToriButtonPlacement.sizePx(density)
+        val spot = ToriButtonPlacement.start(bounds.width(), bounds.height(), density)
+        params.width = size
+        params.height = size
+        params.x = spot.x
+        params.y = spot.y
+        return ToriButtonView(
+            context = context,
+            onTap = onTap,
+            onGrab = { origin = ToriSpot(params.x, params.y) },
+            onMove = { dx, dy -> place(origin.x + dx, origin.y + dy, settle = false) },
+            onDrop = { place(params.x, params.y, settle = true) },
+        )
+    }
+
+    private fun place(x: Int, y: Int, settle: Boolean) {
+        val view = single.current ?: return
+        val bounds = wm.currentWindowMetrics.bounds
+        val spot = if (settle) {
+            ToriButtonPlacement.settle(x, y, bounds.width(), bounds.height(), density)
+        } else {
+            ToriButtonPlacement.follow(x, y, bounds.width(), bounds.height(), density)
+        }
+        params.x = spot.x
+        params.y = spot.y
+        try {
+            wm.updateViewLayout(view, params)
+        } catch (_: IllegalArgumentException) {
+            // 끄는 중에 창이 먼저 사라진 경우. 다음 표시 때 새 자리로 띄운다.
+        }
+    }
+
+    companion object {
+        const val MAX_RETRIES = 3
+        const val RETRY_DELAY_MS = 500L
+    }
+}
