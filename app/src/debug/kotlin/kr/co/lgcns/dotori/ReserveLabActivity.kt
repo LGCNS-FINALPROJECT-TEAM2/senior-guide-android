@@ -42,10 +42,11 @@ class ReserveLabActivity : ComponentActivity() {
                 var log by remember { mutableStateOf("준비됨 · 위 버튼으로 313을 띄우세요") }
                 var approveCount by remember { mutableIntStateOf(0) }
                 var editCount by remember { mutableIntStateOf(0) }
+                var nextId by remember { mutableIntStateOf(0) }
                 val flow = remember {
-                    ReserveConfirmFlow { choice ->
-                        if (choice == ReserveChoice.APPROVE) approveCount++ else editCount++
-                        log = "전달: $choice"
+                    ReserveConfirmFlow { confirmId, choice ->
+                        if (choice == ReserveChoice.EDIT) editCount++ else approveCount++
+                        log = "전달: onChoice($confirmId, $choice)"
                     }
                 }
                 var card by remember { mutableStateOf<ReserveCard?>(null) }
@@ -54,16 +55,16 @@ class ReserveLabActivity : ComponentActivity() {
                 fun open(next: ReserveCard) {
                     card = next
                     shown++
-                    log = "313 표시: ${next::class.simpleName}"
+                    log = "313 표시: ${next::class.simpleName} (${flow.confirmId ?: "번호 없음"})"
                 }
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { open(flow.show(full)) }) { Text("여정 다 읽음") }
-                            OutlinedButton(onClick = { open(flow.show(full.copy(seat = null))) }) { Text("자리 못 읽음") }
-                            OutlinedButton(onClick = { open(flow.show(ReserveJourney())) }) { Text("못 읽음") }
+                            OutlinedButton(onClick = { open(flow.show(full, "c-${++nextId}")) }) { Text("여정 다 읽음") }
+                            OutlinedButton(onClick = { open(flow.show(full.copy(seat = null), "c-${++nextId}")) }) { Text("자리 못 읽음") }
+                            OutlinedButton(onClick = { open(flow.show(ReserveJourney(), "c-${++nextId}")) }) { Text("못 읽음") }
                             OutlinedButton(onClick = { open(flow.checking()) }) { Text("확인 중") }
-                            OutlinedButton(onClick = { open(flow.show(full.copy(date = "12월 25일(금) 10:00"))) }) { Text("날짜 바꿈") }
+                            OutlinedButton(onClick = { open(flow.show(full.copy(date = "12월 25일(금) 10:00"), "c-${++nextId}")) }) { Text("날짜 바꿈") }
                             OutlinedButton(onClick = {
                                 flow.close()
                                 card = null

@@ -7,7 +7,11 @@ import org.junit.Test
 
 class ReserveConfirmFlowTest {
     private val delivered = mutableListOf<ReserveChoice>()
-    private val flow = ReserveConfirmFlow { delivered += it }
+    private val ids = mutableListOf<String?>()
+    private val flow = ReserveConfirmFlow { id, choice ->
+        ids += id
+        delivered += choice
+    }
     private val full = ReserveJourney("서울 → 대전", "12월 24일(목) 09:00", "5호차 12A")
 
     @Test fun fullJourneyShowsTheDefaultCard() {
@@ -47,10 +51,19 @@ class ReserveConfirmFlowTest {
         assertFalse(flow.isApproved)
     }
 
-    @Test fun unreadableCardDeliversTheSameTwoChoices() {
+    @Test fun unreadableCardSendsCheckedForTheApproveButton() {
         flow.show(ReserveJourney())
         assertTrue(flow.approve()) // 「확인했어요」
-        assertEquals(listOf(ReserveChoice.APPROVE), delivered)
+        assertEquals(listOf(ReserveChoice.CHECKED), delivered)
+        assertTrue(flow.isApproved)
+    }
+
+    @Test fun theConfirmIdGoesBackWithTheChoice() {
+        flow.show(full, confirmId = "c-1")
+        flow.edit()
+        flow.show(full, confirmId = "c-2")
+        flow.approve()
+        assertEquals(listOf("c-1", "c-2"), ids)
     }
 
     @Test fun nothingIsDeliveredWhileChecking() {
