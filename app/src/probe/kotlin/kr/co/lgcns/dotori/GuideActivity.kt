@@ -92,7 +92,6 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
     var closeGate by remember { mutableStateOf(GuideCloseGate()) }
     var interrupted by remember { mutableStateOf(false) }
     var mockPair by remember(demo) { mutableStateOf(false) }
-    fun installed() = context.packageManager.getLaunchIntentForPackage(RAIL) != null
     fun newGuide() {
         closeGate = GuideCloseGate()
         diagnostics = ProbeDiagnostics()
@@ -109,6 +108,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
             else -> null
         }
     }
+    fun installedApps() = installedGuideApps { context.packageManager.getLaunchIntentForPackage(it) != null }
     fun startRequest(task: Job) {
         // Continuing an existing session (including end) is not a second start.
         if (sid.isNotEmpty()) {
@@ -254,7 +254,10 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                 Text(if (mockPair) "실제 설치 조건 보기" else "07 · 모의 두 앱 후보 보기")
             }
         }
-        Text(candidateSummary(demo && mockPair, installed()))
+        val lastApps = diagnostics.lastApps
+        Text(remember(demo, mockPair, diagnostics, lastApps) {
+            candidateSummary(demo && mockPair, lastApps, ::installedApps)
+        })
         if (info.isNotBlank()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
@@ -271,7 +274,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
         if (!direct && !busy && (unlocked || reply.status == "ASK")) {
             if (reply.options.isNotEmpty()) {
                 reply.options.forEach { choice ->
-                    FilledTonalButton(onClick = { send("intent") { intent(sid, choice, true) } }, Modifier.fillMaxWidth()) {
+                    FilledTonalButton(onClick = { send("intent") { intent(sid, choice, true, installed = installedApps()) } }, Modifier.fillMaxWidth()) {
                         Text(when (choice) { "YES" -> "네"; "NO" -> "아니요"; else -> choice })
                     }
                 }
@@ -310,7 +313,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                 }
                 Button(onClick = {
                     if (!demo) save(base.trim())
-                    send("intent") { intent(sid, input.trim(), voice = fromVoice, railInstalled = installed()) }
+                    send("intent") { intent(sid, input.trim(), voice = fromVoice, installed = installedApps()) }
                 }, enabled = ready && !voice.listening && input.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                     Text("발화 전송 · intent")
                 }
