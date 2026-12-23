@@ -9,6 +9,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import kr.co.lgcns.dotori.perception.resolver.ButtonHit
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
@@ -97,13 +98,14 @@ internal fun RailTargets.homeFrame(): RailFrame? {
     val children = mutableMapOf<RailControl, List<Int>>()
     val buttons = mutableMapOf<RailControl, List<Int>>()
     for ((control, group) in visible.groupBy { it.control }) {
-        val first = group.first()
-        if (!viewport.contains(first.bounds) || group.any { it.owner != first.owner || it.bounds != first.bounds })
-            return null
-        val labels = group.mapNotNull { it.child }.distinct()
-        if (labels.size > 1) return null
-        labels.singleOrNull()?.let { children[control] = it.pixels() }
-        buttons[control] = first.bounds.pixels()
+        // Apply the same owner and occlusion checks before sending and drawing.
+        // RailFrame.valid rejects a frame that lost a mandatory home control.
+        when (val position = resolve(control, window)) {
+            Position.Hold.COVERED, Position.Hold.CLIPPED, is Position.Direction -> continue
+            is Position.Highlight -> buttons[control] = position.bounds.pixels()
+            else -> return null
+        }
+        group.firstNotNullOfOrNull { it.child }?.let { children[control] = it.pixels() }
     }
     return RailFrame(window, buttons, children).takeIf { it.valid(viewport.right, viewport.bottom) }
 }

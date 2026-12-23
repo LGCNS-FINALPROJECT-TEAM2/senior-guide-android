@@ -37,6 +37,16 @@ class GuideRuntimeTest {
         assertNull(GuideTransport.Connection.create("https://example.org", "invalid"))
     }
 
+    @Test fun configuredTransportBlocksRawScreenButStillAllowsEnd() {
+        val config = requireNotNull(GuideTransport.Connection.create("https://example.org", "a.b.c"))
+        val transport = GuideTransport { config }
+        val raw = "{}".toRequestBody()
+        assertNull(transport.newCall("next", raw))
+        val end = requireNotNull(transport.newCall("end", raw))
+        assertEquals("/v1/guide/end", end.request().url.encodedPath)
+        assertFalse(end.isExecuted())
+    }
+
     @Test fun transportOnlyPreparesAllowedCallsWithoutSending() {
         val config = GuideTransport.Connection.create("https://example.org", "a.b.c")
         val transport = GuideTransport { config }
