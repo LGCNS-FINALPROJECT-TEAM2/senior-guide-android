@@ -27,10 +27,13 @@ import kr.co.lgcns.dotori.ui.design.DotoriTokens
  * 접근성 서비스와의 연결은 충돌 정리 뒤 석주님이 한다(12/23 안내). 지금은 [apply]만 열어 둔다.
  *
  * @param context 접근성 서비스(TYPE_ACCESSIBILITY_OVERLAY를 쓰려면 서비스 Context여야 한다).
+ * @param onArea 강조가 차지한 곳(테두리 바깥 끝, 말풍선. 화면 기준 px)이 바뀔 때마다 부른다. 지우면 빈 목록.
+ *   토리 버튼 창의 [ToriButtonOverlay.avoid]에 이으면 겹칠 때 토리 버튼이 비켜 준다.
  */
 class HighlightOverlay(
     private val context: Context,
     private val windowManager: WindowManager,
+    private val onArea: (List<Box>) -> Unit = {},
 ) {
     private val overlay = SingleOverlay<HighlightView>(
         add = { windowManager.addView(it, params()) },
@@ -54,12 +57,12 @@ class HighlightOverlay(
     ): Boolean = when (command) {
         is HighlightCommand.Show -> {
             overlay.hide()
-            val shown = overlay.show { HighlightView(context, command.target, command.message, neighbors, keepClear) }
-            if (shown) onShown(command)
+            val shown = overlay.show { HighlightView(context, command.target, command.message, neighbors, keepClear, onArea) }
+            if (shown) onShown(command) else onArea(emptyList())
             shown
         }
         is HighlightCommand.Hide -> {
-            overlay.hide()
+            hide()
             false
         }
         HighlightCommand.Keep -> false
@@ -67,6 +70,7 @@ class HighlightOverlay(
 
     fun hide() {
         overlay.hide()
+        onArea(emptyList())
     }
 
     private fun params() = WindowManager.LayoutParams(
@@ -91,7 +95,17 @@ internal class HighlightView(
     private val message: String,
     private val neighbors: List<Box>,
     private val keepClear: List<Box>,
+    private val onArea: (List<Box>) -> Unit = {},
 ) : View(context) {
+    private var lastArea: List<Box>? = null
+
+    /** 그린 곳을 화면 기준으로 알린다. 같은 값이면 다시 부르지 않는다. */
+    private fun report(area: List<Box>) {
+        if (area == lastArea) return
+        lastArea = area
+        onArea(area)
+    }
+
     private val dp = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val type = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -129,7 +143,8 @@ internal class HighlightView(
         paint.strokeWidth = shape.strokeWidth
         canvas.drawRoundRect(shape.stroke.toRectF(), corner, corner, paint)
 
-        if (message.isBlank()) return
+        val drawn = if (side == HighlightSide.INSIDE) target else HighlightFit.outsideReach(target, dp)
+        if (message.isBlank()) return report(listOf(drawn))
         // 말풍선: 테두리 바깥에, 비켜야 할 곳을 덮지 않는 쪽으로(BubblePlacement).
         val pad = BUBBLE_PADDING_DP * dp
         val margin = DotoriTokens.OVERLAY_SCREEN_MARGIN_DP * dp
@@ -184,6 +199,7 @@ internal class HighlightView(
         canvas.translate(box.left + pad, box.top + pad)
         layout.draw(canvas)
         canvas.restore()
+        report(listOf(drawn, Box(box.left - dx, box.top - dy, box.right - dx, box.bottom - dy)))
     }
 
     private fun Box.toRectF() = RectF(left, top, right, bottom)

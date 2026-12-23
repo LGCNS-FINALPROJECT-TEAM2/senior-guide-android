@@ -18,6 +18,10 @@ import kr.co.lgcns.dotori.guide.highlight.HighlightCommand
 import kr.co.lgcns.dotori.guide.highlight.HighlightSession
 import kr.co.lgcns.dotori.interaction.overlay.Box
 import kr.co.lgcns.dotori.interaction.overlay.HighlightView
+import kr.co.lgcns.dotori.interaction.overlay.ToriAvoidance
+import kr.co.lgcns.dotori.interaction.overlay.ToriButtonPlacement
+import kr.co.lgcns.dotori.interaction.overlay.ToriMove
+import kr.co.lgcns.dotori.interaction.overlay.ToriSpot
 
 /**
  * debug 빌드 전용 「강조 시험」 화면(3.4.1.3). 접근성 서비스 연결 전에 강조 · 말풍선 모양과 순서를 눈으로 확인한다.
@@ -25,6 +29,7 @@ import kr.co.lgcns.dotori.interaction.overlay.HighlightView
  * 코레일+ 화면을 흉내 낸 회색 칸(출발 · 도착, 가는날 줄, 역 목록, 열차 목록, 토리 버튼 자리) 위에
  * main의 [HighlightView]를 그대로 얹어 그린다. 버튼으로 [HighlightSession]에 302 → 305 → 303, 스크롤 시작 · 멈춤,
  * 예상 밖 화면, WAIT, 취소를 보내고, 아래 기록 줄에 받은 명령과 「읽음」 횟수를 남긴다(실제 음성은 내지 않는다).
+ * 가짜 토리 버튼은 main의 [ToriAvoidance]로 강조를 비켜 준다(위 → 왼쪽 끝 → 아래 → 숨김, 풀리면 원래 자리).
  * 좌표는 석주님 12/22 실측(1080 × 2340, 출발 [101, 496, 472, 631])을 기준으로 화면 크기에 맞춰 줄인 시험값이다.
  */
 class HighlightLabActivity : Activity() {
@@ -47,6 +52,9 @@ class HighlightLabActivity : Activity() {
         root.addView(stage, LinearLayout.LayoutParams(MATCH, 0, 1f))
         log = TextView(this).apply {
             textSize = 14f
+            // 줄 수를 고정한다. 기록이 늘어 칸 높이가 바뀌면 가짜 화면 크기가 달라져 강조 위치가 어긋난다.
+            setLines(LOG_LINES)
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(24, 12, 24, 12)
             setBackgroundColor(Color.rgb(0xF2, 0xEE, 0xE3))
         }
@@ -120,6 +128,7 @@ class HighlightLabActivity : Activity() {
                     neighbors = neighbors.map { mock.toScreen(it) },
                     // 시험 화면에는 역 목록과 열차 목록이 한 화면에 같이 있어, 강조 대상 말고 모든 칸을 피하게 한다.
                     keepClear = mock.allCells().filter { mock.toScreen(it) != command.target }.map { mock.toScreen(it) },
+                    onArea = ::avoidTori,
                 )
                 stage.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
                 highlight = view
@@ -139,6 +148,19 @@ class HighlightLabActivity : Activity() {
     private fun clearHighlight() {
         highlight?.let { stage.removeView(it) }
         highlight = null
+        avoidTori(emptyList())
+    }
+
+    /** 가짜 토리 버튼을 강조가 차지한 곳([area], 화면 px)에서 비켜 준다. 자리만 옮기고 읽지 않는다. */
+    private fun avoidTori(area: List<Box>) {
+        val home = mock.toScreen(mock.tori)
+        val screen = resources.displayMetrics
+        val next = ToriAvoidance.decide(ToriSpot(home.left.toInt(), home.top.toInt()), screen.widthPixels, screen.heightPixels, screen.density, area)
+        if (next == mock.toriMove) return
+        mock.toriMove = next
+        mock.invalidate()
+        val line = if (next is ToriMove.Aside) "${next.way} 쪽으로 비킴" else if (next == ToriMove.Hidden) "잠시 숨김" else "원래 자리"
+        log.text = log.text.toString().substringBefore("\n토리 버튼 →") + "\n토리 버튼 → $line"
     }
 
     @SuppressLint("SetTextI18n")
@@ -161,6 +183,7 @@ class HighlightLabActivity : Activity() {
     private companion object {
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+        const val LOG_LINES = 4
     }
 }
 
@@ -179,6 +202,7 @@ private class MockScreen(context: Context) : View(context) {
     private val trains = listOf("KTX 101 · 09:00", "KTX 103 · 09:30", "KTX 105 · 10:00")
     val tori = Box(912f, 1600f, 1077f, 1765f)
     var scrolled = false
+    var toriMove: ToriMove = ToriMove.Home
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x33, 0x33, 0x33) }
 
@@ -227,11 +251,25 @@ private class MockScreen(context: Context) : View(context) {
         cell(dateRow, "가는날 12월 24일(목) · 어른 1명", Color.rgb(0xD8, 0xE8, 0xDF))
         stations.forEachIndexed { i, name -> cell(station(i, scrolled), name, gray) }
         trains.forEachIndexed { i, name -> cell(trainBox(i, scrolled), name, gray) }
-        val t = tori.local()
-        paint.color = Color.rgb(0x1F, 0x5A, 0x45)
-        canvas.drawCircle((t.left + t.right) / 2, (t.top + t.bottom) / 2, (t.right - t.left) / 2, paint)
-        text.textSize = 28f * scale
-        canvas.drawText("토리", t.left + 40f * scale, (t.top + t.bottom) / 2 + 10f * scale, text.apply { color = Color.WHITE })
-        text.color = Color.rgb(0x33, 0x33, 0x33)
+        val move = toriMove
+        if (move != ToriMove.Hidden) {
+            // 비켜 간 자리는 화면 기준 px라 이 칸 기준으로 바꾸고, 크기는 실제 토리 버튼(60dp)으로 그린다.
+            val origin = IntArray(2)
+            getLocationOnScreen(origin)
+            val size = ToriButtonPlacement.sizePx(resources.displayMetrics.density).toFloat()
+            val t = if (move is ToriMove.Aside) {
+                Box(move.spot.x - origin[0].toFloat(), move.spot.y - origin[1].toFloat(), move.spot.x - origin[0] + size, move.spot.y - origin[1] + size)
+            } else {
+                val l = tori.local()
+                Box(l.left, l.top, l.left + size, l.top + size)
+            }
+            paint.color = Color.rgb(0x1F, 0x5A, 0x45)
+            canvas.drawCircle((t.left + t.right) / 2, (t.top + t.bottom) / 2, (t.right - t.left) / 2, paint)
+            text.textSize = 28f * scale
+            text.color = Color.WHITE
+            val label = "토리"
+            canvas.drawText(label, (t.left + t.right) / 2 - text.measureText(label) / 2, (t.top + t.bottom) / 2 + 10f * scale, text)
+            text.color = Color.rgb(0x33, 0x33, 0x33)
+        }
     }
 }
