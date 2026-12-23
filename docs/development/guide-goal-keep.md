@@ -2,7 +2,7 @@
 
 되묻기에 답하거나 조건을 고친 뒤에도 같은 세션에서 기존 목표와 고치지 않은 조건이 유지되는지 판정합니다. 앱은 목표를 새로 만들지 않고 서버 intent 응답의 `goal`만 비교합니다. 기준 계약은 C1 0.11.0입니다.
 
-코드: `guide/session/GoalKeeper.kt` · `guide/state/GoalConversation.kt` · 시험: `GoalKeeperTest` 18개 · `GoalConversationTest` 4개 · `GoalReplayTest` 9개
+코드: `guide/session/GoalKeeper.kt` · `guide/state/GoalConversation.kt` · 시험: `GoalKeeperTest` 18개 · `GoalConversationTest` 9개 · `GoalReplayTest` 9개
 
 ## 판정 방법
 
@@ -91,7 +91,7 @@ OPEN_APP의 `app.package`가 확인한 목표 앱(`goal.package`)과 다르면 B
 |---|---|
 | KEPT · CHANGED | 되묻기(Question) · 단순 확인(Confirm) · 앱 열기(OpenApp) 중 하나를 보여 줌 |
 | BROKEN | Hold. 다음 확인 단계로 넘기지 않고 이전 목표를 유지 |
-| UNVERIFIED | 첫 응답이면 질문을 그대로 보여 줌, 이미 목표가 있으면 Hold |
+| UNVERIFIED | 첫 응답이거나 되묻기(QUESTION)면 질문을 그대로 보여 주고 목표는 바꾸지 않음. 이미 목표가 있는데 확인(CONFIRM) · 앱 열기면 Hold |
 | WAITING | Wait. 같은 발화 번호로 다시 묻기 |
 | DUPLICATE · REJECTED | Ignore. 아무것도 하지 않음 |
 
@@ -109,6 +109,8 @@ OPEN_APP의 `app.package`가 확인한 목표 앱(`goal.package`)과 다르면 B
 | 다른 세션 | 08 뒤 다른 세션 응답 | Ignore, 목표 그대로 |
 | 취소 | 확인 질문에 「그만할래」 → DONE + USER_CANCELLED | PassOn(Done). 종료, 이전 질문에 답하지 않음 |
 | 확인 거절 | 확인 질문에 「아니요」 → STOP + USER_DECLINED | PassOn(Stop). 진행만 멈추고 세션 · 목표 유지 |
+| 거절 뒤 수정 질문 | 확인 질문에 「아니요」 → goal 없는 「어떻게 바꿀까요?」 → 부산으로 | 새 질문을 보이고 답 1건만 같은 세션으로 보냄. 목표는 그대로, 다음 goal에서 도착만 바뀜(CHANGED) |
+| 거절 뒤 보호 | 같은 흐름에서 다음 goal의 앱이 바뀜, goal 없는 확인 · 앱 열기 · 모르는 질문 종류, 다른 세션 질문 | 앱 변경은 Hold(BROKEN), goal 없는 확인 · 앱 열기 · 모르는 질문 종류는 Hold(UNVERIFIED), 다른 세션은 Ignore |
 | 앱 불일치 | 코레일톡 확인 뒤 OPEN_APP의 app.package가 다른 앱 | Hold(BROKEN). 앱 열기 보류 |
 
 늦게 도착한 응답(현재 기다리는 발화 번호와 다른 응답)은 호출부가 `receive()` 전에 버리는지 석주님이 서버 연결 때 확인합니다. 같은 발화 번호의 WAIT 재시도는 허용합니다.
@@ -143,6 +145,7 @@ OPEN_APP의 `app.package`가 확인한 목표 앱(`goal.package`)과 다르면 B
 - 실서버 07 · 09-A 재시험: 관련 파트 수정과 서버 배포 뒤
 - 실서버 응답 원문의 goal 모양 대조: 이 판정기는 C1 0.11.0의 `{package, task, slots}` 모양을 가정합니다
 - 같은 응답을 반복해도 후보 선택이 한 번만 전송되는지: 응답 쪽 중복은 DUPLICATE로 막고, 앱 상태는 질문 하나에 첫 답만 내보내는 것을 모의로 확인했습니다. 화면 버튼의 한 번 전송은 3.2.1.2(선아님)에서 확인합니다
+- 거절 뒤 앱 자체를 바꾸는 답: goal 없는 수정 질문 뒤에는 조건만 바뀔 수 있다고 보고, 앱이 바뀐 goal은 Hold(BROKEN)로 둡니다. 다른 앱으로 바꾸려는 경우를 어떻게 이어 갈지는 3.5.4.3에서 정합니다
 - Hold 뒤 이어 가는 방법: 이전 질문을 다시 보일지 새로 말하게 할지는 정하지 않았습니다. 3.5.4.3에서 정합니다
 - 일반 앱 화면의 답변 입력과 `GoalConversation` 연결: 선아님 3.2.1.2 병합 뒤
 - 일반 앱 실서버 재생: 석주님 일반 Debug 앱 실서버 연결 뒤. 추가 조합은 3.5.4.3에서 확인합니다

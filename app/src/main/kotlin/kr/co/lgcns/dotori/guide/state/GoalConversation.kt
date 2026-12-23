@@ -113,12 +113,20 @@ class GoalConversation {
             is GuideAction.Done, is GuideAction.Stop -> GoalStep.PassOn(action)
             else -> when (j.verdict) {
                 // 첫 응답에 goal이 없으면 비교할 목표도 없다. 질문은 그대로 보여 준다(07 빈 목표).
-                GoalVerdict.UNVERIFIED -> if (keeper.goal == null) forward(r) else GoalStep.Hold(j.verdict, keeper.goal)
+                // 목표가 있어도 goal 없는 되묻기(QUESTION)는 보여 준다. 확인에 「아니요」 뒤 「어떻게 바꿀까요?」가 이 경우다.
+                // 묻기만 하고 목표는 바꾸지 않으며, 그 답 뒤의 goal은 지금 목표와 다시 비교한다(#38 리뷰).
+                // goal 없는 확인(CONFIRM) · 앱 열기는 근거 없이 다음 단계로 가므로 그대로 Hold다.
+                GoalVerdict.UNVERIFIED ->
+                    if (keeper.goal == null || isQuestion(r)) forward(r) else GoalStep.Hold(j.verdict, keeper.goal)
                 GoalVerdict.BROKEN -> GoalStep.Hold(j.verdict, keeper.goal)
                 else -> forward(r)
             }
         }
     }
+
+    /** QUESTION이라고 분명히 적힌 되묻기만. 모르는 ask.type은 질문으로 치지 않는다. */
+    private fun isQuestion(r: C1IntentResponse): Boolean =
+        (GuideResponseInterpreter.intent(r) as? GuideAction.Ask)?.ask?.type == QUESTION
 
     private fun forward(r: C1IntentResponse): GoalStep = when (val action = GuideResponseInterpreter.intent(r)) {
         is GuideAction.Ask -> if (action.ask.type == CONFIRM) {
@@ -132,5 +140,6 @@ class GoalConversation {
 
     private companion object {
         const val CONFIRM = "CONFIRM"
+        const val QUESTION = "QUESTION"
     }
 }

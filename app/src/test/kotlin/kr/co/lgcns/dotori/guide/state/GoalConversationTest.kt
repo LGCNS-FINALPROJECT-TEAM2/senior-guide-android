@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * #38 리뷰 반영: 취소 · 중단 응답 전달, 확인한 앱과 열 앱의 일치.
+ * #38 리뷰 반영: 취소 · 중단 응답 전달, 확인한 앱과 열 앱의 일치, 확인 거절 뒤 수정 질문.
  * 응답은 앱 파트가 C1 0.11.0 모양을 따라 만든 [모의] 값이고 실제 서버 응답이 아니다.
  */
 class GoalConversationTest {
@@ -65,6 +65,97 @@ class GoalConversationTest {
         val next = chat.receive(intent("utt-3", extra = confirm))
         assertTrue(next is GoalStep.Confirm)
         assertEquals("gs_mock", chat.answer("네")?.sessionId)
+    }
+
+    // ---------- 확인 거절 뒤 수정 질문 ----------
+
+    private val fixQuestion = ""","ask":{"type":"QUESTION","text":"어떻게 바꿀까요?","options":[]}"""
+
+    private fun railWith(arrival: String, pkg: String = "com.korail.talk") =
+        """{"package":"$pkg","task":"book_ticket","slots":{"departure":"서울","arrival":"$arrival","date":"2026-12-24","passengers":2}}"""
+
+    /** 확인 질문에 「아니요」라고 답하고, 같은 세션의 새 발화로 goal 없는 수정 질문을 받은 대화 */
+    private fun declinedThenAsked(): Pair<GoalConversation, GoalStep> {
+        val chat = confirming()
+        assertNotNull(chat.answer("아니요"))
+        return chat to chat.receive(intent("utt-2", extra = fixQuestion))
+    }
+
+    @Test
+    fun declineThenGoallessQuestionIsShownAndAnsweredOnce() {
+        val (chat, step) = declinedThenAsked()
+
+        assertEquals(GoalStep.Question("utt-2", "어떻게 바꿀까요?", emptyList()), step)
+        assertEquals("새 질문이 화면에 남는다", step, chat.prompt)
+        assertEquals("goal이 없으니 목표는 그대로", "대전", value(chat, "slots.arrival"))
+        assertEquals("com.korail.talk", value(chat, "package"))
+
+        assertEquals(GoalAnswer("gs_mock", "utt-2", "부산으로"), chat.answer("부산으로"))
+        assertNull("같은 질문에 두 번째 답은 보내지 않는다", chat.answer("부산으로"))
+        assertEquals(2, chat.answersSent)
+
+        // 같은 응답을 다시 받아도 다시 답할 수 없다.
+        assertEquals(GoalStep.Ignore(GoalVerdict.DUPLICATE), chat.receive(intent("utt-2", extra = fixQuestion)))
+        assertNull(chat.answer("부산으로"))
+        assertEquals(2, chat.answersSent)
+    }
+
+    @Test
+    fun answerToFixQuestionChangesOnlyArrival() {
+        val (chat, _) = declinedThenAsked()
+        assertNotNull(chat.answer("부산으로"))
+
+        val step = chat.receive(intent("utt-3", extra = ""","ask":{"type":"CONFIRM","text":"맞으세요?","options":["YES","NO"]},"goal":${railWith("부산")}"""))
+
+        assertTrue(step is GoalStep.Confirm)
+        val judged = (chat.log.last() as GoalLogLine.Received).judgement
+        assertEquals(GoalVerdict.CHANGED, judged.verdict)
+        assertEquals(setOf("slots.arrival"), judged.changed)
+        assertEquals("부산", value(chat, "slots.arrival"))
+    }
+
+    @Test
+    fun fixQuestionKeepsGoalProtection() {
+        val (chat, _) = declinedThenAsked()
+        assertNotNull(chat.answer("부산으로"))
+
+        // 수정 질문 뒤라도 물어보지 않은 앱이 바뀌면 깨진 목표다.
+        val broken = chat.receive(intent("utt-3", extra = ""","ask":{"type":"CONFIRM","text":"맞으세요?","options":["YES","NO"]},"goal":${railWith("부산", pkg = "org.example.other")}"""))
+        assertEquals(GoalVerdict.BROKEN, (broken as GoalStep.Hold).verdict)
+        assertEquals("com.korail.talk", value(chat, "package"))
+        assertEquals("대전", value(chat, "slots.arrival"))
+    }
+
+    @Test
+    fun goallessConfirmOrOpenAppAfterDeclineIsStillHeld() {
+        val chat = confirming()
+        chat.answer("아니요")
+
+        val confirmStep = chat.receive(intent("utt-2", extra = ""","ask":{"type":"CONFIRM","text":"맞으세요?","options":["YES","NO"]}"""))
+        assertEquals(GoalVerdict.UNVERIFIED, (confirmStep as GoalStep.Hold).verdict)
+        assertNull("근거 없는 확인에는 답하지 않는다", chat.answer("네"))
+
+        val open = chat.receive(intent("utt-3", status = "OPEN_APP", extra = ""","app":{"package":"com.korail.talk"}"""))
+        assertEquals(GoalVerdict.UNVERIFIED, (open as GoalStep.Hold).verdict)
+
+        // QUESTION · CONFIRM이 아닌 모르는 질문 종류는 되묻기로 치지 않는다.
+        val unknown = chat.receive(intent("utt-4", extra = ""","ask":{"type":"SELECT","text":"고르세요","options":[]}"""))
+        assertEquals(GoalVerdict.UNVERIFIED, (unknown as GoalStep.Hold).verdict)
+        assertNull(chat.answer("부산으로"))
+        assertEquals(1, chat.answersSent)
+    }
+
+    @Test
+    fun fixQuestionFromOtherSessionIsIgnored() {
+        val chat = confirming()
+        chat.answer("아니요")
+
+        val other: C1IntentResponse = json.decodeFromString(
+            """{"sessionId":"gs_other","requestId":"req-x","utteranceId":"utt-2","status":"ASK"$fixQuestion}""",
+        )
+        assertEquals(GoalStep.Ignore(GoalVerdict.REJECTED), chat.receive(other))
+        assertNull("이전 확인 질문에 이미 답했으므로 보낼 것이 없다", chat.answer("부산으로"))
+        assertEquals(1, chat.answersSent)
     }
 
     // ---------- 확인한 앱과 열 앱 ----------
