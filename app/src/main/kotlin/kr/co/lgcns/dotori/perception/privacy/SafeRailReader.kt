@@ -54,6 +54,16 @@ internal class SafeRailReader(private val service: AccessibilityService, private
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return false
             if (node.isEditable) {
                 // Do not read text, contentDescription, bounds or descendants of any input.
+                if (node.childCount != 0) {
+                    return guard.skipWrappedSearch(
+                        password = node.isPassword,
+                        marked = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive,
+                        visible = node.isVisibleToUser, focused = node.isFocused,
+                        childCount = node.childCount, editText = node.className?.toString() == "android.widget.EditText",
+                        showingHint = node.isShowingHintText, hasHint = { node.hintText != null },
+                        hasSelection = { node.textSelectionStart != -1 || node.textSelectionEnd != -1 },
+                    )
+                }
                 return guard.skipSearch(
                     password = node.isPassword,
                     marked = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive,
@@ -77,7 +87,7 @@ internal class SafeRailReader(private val service: AccessibilityService, private
             if (node.isVisibleToUser || owner?.list != null) {
                 for (value in listOfNotNull(node.text, node.contentDescription)) {
                     val label = value.toString()
-                    if (!guard.acceptLabel(label, owner == null && node.isVisibleToUser)) return false
+                    if (!guard.acceptLabel(label, owner == null, node.isVisibleToUser)) return false
                     val control = RailControl.match(label) ?: continue
                     if (owner == null) continue
                     val visible = owner.visible && node.isVisibleToUser &&

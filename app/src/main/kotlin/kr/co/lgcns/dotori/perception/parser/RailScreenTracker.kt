@@ -17,6 +17,7 @@ internal class RailScreenTracker(
     private val publish: (RailScreen) -> Unit,
 ) {
     private var current: RailFrame? = null
+    private var railWindow: Int? = null
     private var generation = 0L
     private var dismiss: (() -> Unit)? = null
 
@@ -27,18 +28,42 @@ internal class RailScreenTracker(
     }
 
     fun clear() {
+        railWindow = null
+        invalidateFrame()
+    }
+
+    private fun invalidateFrame() {
         generation++
         current = null
         invalidateDisplay()
         publish(RailScreen.NONE)
     }
 
-    fun changed(packageName: CharSequence?): (() -> Unit)? {
+    fun changed(packageName: CharSequence?, windowId: Int = -1): (() -> Unit)? {
         clear()
         if (!active() || packageName?.toString() != PrivacyGuard.RAIL) return null
+        railWindow = windowId.takeIf { it >= 0 }
+        return pendingRead()
+    }
+
+    // Android can report the final window bounds without an app package.
+    // Never use such an event to establish a new owner or reuse an old frame.
+    fun windowChanged(
+        id: Int, boundsChanged: Boolean, removed: Boolean, activeWindow: () -> Int?,
+    ): (() -> Unit)? {
+        invalidateFrame()
+        if (!active() || removed && id == railWindow) {
+            railWindow = null
+            return null
+        }
+        if (!boundsChanged || id != railWindow) return null
+        return pendingRead { activeWindow() == id }
+    }
+
+    private fun pendingRead(allowed: () -> Boolean = { true }): () -> Unit {
         val expected = generation
         return {
-            if (expected == generation && active()) refresh()
+            if (expected == generation && active() && allowed()) refresh()
         }
     }
 

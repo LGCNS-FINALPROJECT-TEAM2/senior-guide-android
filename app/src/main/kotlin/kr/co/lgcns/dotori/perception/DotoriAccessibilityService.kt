@@ -24,7 +24,18 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         if (app.activeSource == null) return
         refresh.removeCallbacksAndMessages(null)
         // Never retain the event or inspect its text/source. Other packages only invalidate.
-        val update = app.screenChanged(event?.packageName) ?: return
+        val update = if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && event.packageName == null) {
+            val changes = event.windowChanges
+            app.windowChanged(
+                event.windowId,
+                boundsChanged = changes and AccessibilityEvent.WINDOWS_CHANGE_BOUNDS != 0,
+                removed = changes and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0,
+                activeWindow = reader::currentWindow,
+            )
+        } else {
+            app.screenChanged(event?.packageName, event?.windowId ?: -1)
+        }
+        if (update == null) return
         refresh.postDelayed({ update() }, 80L)
     }
 

@@ -47,7 +47,10 @@ internal open class DotoriApplication : Application() {
         }
     }
 
-    fun screenChanged(packageName: CharSequence?) = tracker?.changed(packageName)
+    fun screenChanged(packageName: CharSequence?, windowId: Int) = tracker?.changed(packageName, windowId)
+
+    fun windowChanged(id: Int, boundsChanged: Boolean, removed: Boolean, activeWindow: () -> Int?) =
+        tracker?.windowChanged(id, boundsChanged, removed, activeWindow)
 
     // Engine handoff point. Starting the UI alone must never open a network session.
     fun startGuide(source: GuideSource): Boolean =

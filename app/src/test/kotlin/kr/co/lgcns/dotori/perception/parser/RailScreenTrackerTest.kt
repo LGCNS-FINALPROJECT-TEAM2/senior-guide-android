@@ -18,6 +18,58 @@ class RailScreenTrackerTest {
     private val from = C1Target(3)
     private fun update() = checkNotNull(tracker.changed(PrivacyGuard.RAIL))
 
+    private fun bounds(id: Int, current: Int? = id) =
+        tracker.windowChanged(id, boundsChanged = true, removed = false) { current }
+
+    @Test fun finalBoundsRecoverHomeAfterEmptyViewportWithoutReusingFirstFrame() {
+        val valid = PositionSamples.screen
+        input = valid.copy(viewport = valid.viewport.copy(right = valid.viewport.left))
+        tracker.changed(PrivacyGuard.RAIL, valid.window)!!.invoke()
+        assertEquals(RailScreen.NONE, state)
+        val first = bounds(valid.window)!!
+        val last = bounds(valid.window)!!
+        input = valid
+        first()
+        assertEquals(1, reads)
+        last()
+        assertEquals(2, reads)
+        assertEquals(RailScreen.HOME, state)
+        val old = tracker.readHome()!!
+        bounds(valid.window)!!.invoke()
+        assertEquals(Position.Hold.STALE, tracker.resolve(from, old))
+    }
+
+    @Test fun windowAddedMayCancelInitialReadButBoundsCanRecoverSameWindow() {
+        val id = PositionSamples.screen.window
+        val pending = tracker.changed(PrivacyGuard.RAIL, id)!!
+        assertNull(tracker.windowChanged(id, false, false) { error("not a bounds change") })
+        pending()
+        assertEquals(0, reads)
+        bounds(id)!!.invoke()
+        assertEquals(RailScreen.HOME, state)
+    }
+
+    @Test fun unknownRemovedInactiveAndProtectedWindowsNeverTriggerCollection() {
+        assertNull(bounds(7))
+        tracker.changed(PrivacyGuard.RAIL, 7)
+        assertNull(bounds(8))
+        bounds(7, null)!!.invoke()
+        bounds(7, 8)!!.invoke()
+        assertNull(tracker.windowChanged(7, true, true) { 7 })
+        assertNull(bounds(7))
+        tracker.changed(PrivacyGuard.RAIL, 7)
+        val stale = bounds(7)!!
+        tracker.changed("example.other", 7)
+        stale()
+        assertNull(bounds(7))
+        tracker.changed(PrivacyGuard.RAIL, 7)
+        val closing = bounds(7)!!
+        tracker.clear()
+        closing()
+        assertNull(bounds(7))
+        assertEquals(0, reads)
+    }
+
     @Test fun explicitStartRequired() {
         active = false
         assertNull(tracker.changed(PrivacyGuard.RAIL))
