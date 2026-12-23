@@ -1,0 +1,75 @@
+package kr.co.lgcns.dotori.interaction.overlay
+
+/**
+ * 말풍선 꼬리가 가리키는 쪽. 말풍선이 강조 아래에 있으면 꼬리는 위(UP)를 가리킨다.
+ * NONE은 강조 바로 위아래가 막혀 화면 맨 위나 맨 아래 빈 곳에 둔 경우다. 멀리 떨어져 있어 꼬리를 그리지 않는다.
+ */
+enum class TailDirection { UP, DOWN, NONE }
+
+/**
+ * 말풍선 자리.
+ * [box]는 말풍선 몸통(꼬리 제외), [tailX]는 꼬리 끝의 가로 위치, [clear]는 비켜야 할 곳을 하나도 덮지 않았는지다.
+ */
+data class BubbleSpot(val box: Box, val tail: TailDirection, val tailX: Float, val clear: Boolean)
+
+/**
+ * 302 · 303 · 305 말풍선 자리 계산(3.4.1.3). Android에 기대지 않아 단위 시험으로 확인한다. 값은 모두 px다.
+ *
+ * - 말풍선은 강조 테두리 바깥(위 또는 아래)에 두어 테두리 · 대상과 겹치지 않는다.
+ * - [keepClear]에 넘긴 곳(예: 코레일+ 가는날 줄, 토리 버튼, 이웃 선택 항목)을 덮지 않는 자리를 먼저 고른다.
+ * - 기본은 아래. 아래가 화면을 넘거나 비켜야 할 곳을 덮으면 위를 본다. 둘 다 막히면(목록 한가운데 항목처럼 위아래가
+ *   모두 다른 선택지일 때) 화면 맨 위, 맨 아래 빈 곳 중 강조와 가까운 쪽부터 본다. 이때는 꼬리를 그리지 않는다.
+ * - 모든 자리가 무언가를 덮으면 덮는 넓이가 가장 작은 쪽을 고르고 [BubbleSpot.clear]를 false로 돌려준다
+ *   (부르는 쪽이 기록하고, 가림 0건 판정에서 실패로 센다).
+ * - 상태 표시줄 · 내비게이션 바([safeTop], [safeBottom])는 덮지 않는다. 오버레이 창은 시스템 바 위까지 그려지기 때문이다.
+ * - 가로는 대상 가운데에 맞추되 화면 여백 안에 둔다. 꼬리는 대상 가운데를 가리키되 말풍선 모서리 안에 머문다.
+ */
+object BubblePlacement {
+    fun place(
+        highlight: Box,
+        bubbleWidth: Float,
+        bubbleHeight: Float,
+        screenWidth: Float,
+        screenHeight: Float,
+        margin: Float,
+        gap: Float,
+        tailHeight: Float,
+        tailHalfWidth: Float,
+        corner: Float,
+        keepClear: List<Box> = emptyList(),
+        safeTop: Float = 0f,
+        safeBottom: Float = 0f,
+    ): BubbleSpot {
+        val top = safeTop + margin
+        val bottom = screenHeight - safeBottom - margin
+        val width = bubbleWidth.coerceAtMost(screenWidth - 2 * margin)
+        val center = (highlight.left + highlight.right) / 2
+        val left = (center - width / 2).coerceIn(margin, (screenWidth - margin - width).coerceAtLeast(margin))
+        val belowTop = highlight.bottom + gap + tailHeight
+        val aboveTop = highlight.top - gap - tailHeight - bubbleHeight
+        val below = Box(left, belowTop, left + width, belowTop + bubbleHeight)
+        val above = Box(left, aboveTop, left + width, aboveTop + bubbleHeight)
+
+        fun fits(b: Box) = b.top >= top && b.bottom <= bottom
+        fun covered(b: Box) = keepClear.sumOf { it.overlapArea(b).toDouble() }.toFloat()
+
+        val topBand = Box(left, top, left + width, top + bubbleHeight)
+        val bottomBand = Box(left, bottom - bubbleHeight, left + width, bottom)
+        // 맨 위 · 맨 아래 빈 곳 중에서는 강조와 가까운 쪽을 먼저 본다.
+        val middle = (highlight.top + highlight.bottom) / 2
+        val bands = listOf(topBand, bottomBand).sortedBy { kotlin.math.abs((it.top + it.bottom) / 2 - middle) }
+        val options = (
+            listOf(below to TailDirection.UP, above to TailDirection.DOWN) + bands.map { it to TailDirection.NONE }
+        ).filter { fits(it.first) && !it.first.overlaps(highlight) }
+        val chosen = options.firstOrNull { covered(it.first) == 0f }
+            ?: options.minByOrNull { covered(it.first) }
+            // 위아래 모두 화면을 넘으면(대상이 아주 클 때) 화면 아래쪽 안에 붙인다.
+            ?: (bottomBand to TailDirection.NONE)
+        val (box, tail) = chosen
+        val tailMin = box.left + corner + tailHalfWidth
+        val tailMax = box.right - corner - tailHalfWidth
+        val tailX = if (tailMin <= tailMax) center.coerceIn(tailMin, tailMax) else (box.left + box.right) / 2
+        val clear = covered(box) == 0f && !box.overlaps(highlight)
+        return BubbleSpot(box, tail, tailX, clear)
+    }
+}

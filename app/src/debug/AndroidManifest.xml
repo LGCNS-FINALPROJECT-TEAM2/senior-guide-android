@@ -1,4 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <application android:name=".DebugGuideConfig" tools:replace="android:name" />
+    <application android:name=".DebugGuideConfig" tools:replace="android:name">
+        <!-- debug 전용 「강조 시험」 화면(3.4.1.3). 앱 서랍에 「강조 시험」으로 따로 보인다. -->
+        <activity
+            android:name=".HighlightLabActivity"
+            android:exported="true"
+            android:label="강조 시험"
+            android:taskAffinity="kr.co.lgcns.dotori.lab">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>

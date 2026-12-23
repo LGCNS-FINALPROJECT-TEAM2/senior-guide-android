@@ -1,0 +1,202 @@
+package kr.co.lgcns.dotori.interaction.overlay
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import kr.co.lgcns.dotori.guide.highlight.HighlightCommand
+import kr.co.lgcns.dotori.ui.design.DotoriTokens
+
+/**
+ * 302 · 303 · 305 강조 테두리와 말풍선을 다른 앱 위에 그린다(3.4.1.3).
+ *
+ * 무엇을 언제 보일지는 [kr.co.lgcns.dotori.guide.highlight.HighlightSession]이 정하고, 이 클래스는 받은 명령대로 그리기만 한다.
+ * 창은 [SingleOverlay]로 하나만 둔다. 화면 터치는 막지 않는다(FLAG_NOT_TOUCHABLE): 사용자가 강조된 버튼을 직접 누른다.
+ * 접근성 서비스와의 연결은 충돌 정리 뒤 석주님이 한다(12/23 안내). 지금은 [apply]만 열어 둔다.
+ *
+ * @param context 접근성 서비스(TYPE_ACCESSIBILITY_OVERLAY를 쓰려면 서비스 Context여야 한다).
+ */
+class HighlightOverlay(
+    private val context: Context,
+    private val windowManager: WindowManager,
+) {
+    private val overlay = SingleOverlay<HighlightView>(
+        add = { windowManager.addView(it, params()) },
+        remove = { windowManager.removeViewImmediate(it) },
+    )
+
+    val isShowing: Boolean get() = overlay.isShowing
+
+    /**
+     * [command]를 그린다. Show를 띄우는 데 성공했을 때만 true를 돌려준다. 그때 [onShown]을 부른다
+     * (부르는 쪽은 여기서 [HighlightSession.displayed]와 음성을 처리한다. 표시 성공 후에만 발화).
+     *
+     * @param neighbors 같은 화면의 다른 누를 곳들. 바깥 테두리가 이웃을 덮으면 안쪽 테두리로 그린다.
+     * @param keepClear 말풍선이 덮으면 안 되는 곳(가는날 줄, 토리 버튼 등). [neighbors]도 함께 피한다.
+     */
+    fun apply(
+        command: HighlightCommand,
+        neighbors: List<Box> = emptyList(),
+        keepClear: List<Box> = emptyList(),
+        onShown: (HighlightCommand.Show) -> Unit = {},
+    ): Boolean = when (command) {
+        is HighlightCommand.Show -> {
+            overlay.hide()
+            val shown = overlay.show { HighlightView(context, command.target, command.message, neighbors, keepClear) }
+            if (shown) onShown(command)
+            shown
+        }
+        is HighlightCommand.Hide -> {
+            overlay.hide()
+            false
+        }
+        HighlightCommand.Keep -> false
+    }
+
+    fun hide() {
+        overlay.hide()
+    }
+
+    private fun params() = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        title = "DotoriHighlight"
+    }
+}
+
+/** 강조 한 벌(테두리 + 말풍선 + 꼬리). 좌표는 화면 기준 px로 받아 창 위치만큼 옮겨 그린다. */
+@SuppressLint("ViewConstructor")
+internal class HighlightView(
+    context: Context,
+    private val target: Box,
+    private val message: String,
+    private val neighbors: List<Box>,
+    private val keepClear: List<Box>,
+) : View(context) {
+    private val dp = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val type = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BUBBLE_TEXT_SP, resources.displayMetrics)
+        isFakeBoldText = true
+    }
+    private val tail = Path()
+
+    init {
+        // 테두리 · 말풍선은 TalkBack이 읽지 않는다. 안내 문장은 음성으로 따로 읽는다.
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val origin = IntArray(2)
+        getLocationOnScreen(origin)
+        val dx = -origin[0].toFloat()
+        val dy = -origin[1].toFloat()
+        fun Box.local() = Box(left + dx, top + dy, right + dx, bottom + dy)
+        val local = target.local()
+
+        val side = HighlightFit.side(target, neighbors, dp)
+        val shape = if (side == HighlightSide.INSIDE) {
+            HighlightFit.inside(local, dp)
+        } else {
+            HighlightGeometry.shape(local, dp, width.toFloat(), height.toFloat())
+        }
+        val corner = DotoriTokens.HIGHLIGHT_CORNER_DP * dp
+        paint.style = Paint.Style.STROKE
+        paint.color = DotoriTokens.HIGHLIGHT_OUTER_ARGB.toInt()
+        paint.strokeWidth = shape.outerWidth
+        canvas.drawRoundRect(shape.outer.toRectF(), corner + shape.strokeWidth, corner + shape.strokeWidth, paint)
+        paint.color = DotoriTokens.HIGHLIGHT_ARGB.toInt()
+        paint.strokeWidth = shape.strokeWidth
+        canvas.drawRoundRect(shape.stroke.toRectF(), corner, corner, paint)
+
+        if (message.isBlank()) return
+        // 말풍선: 테두리 바깥에, 비켜야 할 곳을 덮지 않는 쪽으로(BubblePlacement).
+        val pad = BUBBLE_PADDING_DP * dp
+        val margin = DotoriTokens.OVERLAY_SCREEN_MARGIN_DP * dp
+        val textWidth = (minOf(width - 2 * margin, BUBBLE_MAX_WIDTH_DP * dp) - 2 * pad).toInt().coerceAtLeast(1)
+        val layout = StaticLayout.Builder.obtain(message, 0, message.length, type, textWidth)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setMaxLines(BUBBLE_MAX_LINES)
+            .build()
+        val reach = if (side == HighlightSide.INSIDE) local else HighlightFit.outsideReach(local, dp)
+        // 시스템 바 높이. 창이 시스템 바 위까지 덮으므로 말풍선이 시계 · 배터리 · 내비게이션 바를 가리지 않게 뺀다.
+        val bars = rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())
+        val spot = BubblePlacement.place(
+            highlight = reach,
+            bubbleWidth = textWidth + 2 * pad,
+            bubbleHeight = layout.height + 2 * pad,
+            screenWidth = width.toFloat(),
+            screenHeight = height.toFloat(),
+            margin = margin,
+            gap = BUBBLE_GAP_DP * dp,
+            tailHeight = BUBBLE_TAIL_DP * dp,
+            tailHalfWidth = BUBBLE_TAIL_DP * dp,
+            corner = BUBBLE_CORNER_DP * dp,
+            // 같은 화면의 다른 선택지도 덮지 않는다(305 역 목록, 303 열차 목록).
+            keepClear = (keepClear + neighbors.filter { it != target }).map { it.local() },
+            safeTop = bars?.top?.toFloat() ?: 0f,
+            safeBottom = bars?.bottom?.toFloat() ?: 0f,
+        )
+        val box = spot.box
+        val tailSize = BUBBLE_TAIL_DP * dp
+        paint.style = Paint.Style.FILL
+        paint.color = BUBBLE_ARGB.toInt()
+        canvas.drawRoundRect(box.toRectF(), BUBBLE_CORNER_DP * dp, BUBBLE_CORNER_DP * dp, paint)
+        tail.reset()
+        when (spot.tail) {
+            TailDirection.UP -> {
+                tail.moveTo(spot.tailX - tailSize, box.top)
+                tail.lineTo(spot.tailX, box.top - tailSize)
+                tail.lineTo(spot.tailX + tailSize, box.top)
+            }
+            TailDirection.DOWN -> {
+                tail.moveTo(spot.tailX - tailSize, box.bottom)
+                tail.lineTo(spot.tailX, box.bottom + tailSize)
+                tail.lineTo(spot.tailX + tailSize, box.bottom)
+            }
+            TailDirection.NONE -> Unit
+        }
+        if (!tail.isEmpty) {
+            tail.close()
+            canvas.drawPath(tail, paint)
+        }
+        canvas.save()
+        canvas.translate(box.left + pad, box.top + pad)
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    private fun Box.toRectF() = RectF(left, top, right, bottom)
+
+    private companion object {
+        // 말풍선 값은 화면 명세 확정본에 수치가 없어 프로브(RailMark) 값을 옮긴 임시값이다. 해원님 시안이 오면 DotoriTokens로 옮긴다.
+        const val BUBBLE_TEXT_SP = 17f
+        const val BUBBLE_PADDING_DP = 12f
+        const val BUBBLE_MAX_WIDTH_DP = 290f
+        const val BUBBLE_MAX_LINES = 3
+        const val BUBBLE_GAP_DP = 8f
+        const val BUBBLE_TAIL_DP = 10f
+        const val BUBBLE_CORNER_DP = 12f
+        const val BUBBLE_ARGB = 0xFF123C40
+    }
+}
