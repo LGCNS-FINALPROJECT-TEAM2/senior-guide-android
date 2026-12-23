@@ -20,6 +20,7 @@ internal class RailScreenTracker(
     private var railWindow: Int? = null
     private var generation = 0L
     private var dismiss: (() -> Unit)? = null
+    val trackedWindow: Int? get() = current?.window ?: railWindow
 
     private fun invalidateDisplay() {
         val remove = dismiss
@@ -93,6 +94,17 @@ internal class RailScreenTracker(
         val latest = refresh() ?: return Position.Hold.STALE
         if (current !== expected) return Position.Hold.STALE
         return latest.guidePosition(target, expected.window)
+    }
+
+    // A bubble without a target still belongs to one verified screen, never just a window ID.
+    fun showBubble(expected: RailFrame, show: () -> Unit, hide: () -> Unit): Boolean {
+        if (current !== expected) return false
+        invalidateDisplay()
+        refresh()
+        if (current !== expected) return false
+        dismiss = hide
+        show()
+        return true
     }
 
     /** Bind the border and speech bubble to the verified frame, independently of the Tori button. */

@@ -29,6 +29,10 @@ internal open class DotoriApplication : Application() {
         private set
 
     fun readCurrentHome(): RailFrame? = tracker?.readHome()
+    val trackedRailWindow: Int? get() = tracker?.trackedWindow
+
+    fun showCurrentBubble(expected: RailFrame, show: () -> Unit, hide: () -> Unit): Boolean =
+        tracker?.showBubble(expected, show, hide) ?: false
 
     fun resolveCurrentTarget(target: C1Target, expected: RailFrame): Position =
         tracker?.resolve(target, expected) ?: Position.Hold.STALE
