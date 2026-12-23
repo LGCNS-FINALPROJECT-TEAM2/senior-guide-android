@@ -14,8 +14,21 @@ import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import kr.co.lgcns.dotori.perception.resolver.ButtonHit
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 
+internal fun coversRailWindow(
+    layer: Int, activeLayer: Int, type: Int, windowId: Int, toriWindowId: Int?,
+): Boolean {
+    if (layer <= activeLayer) return false
+    val ownButton = type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+        windowId >= 0 && windowId == toriWindowId
+    return !ownButton
+}
+
 /** No tree or free-form labels escape this reader. Only called for an explicit guide operation. */
-internal class SafeRailReader(private val service: AccessibilityService, private val connected: () -> Boolean) {
+internal class SafeRailReader(
+    private val service: AccessibilityService,
+    private val toriWindowId: () -> Int? = { null },
+    private val connected: () -> Boolean,
+) {
     private fun sensitive(node: AccessibilityNodeInfo) = PrivacyGuard.sensitive(
         node.isEditable, node.isPassword, Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive
     )
@@ -85,7 +98,8 @@ internal class SafeRailReader(private val service: AccessibilityService, private
         val active = windows.singleOrNull { it.id == root.windowId } ?: return null
         val viewport = Rect().also(active::getBoundsInScreen).box()
             .intersect(service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.box())
-        val covers = windows.filter { it.layer > active.layer }
+        val ownButton = toriWindowId()
+        val covers = windows.filter { coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton) }
             .map { Rect().also(it::getBoundsInScreen).box() }
         return RailTargets(root.windowId, viewport, hits, covers)
     }

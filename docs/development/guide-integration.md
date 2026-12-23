@@ -73,6 +73,19 @@ P1 `82807d7`, 안내 서버 `b4e0892`, AI `12a2378`에서 확인했습니다. �
 - 일반 앱은 부모에 연결된 글자 번호를 대조할 수 있습니다. P1은 전송한 버튼 번호만 허용하고, 전송 뒤 실제 화면이 바뀌면 이전 응답을 폐기합니다.
 - 이 비교는 합성 표본으로 위치 판별을 검사합니다. 시험폰에서 접근성 트리를 읽고 테두리를 표시한 결과는 위 실측 표에 따로 기록합니다.
 
+### 토리 버튼과 외부 팝업 구분 (#25)
+
+일반 앱의 `ToriButtonOverlay.currentWindowId()`는 화면에 붙어 있는 토리 버튼에서 현재 접근성 창 번호를 읽습니다. `SafeRailReader`는 활성 창보다 위에 있는 창 중 **유형이 접근성 오버레이이고 이 번호가 일치하는 창 하나만** 가림 검사에서 제외합니다. 제목이나 위치가 같아도 다른 창이면 검사합니다. 버튼이 분리됐거나 창 번호를 얻지 못한 경우, 토리 버튼을 연결하지 않는 P1에서는 예외를 적용하지 않습니다.
+
+이 처리는 홈 수집과 강조 위치 판정에 적용됩니다. 토리 버튼의 실제 위치와 터치 영역은 바뀌지 않습니다. Android가 접근성 창 목록에 제공하지 않는 가림이나 같은 창 안에서 겹친 요소에는 이 규칙을 적용할 수 없습니다.
+
+[RailCoverTest](../../app/src/test/kotlin/kr/co/lgcns/dotori/perception/privacy/RailCoverTest.kt)는 1080×2340 화면에서 밀도 2.8125와 3.0의 기본 토리 위치가 열차 조회·좌석과 겹치는 조건을 재현합니다. 토리만 있을 때 버튼 6개가 유지돼야 합니다. 같은 위치에 다른 오버레이가 열리면 홈 전송과 열차 조회 강조를 보류하고, 닫으면 원래 목록이 복구돼야 합니다. 좌석만 가린 경우에는 좌석만 제외합니다.
+
+### 스크롤 처리의 현재 연결 상태
+
+- [3.3.1.4 · #25](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-android/pull/25)는 한 시점의 좌표와 방향을 판정합니다. `RailTargets.scrolling=true`를 넣으면 `resolve()`는 `SCROLLING`을 반환하고 `homeFrame()`은 전송을 보류합니다. 이 분기는 합성 시험에서만 확인합니다. 현재 `SafeRailReader.collect()`는 기본값 `false`를 사용하며 #25의 일반 앱 서비스는 스크롤 이벤트를 연결하지 않습니다.
+- [3.3.1.5](https://team-workspace-phi.vercel.app/issues/TEAM-835) · [#62](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-android/pull/62)에서 실제 스크롤 이벤트와 정지 후 갱신을 담당합니다. `d7d6b03` 기준 일반 앱은 `TYPE_VIEW_SCROLLED`를 [RailScreenTracker](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-android/blob/d7d6b03561715ba3ef3837310468d0d972a00f7f/app/src/main/kotlin/kr/co/lgcns/dotori/perception/parser/RailScreenTracker.kt)에 전달합니다. [ScrollTracker](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-android/blob/d7d6b03561715ba3ef3837310468d0d972a00f7f/app/src/main/kotlin/kr/co/lgcns/dotori/perception/scroll/ScrollTracker.kt)가 별도의 이동 상태를 관리해 기존 표시를 숨기고 마지막 이벤트 200ms 뒤 한 번 다시 읽습니다. 이 경로는 `RailTargets.scrolling`을 직접 변경하지 않습니다.
+
 ## 다음 실기기 세션에서 진행할 순서
 
 아래 항목은 시연 절차입니다. 실측 전에는 성공으로 기록하지 않습니다. 기기·Android 버전·대상 앱 버전·커밋과 설치 파일 검사값을 먼저 기록합니다. 인증값과 화면 원문, 세션·요청·화면 번호는 보고서에 넣지 않습니다.
