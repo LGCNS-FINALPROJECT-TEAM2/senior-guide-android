@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 
 /** No raw identifiers, payloads, authorization or speech in the diagnostic state. */
 internal class ProbeDiagnostics {
+    var rail by mutableStateOf<RailEvidence?>(null)
+
     var retries by mutableIntStateOf(0)
         private set
     var consistent by mutableStateOf(true)

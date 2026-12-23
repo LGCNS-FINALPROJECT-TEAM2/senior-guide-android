@@ -17,6 +17,9 @@ import java.lang.ref.WeakReference
 import kr.co.lgcns.dotori.interaction.overlay.Box
 import kr.co.lgcns.dotori.interaction.overlay.HighlightGeometry
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
+import kr.co.lgcns.dotori.perception.bounds.Position
+import kr.co.lgcns.dotori.perception.privacy.homeFrame
+import kr.co.lgcns.dotori.perception.resolver.RailTargets
 
 internal object RailLink {
     val connected = mutableStateOf(false)
@@ -158,7 +161,12 @@ class RailService : AccessibilityService() {
                 stable
             } ?: throw GuideFailure("전송하지 않음 · 코레일톡 예매 홈과 접근성 권한을 확인하세요.")
             val stamp = generation
-            val watch = RailWatch(frame, reader::readHome)
+            // Resolve against the same tree checked immediately before drawing.
+            var checked: RailTargets? = null
+            val watch = RailWatch(frame) {
+                checked = reader.readTargets()
+                checked?.homeFrame()
+            }
             contentChanged = false
             // A timer tick or WAIT alone must not traverse the tree again. Recheck the
             // foreground window every time, and verify the full frame before drawing.
@@ -170,9 +178,9 @@ class RailService : AccessibilityService() {
             }
             val payload = frame.payload(info.versionName.orEmpty(), info.longVersionCode)
             val audit = RailAudit(frame, info.versionName.orEmpty(), info.longVersionCode) { current() }
+            diagnostics.rail = audit.evidence
             val packet = if (sid == null) flow.startRailGoal(payload) else flow.next(sid, payload)
-            val counts = screenCounts(packet)
-            fun summary() = "실제 화면 · ${counts.summary()} · 부모 연결 ${frame.childBounds.size}건 · 요청 중 추가 수집 ${watch.reads}회"
+            fun summary() = "실제 화면 · 부모 연결 ${frame.childBounds.size}건 · 요청 중 추가 수집 ${watch.reads}회"
             report("${summary()} · 요청 중")
             val result = requestRailGuide(flow, packet, audit, diagnostics, ::current, onSession,
                 showWait = {
@@ -186,9 +194,22 @@ class RailService : AccessibilityService() {
                 speak(result.message)
                 return
             }
-            val box = frame.buttons.getValue(target)
+            val position = checked?.probePosition(frame, target.idx) ?: Position.Hold.STALE
+            if (position !is Position.Highlight) {
+                val reason = when (position) {
+                    Position.Direction.ABOVE -> "위에 있어요. 화면을 밀어 주세요."
+                    Position.Direction.BELOW -> "아래에 있어요. 화면을 밀어 주세요."
+                    else -> "위치를 확인할 수 없어 강조를 보류했습니다."
+                }
+                report("$detail · $reason")
+                speak(reason)
+                return
+            }
+            val box = position.bounds
             val hint = result.message.ifBlank { "${target.label} 버튼을 누르세요" }
-            val view = RailMark(this, Rect(box[0],box[1],box[2],box[3]),hint)
+            val view = RailMark(this, Rect(box.left, box.top, box.right, box.bottom),hint) {
+                audit.evidence.onDrawn(target)
+            }
             val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             wm.addView(view, WindowManager.LayoutParams(
@@ -213,7 +234,11 @@ class RailService : AccessibilityService() {
     }
 }
 
-private class RailMark(service: RailService, private val rect: Rect, private val message: String) : View(service) {
+private class RailMark(
+    service: RailService, private val rect: Rect, private val message: String,
+    private val firstDraw: () -> Unit,
+) : View(service) {
+    private var reported = false
     private val dp = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val type = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -253,6 +278,10 @@ private class RailMark(service: RailService, private val rect: Rect, private val
         canvas.drawRoundRect(x,y,x+w+2*pad,y+h,pad,pad,paint)
         canvas.translate(x+pad,y+pad)
         layout.draw(canvas)
+        if (!reported) {
+            reported = true
+            firstDraw()
+        }
     }
 }
 
