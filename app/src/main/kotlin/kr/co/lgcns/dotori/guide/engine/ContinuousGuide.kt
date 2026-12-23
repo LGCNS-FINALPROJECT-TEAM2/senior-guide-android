@@ -26,7 +26,7 @@ internal sealed interface GuideTurn {
     /** 커넥톰의 길을 안내한다. 고르기(PICK_BY_USER)는 표시 쪽이 고를 수 있는 것마다 테두리를 그린다(화면 303). */
     data class Show(val step: ConnectomeStep.Guide, val bubble: Boolean, val firstStep: Boolean) : GuideTurn
 
-    /** 되돌릴 수 없는 버튼 앞이다. 확인을 받기 전에는 테두리를 그리지 않는다. 확인 뒤 처리는 3.5.3.2가 한다. */
+    /** 되돌릴 수 없는 버튼 앞이다. 확인을 받기 전에는 테두리를 그리지 않는다. 확인 뒤 처리는 [ConfirmingGuide]가 한다. */
     data class Confirm(val step: ConnectomeStep.Guide) : GuideTurn
 
     /** 로딩 · 결제 · 민감 화면. [ConnectomeStep.Wait.sendScreen]이 false면 화면 정보를 보내지 않는다. */
@@ -67,6 +67,7 @@ internal class ContinuousGuide(
     private var tappedHome: HomeField? = null
     private var shown = false
     private var last: Any? = null
+    private var returning = false
 
     /** 지금 화면에 앞 화면에서 커넥톰의 길로 이어서 왔는지. */
     private var followed = false
@@ -100,6 +101,35 @@ internal class ContinuousGuide(
         last = null
         followed = false
         month = null
+        returning = false
+    }
+
+    /**
+     * 안내 중에 목표 값을 고친다. [changes]에 있는 값만 바꾸고 나머지는 그대로 둔다. 바뀐 값이 없으면 false다.
+     * 자리(seat)만 바꾸면 지금 화면에서 다시 고르고, 나머지는 홈의 그 칸부터 다시 안내한다.
+     */
+    fun changeGoal(changes: Map<String, String>): Boolean {
+        val session = session ?: return false
+        val changed = changes.filter { (key, value) -> value.isNotBlank() && session.slots[key] != value }
+        if (changed.isEmpty()) return false
+        // 날짜 표시값(date_say 등)은 새 날짜로 다시 만든다.
+        val kept = if ("date" in changed) session.slots.filterKeys { !it.startsWith("date") } else session.slots
+        this.session = session.copy(
+            slots = KorailDate.fill(kept + changed - SEAT, today()),
+            pickDone = false,
+            homeReread = false,
+            // 바꾼 값이 홈과 다르면 모르고 지나가지 않게 조회 전에 다시 읽어 드린다.
+            homeReadOutDone = false,
+            toPick = session.toPick + HomeField.entries.filter { it.slot == null && it.spokenSlot in changed },
+        )
+        if (changed.keys != setOf(SEAT)) returning = map?.let { homeOf(it, session) } != current
+        last = null
+        return true
+    }
+
+    /** 같은 명령이라도 다음 화면에서 한 번 더 낸다. */
+    fun repeatLast() {
+        last = null
     }
 
     /** 사용자가 누른 버튼. 출발역 · 도착역 구분과 날짜를 골랐는지 볼 때만 쓴다. 다음 화면은 [onScreen]으로 받는다. */
@@ -181,7 +211,12 @@ internal class ContinuousGuide(
         // 로딩은 지나가는 화면이다. 지금 위치와 고른 상태를 바꾸지 않는다.
         if (!isLoading(map, feature, screen)) enter(map, screen, elements)
         val session = checkPickedDate(map, screen, elements)
-        return when (val step = ConnectomeDecider.decideOn(map, session, screen, elements)) {
+        val step = ConnectomeDecider.decideOn(map, session, screen, elements)
+        // 결제 · 로딩에서 기다리기와 공지 닫기(공통 길)는 그대로 둔다. 결제 화면은 서버에 보내지 않는다.
+        if (returning && (step is ConnectomeStep.Guide && step.edge.feature != null || step is ConnectomeStep.Unresolved && step.sendScreen)) {
+            return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.GOAL_CHANGED)
+        }
+        return when (step) {
             is ConnectomeStep.Guide -> if (step.confirm) GuideTurn.Confirm(step) else show(step)
             is ConnectomeStep.Wait -> GuideTurn.Wait(step)
             is ConnectomeStep.Done ->
@@ -234,11 +269,20 @@ internal class ContinuousGuide(
         if (map.packageName == KorailHome.PACKAGE && screen == KorailHome.stationScreen(map, next.feature)) {
             next = next.copy(homeItem = stationItem(elements))
         }
+        if (screen == home) returning = false
+        next = next.copy(toPick = next.toPick - opened(map, next, screen))
         session = next
         // 결제에서 이어서 오지 않은 승차권 화면(이전 승차권)은 순번을 올리지 않는다. 예매하다 홈이나 목록으로 나갔다 연 것도 같다.
         val feature = map.feature(next.feature) ?: return
         val done = ScreenStatus.classify(map, next.feature, screen, next.seen) == ScreenKind.DONE && followed
         if (screen != feature.done?.screen || done) progress = progress?.at(feature.route, screen)
+    }
+
+    /** 지금 화면이 고르는 화면인 홈 칸. 역 고르기 화면은 [GuideSession.homeItem]으로 나눈다. */
+    private fun opened(map: Connectome, session: GuideSession, screen: String): Set<HomeField> {
+        val home = homeOf(map, session) ?: return emptySet()
+        val fields = KorailHome.fieldEdges(map.usableEdges(home, session.feature)).filterValues { it.to == screen }.keys
+        return if (screen == KorailHome.stationScreen(map, session.feature)) fields.filter { it == session.homeItem }.toSet() else fields
     }
 
     /** 제목이 하나만 보이면 제목으로, 아니면 홈에서 누른 칸으로 정한다. 둘 다 모르면 짐작하지 않는다. */
@@ -277,6 +321,7 @@ internal class ContinuousGuide(
         if (HOME_VALUE in step.edge.say.orEmpty() && !readsHome(step)) step.copy(say = step.say.replace(CHANGE_CLAUSE, "")) else step
 
     private companion object {
+        const val SEAT = "seat"
         const val HOME_VALUE = "{${ConnectomeDecider.HOME_PREFIX}"
         const val CHANGE_CLAUSE = "바꾸시려면 그 칸을 누르고, "
     }

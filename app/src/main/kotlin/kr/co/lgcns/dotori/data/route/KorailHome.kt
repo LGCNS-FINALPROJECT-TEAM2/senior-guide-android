@@ -105,6 +105,9 @@ internal object KorailHome {
         val values = read(fields, elements)
         val unread = if (session.homeReread) ConnectomeStep.Reason.ASK_HOME else ConnectomeStep.Reason.REREAD_HOME
         for (field in HomeField.entries) {
+            if (field in session.toPick) {
+                return ConnectomeDecider.Pick.Edge(fields[field] ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NO_EDGE))
+            }
             val slot = field.slot ?: continue
             val goal = session.slots[slot] ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NEED_SLOT)
             // 비교할 칸을 짚을 길이 없으면 값과 상관없이 넘어가지 않는다.

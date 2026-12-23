@@ -9,6 +9,7 @@ package kr.co.lgcns.dotori.data.route
  * @param pickDone 지금 화면에서 사용자가 고르기를 마쳤는지(인원 · 날짜 · 자리).
  * @param homeReread 홈 값을 이미 한 번 다시 읽었는지.
  * @param homeReadOutDone 열차 조회 전에 출발역 · 인원 · 좌석을 이미 읽어 드렸는지.
+ * @param toPick 사용자가 바꾸겠다고 한 홈 칸 중 화면 값과 비교하지 않는 칸(출발역 · 인원 · 좌석). 그 칸을 열면 빠진다.
  */
 internal data class GuideSession(
     val feature: String,
@@ -18,6 +19,7 @@ internal data class GuideSession(
     val pickDone: Boolean = false,
     val homeReread: Boolean = false,
     val homeReadOutDone: Boolean = false,
+    val toPick: Set<HomeField> = emptySet(),
 )
 
 /** 커넥톰으로 정한 다음 행동. 앱은 대신 누르지 않는다. */
@@ -92,6 +94,9 @@ internal sealed interface ConnectomeStep {
 
         /** 달력에서 목표 날짜 칸을 하나로 정하지 못했다. 짚지 않고 서버에 넘긴다. */
         DATE_NOT_FOUND,
+
+        /** 목표 값을 바꿨는데 고를 칸이 있는 화면(홈)이 아니다. 돌아가는 길은 커넥톰에 없어 서버에 넘긴다. */
+        GOAL_CHANGED,
     }
 }
 
