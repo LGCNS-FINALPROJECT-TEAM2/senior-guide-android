@@ -34,5 +34,11 @@
     <string name="start_open">%1$s 열기</string>
     <string name="start_learning">이건 아직 익히는 중이에요. 같이 찾아볼게요</string>
     <string name="start_opening">%1$s를 열고 있어요</string>
+    <!-- 313 되돌릴 수 없는 버튼 전 확인(3.5.3.3, 화면 명세 313) -->
+    <string name="reserve_title">이대로 예매할까요?</string>
+    <string name="reserve_checking">내용을 확인하고 있어요</string>
+    <string name="reserve_look_yourself">내용을 직접 봐 주세요</string>
+    <string name="reserve_check_seat">고른 자리가 맞는지 봐 주세요</string>
+    <string name="reserve_checked">확인했어요</string>
     <string name="answer_limit_end">잘 알아듣지 못했어요</string>
 </resources>
