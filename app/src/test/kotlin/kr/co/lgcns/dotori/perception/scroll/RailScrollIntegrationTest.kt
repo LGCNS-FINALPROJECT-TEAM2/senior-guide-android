@@ -41,7 +41,11 @@ class RailScrollIntegrationTest {
     private val sample = PositionSamples
     private val moved = PixelBox(10, 180, 120, 240)
     private var screen: RailTargets? = sample.screen
-    private val tracker = RailScreenTracker({ active }, { reads++; screen }, timer) { state = it }
+    private var onPublish: () -> Unit = {}
+    private val tracker = RailScreenTracker({ active }, { reads++; screen }, timer) {
+        state = it
+        onPublish()
+    }
     private fun highlight(idx: Int = 3) = checkNotNull(tracker.readHome()).also {
         val result = tracker.showHighlight(C1Target(idx), it, { p -> shown.add(p.bounds) }, { hidden++ })
         assertTrue(result is Position.Highlight)
@@ -69,6 +73,81 @@ class RailScrollIntegrationTest {
         assertEquals(Position.Hold.STALE, tracker.resolve(C1Target(3), old))
         tracker.clear()
         assertEquals(2, hidden)
+    }
+
+    @Test fun waitDuringScrollReadsOnceWithoutRestoringAndNeedsFreshGuide() {
+        val old = highlight()
+        scroll()
+        advance(199)
+        tracker.setGuideWaiting(true)
+        screen = sample.withFrom(sample.button.copy(bounds = moved))
+        advance(1)
+        assertEquals(1, reads)
+        assertEquals(RailScreen.HOME, state)
+        assertEquals(1, hidden)
+        assertEquals(listOf(sample.parent), shown)
+        tracker.setGuideWaiting(false)
+        assertEquals(1, shown.size)
+        assertEquals(Position.Hold.STALE, tracker.resolve(C1Target(3), old))
+        highlight()
+        assertEquals(listOf(sample.parent, moved), shown)
+    }
+
+    @Test fun leavingWaitBeforeTimerFiresDoesNotReviveOldTarget() {
+        highlight()
+        scroll()
+        tracker.setGuideWaiting(true)
+        tracker.setGuideWaiting(false)
+        advance(200)
+        assertEquals(1, reads)
+        assertEquals(1, shown.size)
+    }
+
+    @Test fun repeatedWaitDismissesOnceAndBlocksBothDisplayPaths() {
+        val frame = highlight()
+        repeat(2) { tracker.setGuideWaiting(true) }
+        assertEquals(1, hidden)
+        assertSame(frame, tracker.readHome())
+        assertFalse(tracker.showBubble(frame, { fail() }, { fail() }))
+        assertEquals(Position.Hold.STALE, tracker.showHighlight(C1Target(3), frame, { fail() }, { fail() }))
+        tracker.setGuideWaiting(false)
+        assertTrue(tracker.showBubble(frame, {}, { hidden++ }))
+        tracker.setGuideWaiting(true)
+        tracker.clear()
+        assertEquals(2, hidden)
+    }
+
+    @Test fun waitPreservesServerListChangeExactlyOnce() {
+        assertTrue(tracker.observeServerScroll(highlight(), "s1", outcomes::add))
+        tracker.setGuideWaiting(true)
+        screen = sample.screen.copy(hits = sample.screen.hits +
+            ButtonHit(RailControl.DATE, 4, PixelBox(10, 400, 150, 450)))
+        advance(200)
+        assertTrue(outcomes.single() is ScrollOutcome.ListChanged)
+        assertEquals(1, reads)
+        assertEquals(1, shown.size)
+    }
+
+    @Test fun waitWhilePublishingSettledFrameDropsRestore() {
+        highlight()
+        scroll()
+        onPublish = {
+            tracker.setGuideWaiting(true)
+            tracker.setGuideWaiting(false)
+        }
+        advance(200)
+        assertEquals(1, shown.size)
+    }
+
+    @Test fun waitThenScreenChangeDiscardsLateScrollCallback() {
+        highlight()
+        scroll()
+        tracker.setGuideWaiting(true)
+        tracker.changed("other", 9)
+        jobs.single().run()
+        assertEquals(0, reads)
+        assertEquals(1, shown.size)
+        assertEquals(1, hidden)
     }
 
     @Test fun scrollCancelsPending80msAndRejectsLateCallback() {

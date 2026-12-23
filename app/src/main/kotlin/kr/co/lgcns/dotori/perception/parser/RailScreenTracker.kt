@@ -29,6 +29,7 @@ internal class RailScreenTracker(
     )
     private var binding: Binding? = null
     private var restore: Binding? = null
+    private var waiting = false
     private var normalRead: Cancelable? = null
     private var serverResult: ((ScrollOutcome) -> Unit)? = null
     private var lastScreen = RailScreen.NONE
@@ -49,6 +50,16 @@ internal class RailScreenTracker(
     fun clear() {
         railWindow = null
         invalidateFrame()
+    }
+
+    // WAIT invalidates presentation only. Keep the frame, scroll timer and server callback.
+    // Leaving WAIT permits a new guide but never replays the previous binding.
+    fun setGuideWaiting(value: Boolean) {
+        waiting = value
+        if (value) {
+            restore = null
+            invalidateDisplay()
+        }
     }
 
     private fun invalidateFrame() {
@@ -125,9 +136,7 @@ internal class RailScreenTracker(
     private fun settle(outcome: ScrollOutcome) {
         val targets = settledScreen
         settledScreen = null
-        val previous = restore
         val notify = serverResult
-        restore = null
         serverResult = null
         if (!active()) {
             clear()
@@ -137,9 +146,12 @@ internal class RailScreenTracker(
         railWindow = targets?.window
         accept(targets)
         if (ticket != generation || !active()) return
+        // Publishing the screen can synchronously enter WAIT and discard the pending binding.
+        val previous = restore
+        restore = null
         // Only a local move may restore the previous target. Never replay a standalone bubble.
         val home = current
-        if (previous != null && outcome == ScrollOutcome.LocalOnly && targets != null && home != null) {
+        if (!waiting && previous != null && outcome == ScrollOutcome.LocalOnly && targets != null && home != null) {
             val position = targets.guidePosition(previous.target, home.window)
             if (position is Position.Highlight) {
                 binding = previous
@@ -214,10 +226,10 @@ internal class RailScreenTracker(
 
     // A bubble without a target still belongs to one verified screen, never just a window ID.
     fun showBubble(expected: RailFrame, show: () -> Unit, hide: () -> Unit): Boolean {
-        if (current !== expected) return false
+        if (waiting || current !== expected) return false
         invalidateDisplay()
         refresh()
-        if (current !== expected) return false
+        if (waiting || current !== expected) return false
         dismiss = hide
         show()
         return true
@@ -227,9 +239,10 @@ internal class RailScreenTracker(
     fun showHighlight(
         target: C1Target, expected: RailFrame, show: (Position.Highlight) -> Unit, hide: () -> Unit,
     ): Position {
-        if (current !== expected) return Position.Hold.STALE
+        if (waiting || current !== expected) return Position.Hold.STALE
         invalidateDisplay()
         val position = resolve(target, expected)
+        if (waiting) return Position.Hold.STALE
         if (position is Position.Highlight) {
             binding = Binding(target, show, hide)
             dismiss = hide

@@ -33,6 +33,11 @@ internal open class DotoriApplication : Application() {
     fun readCurrentHome(): RailFrame? = tracker?.readHome()
     val trackedRailWindow: Int? get() = tracker?.trackedWindow
 
+    // Call on the main thread for the active request only. Resume on a validated new guide.
+    fun setGuideWaiting(waiting: Boolean) {
+        tracker?.setGuideWaiting(waiting)
+    }
+
     fun showCurrentBubble(expected: RailFrame, show: () -> Unit, hide: () -> Unit): Boolean =
         tracker?.showBubble(expected, show, hide) ?: false
 
@@ -74,8 +79,22 @@ internal open class DotoriApplication : Application() {
             activeSource = event
         }
 
+    /**
+     * 안내 중 토리 버튼을 누르면 306 열기 요청이 여기로 온다(3.2.1.1).
+     * 306 화면(3.2.1.3)은 이 값이 늘어나는 것을 보고 메뉴를 연다. 안내 중이 아니면 받지 않는다.
+     */
+    var menuRequests by mutableStateOf(0)
+        private set
+
+    fun requestMenu(): Boolean {
+        if (!GuideMenu.accepts(connected, activeSource)) return false
+        menuRequests += 1
+        return true
+    }
+
     fun closeGuide() {
         tracker?.clear()
+        tracker?.setGuideWaiting(false)
         complete?.invoke()
         complete = null
         activeSource = null
