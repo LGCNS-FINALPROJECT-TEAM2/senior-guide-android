@@ -28,6 +28,8 @@ internal val sample by lazy {
 }
 internal val elements get() = sample.getAsJsonObject("screen").getAsJsonArray("elements").map { it.asJsonObject }
 internal fun JsonObject.str(name: String) = get(name)?.takeUnless { it.isJsonNull }?.asString
+private fun JsonObject.optionalObject(name: String) = get(name)?.takeUnless { it.isJsonNull }?.asJsonObject
+private const val CLARIFY_LIMIT = "CLARIFY_LIMIT"
 
 internal fun bearer(raw: String) = kr.co.lgcns.dotori.data.remote.bearer(raw)
 
@@ -73,7 +75,16 @@ internal data class Reply(
     val highlight: Int? = null,
     val reason: String? = null,
     val packageName: String? = null
-)
+) {
+    val clarificationEnded get() = status == "STOP" && reason == CLARIFY_LIMIT
+
+    // A null choice means free text or speech. Only the server counts questions.
+    fun acceptsInput(choice: String? = null): Boolean {
+        if (status != "ASK") return session.isEmpty() && choice == null && !clarificationEnded
+        if (choice != null) return choice in options
+        return reason != CLARIFY_LIMIT && "YES" !in options
+    }
+}
 
 internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonObject) {
     fun intent(session: String, text: String, button: Boolean = false, voice: Boolean = false,
@@ -178,8 +189,15 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
     private fun decode(sid: String, status: String, r: JsonObject, request: JsonObject): Reply {
         require(status in setOf("ASK","OPEN_APP","GUIDE","PICK_BY_USER","STOP","DONE"))
         val ask = r.getAsJsonObject("ask")
-        val choices = ask?.getAsJsonArray("options")?.map { it.asString }.orEmpty()
-        val target = r.getAsJsonObject("target")
+        val reason = r.str("reason")
+        val choices = if (status == "ASK") {
+            ask?.getAsJsonArray("options")?.map { it.asString }?.filter { it.isNotBlank() }?.distinct().orEmpty()
+        } else emptyList()
+        if (reason == CLARIFY_LIMIT) {
+            require(status == "STOP" || (status == "ASK" && ask?.str("type") == "QUESTION" && choices.isNotEmpty()))
+        }
+        val target = r.optionalObject("target")
+        val scroll = r.optionalObject("scroll")
         val idx = if (status == "GUIDE" && target != null) {
             val n = requireNotNull(target.str("idx")?.toIntOrNull())
             val sent = request.getAsJsonObject("screen").getAsJsonArray("elements")
@@ -189,8 +207,8 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             n
         } else null
         val notices = r.getAsJsonArray("notices")?.mapNotNull { it.asJsonObject.str("text") }.orEmpty()
-        val msg = notices + listOfNotNull(ask?.str("text") ?: r.str("say"), r.getAsJsonObject("scroll")?.str("dir"))
-        return Reply(sid, status, msg.joinToString("\n"), choices, idx, r.str("reason"),
+        val msg = notices + listOfNotNull(ask?.str("text") ?: r.str("say"), scroll?.str("dir"))
+        return Reply(sid, status, msg.joinToString("\n"), choices, idx, reason,
             r.getAsJsonObject("app")?.str("package"))
     }
 }
