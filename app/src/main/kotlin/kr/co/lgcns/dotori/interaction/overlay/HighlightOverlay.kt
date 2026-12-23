@@ -17,6 +17,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import kr.co.lgcns.dotori.guide.highlight.HighlightCommand
+import kr.co.lgcns.dotori.guide.highlight.HighlightDisplay
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
 
 /**
@@ -34,7 +35,7 @@ class HighlightOverlay(
     private val context: Context,
     private val windowManager: WindowManager,
     private val onArea: (List<Box>) -> Unit = {},
-) {
+) : HighlightDisplay {
     private val overlay = SingleOverlay<HighlightView>(
         add = { windowManager.addView(it, params()) },
         remove = { windowManager.removeViewImmediate(it) },
@@ -68,7 +69,10 @@ class HighlightOverlay(
         HighlightCommand.Keep -> false
     }
 
-    fun hide() {
+    override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean =
+        apply(command, neighbors, keepClear)
+
+    override fun hide() {
         overlay.hide()
         onArea(emptyList())
     }

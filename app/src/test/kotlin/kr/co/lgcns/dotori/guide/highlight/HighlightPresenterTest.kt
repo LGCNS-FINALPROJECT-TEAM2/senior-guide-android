@@ -1,0 +1,106 @@
+package kr.co.lgcns.dotori.guide.highlight
+
+import kr.co.lgcns.dotori.interaction.overlay.Box
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HighlightPresenterTest {
+    private class FakeDisplay(var works: Boolean = true) : HighlightDisplay {
+        val shown = mutableListOf<String>()
+        var visible = false
+        var hides = 0
+        override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
+            if (!works) return false
+            shown += command.step
+            visible = true
+            return true
+        }
+        override fun hide() {
+            hides++
+            visible = false
+        }
+    }
+
+    private val display = FakeDisplay()
+    private val spoken = mutableListOf<String>()
+    private val presenter = HighlightPresenter(display) { step, _ -> spoken += step }
+    private val departure = Box(101f, 496f, 472f, 631f)
+    private val station = Box(40f, 1040f, 1040f, 1170f)
+
+    @Test fun showDrawsAndSpeaksOnce() {
+        assertTrue(presenter.show("302", departure, "출발역을 눌러 주세요"))
+        assertEquals(listOf("302"), display.shown)
+        assertEquals(listOf("302"), spoken)
+    }
+
+    @Test fun samePositionAgainIsNotRedrawnOrRespoken() {
+        presenter.show("302", departure, "출발역을 눌러 주세요")
+        assertTrue(presenter.show("302", departure, "출발역을 눌러 주세요"))
+        assertEquals(1, display.shown.size)
+        assertEquals(1, spoken.size)
+    }
+
+    @Test fun movedPositionOfTheSameStepRedrawsWithoutSpeaking() {
+        presenter.show("305", station, "대전을 눌러 주세요")
+        presenter.show("305", Box(40f, 740f, 1040f, 870f), "대전을 눌러 주세요")
+        assertEquals(2, display.shown.size)
+        assertEquals(listOf("305"), spoken)
+    }
+
+    @Test fun hideRemovesRightAway() {
+        presenter.show("302", departure, "출발역을 눌러 주세요")
+        presenter.hide()
+        assertFalse(display.visible)
+        assertFalse(presenter.isShowing)
+    }
+
+    @Test fun afterScreenChangeANewPositionShowsAgain() {
+        presenter.show("302", departure, "출발역을 눌러 주세요")
+        presenter.hide()
+        assertTrue(presenter.show("305", station, "대전을 눌러 주세요"))
+        assertTrue(display.visible)
+    }
+
+    @Test fun scrollHidesAndOnlyANewPositionAfterStoppingRestores() {
+        presenter.show("305", station, "대전을 눌러 주세요")
+        presenter.scrollStarted()
+        assertFalse(display.visible)
+        assertFalse(presenter.show("305", station, "대전을 눌러 주세요")) // 스크롤 중
+        presenter.scrollSettled()
+        assertTrue(presenter.show("305", Box(40f, 740f, 1040f, 870f), "대전을 눌러 주세요"))
+        assertEquals(listOf("305"), spoken) // 복구는 읽지 않음
+    }
+
+    @Test fun failedDisplayDoesNotSpeak() {
+        display.works = false
+        assertFalse(presenter.show("302", departure, "출발역을 눌러 주세요"))
+        assertTrue(spoken.isEmpty())
+        display.works = true
+        assertTrue(presenter.show("302", departure, "출발역을 눌러 주세요"))
+        assertEquals(listOf("302"), spoken)
+    }
+
+    @Test fun nothingShowsAfterClose() {
+        presenter.show("302", departure, "출발역을 눌러 주세요")
+        presenter.close()
+        assertFalse(presenter.show("305", station, "대전을 눌러 주세요"))
+        assertFalse(display.visible)
+        assertEquals(listOf("302"), spoken)
+    }
+
+    @Test fun restartBeginsANewGuide() {
+        presenter.show("302", departure, "출발역을 눌러 주세요")
+        presenter.close()
+        presenter.restart()
+        assertTrue(presenter.show("302", departure, "출발역을 눌러 주세요"))
+        assertEquals(listOf("302", "302"), spoken)
+    }
+
+    @Test fun waitClearsTheHighlight() {
+        presenter.show("302", departure, "출발역을 눌러 주세요")
+        presenter.waiting()
+        assertFalse(display.visible)
+    }
+}
