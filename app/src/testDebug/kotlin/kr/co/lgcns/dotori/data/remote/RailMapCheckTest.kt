@@ -13,7 +13,7 @@ class RailMapCheckTest {
     private val requests = mutableListOf<Request>()
     private val index = """{"apps":[{"package":"com.korail.talk","category":"TRAVEL_AND_LOCAL","map_version":6}]}"""
     private val file = """{
-      "package":"com.korail.talk","schema_version":"c3/0.4.0","map_version":6,
+      "package":"com.korail.talk","category":"TRAVEL_AND_LOCAL","schema_version":"c3/0.4.0","map_version":6,
       "published_at":"2026-12-21T10:00:00Z","app_version_range":{"from":"7.1.5","to":"7.1.10"},
       "match_defaults":{"min_overlap":0.5,"min_margin":null},
       "features":[{"key":"book","name":"예매","route":["HOME"],"done":{"screen":"HOME"}}],
@@ -50,6 +50,39 @@ class RailMapCheckTest {
         val check = RailMapCheck(base, "a.b.c", client)
         if (cancel) check.cancel()
         return check.run(version)
+    }
+
+    private val category = """"category":"TRAVEL_AND_LOCAL","""
+    private val unknown = """"category":null,"""
+    private val missing = ""
+
+    private fun checkCategories(inList: String, inFile: String, accepted: Boolean) {
+        val result = runCheck(list = index.replace(category, inList), body = file.replace(category, inFile))
+        val expected = if (accepted) MapResult.Match(RAIL_PACKAGE, "7.1.10", 6, 1, 0) else MapResult.Failure.INVALID
+        assertEquals(expected, result)
+        assertEquals(if (inList == missing) 1 else 2, requests.size)
+    }
+
+    @Test fun categoryValueValue() = checkCategories(category, category, true)
+    @Test fun categoryValueNull() = checkCategories(category, unknown, true)
+    @Test fun categoryValueMissing() = checkCategories(category, missing, false)
+    @Test fun categoryNullValue() = checkCategories(unknown, category, true)
+    @Test fun categoryNullNull() = checkCategories(unknown, unknown, true)
+    @Test fun categoryNullMissing() = checkCategories(unknown, missing, false)
+    @Test fun categoryMissingValue() = checkCategories(missing, category, false)
+    @Test fun categoryMissingNull() = checkCategories(missing, unknown, false)
+    @Test fun categoryMissingMissing() = checkCategories(missing, missing, false)
+
+    @Test fun categoryRejectsInvalidValuesButAllowsNullForAnotherApp() {
+        for (bad in listOf("123", "\"null\"", "\"UNKNOWN\"", "false")) {
+            val field = "\"category\":$bad,"
+            assertEquals(MapResult.Failure.INVALID, runCheck(list = index.replace(category, field)))
+            assertEquals(1, requests.size)
+            assertEquals(MapResult.Failure.INVALID, runCheck(body = file.replace(category, field)))
+            assertEquals(2, requests.size)
+        }
+        val mixed = index.replace("[{", """[{"package":"org.example","category":null,"map_version":null},{""")
+        assertTrue(runCheck(list = mixed) is MapResult.Match)
     }
 
     @Test fun fetchesOnlyTheIndexAndMatchingRailFile() {

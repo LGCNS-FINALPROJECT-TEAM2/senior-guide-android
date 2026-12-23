@@ -29,6 +29,14 @@ private fun JsonElement.text() = jsonPrimitive.run {
     content
 }
 private fun JsonObject.text(key: String) = field(key).text()
+
+// APP-11-03: the key is mandatory, but a null classification is not an unsupported app.
+private val categories = setOf("COMMUNICATION", "TRAVEL_AND_LOCAL", "FOOD_AND_DRINK")
+private fun JsonObject.validateCategory() {
+    val value = field("category")
+    require(value is JsonNull || value.text() in categories)
+}
+
 private fun JsonObject.revision() = field("map_version").jsonPrimitive.run {
     require(!isString)
     requireNotNull(content.toLongOrNull()).also { require(it > 0) }
@@ -60,7 +68,7 @@ internal fun indexRevision(raw: String, version: String): MapIndex? {
     for (app in entries) {
         app.text("package")
         app["name"]?.stringValue()
-        require(app.text("category") in setOf("COMMUNICATION", "TRAVEL_AND_LOCAL", "FOOD_AND_DRINK"))
+        app.validateCategory()
         if (app.field("map_version") !is JsonNull) app.revision()
         app["app_version_range"]?.takeUnless { it is JsonNull }?.jsonObject?.let { range ->
             range["from"]?.stringValue()
@@ -68,7 +76,6 @@ internal fun indexRevision(raw: String, version: String): MapIndex? {
         }
     }
     val rail = entries.singleOrNull { it.text("package") == RAIL_PACKAGE } ?: return null
-    require(rail.text("category") == "TRAVEL_AND_LOCAL")
     if (rail.field("map_version") is JsonNull) return null
     val range = rail["app_version_range"]?.takeUnless { it is JsonNull }?.jsonObject
     if (range != null && !range.supports(version, partial = true)) return null
@@ -81,7 +88,7 @@ internal fun verifyMap(raw: String, version: String, expected: MapIndex): MapRes
         "match_defaults", "features", "screens", "edges", "risk_rules")
     require(map.text("schema_version") == "c3/0.4.0" && map.text("package") == RAIL_PACKAGE)
     if (map.revision() != expected.revision) return MapResult.Failure.WRONG_REVISION
-    if ("category" in map) require(map.text("category") == "TRAVEL_AND_LOCAL")
+    map.validateCategory()
     val range = map.field("app_version_range").jsonObject
     if (!range.supports(version)) return MapResult.Failure.UNSUPPORTED
     expected.range?.let {
