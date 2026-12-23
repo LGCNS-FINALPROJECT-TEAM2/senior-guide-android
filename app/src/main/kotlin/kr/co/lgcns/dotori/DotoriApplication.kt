@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kr.co.lgcns.dotori.data.remote.GuideTransport
 import kr.co.lgcns.dotori.guide.input.InputMode
+import kr.co.lgcns.dotori.guide.input.InputSession
 
 /** Process scope: a recreated Activity and the service share a single entry point. */
 internal open class DotoriApplication : Application() {
@@ -57,6 +58,9 @@ internal open class DotoriApplication : Application() {
     var goal by mutableStateOf<Goal?>(null)
         private set
 
+    /** 202 · 203 입력 단계. Activity가 다시 만들어져도 남도록 여기에 둔다. */
+    val input = InputSession()
+
     fun submitGoal(text: String, mode: InputMode): Boolean {
         if (!connected || activeSource == null || goal != null) return false
         goal = Goal(text, mode)
@@ -68,6 +72,7 @@ internal open class DotoriApplication : Application() {
         complete = null
         activeSource = null
         goal = null
+        input.clear()
     }
 
     data class Goal(val text: String, val mode: InputMode)

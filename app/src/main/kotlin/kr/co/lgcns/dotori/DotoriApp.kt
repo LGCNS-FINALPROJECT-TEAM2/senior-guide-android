@@ -12,7 +12,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import kr.co.lgcns.dotori.guide.input.InputFlow
 import kr.co.lgcns.dotori.guide.input.InputStep
 import kr.co.lgcns.dotori.interaction.voice.SpeechEvent
 import kr.co.lgcns.dotori.interaction.voice.SpeechInput
@@ -31,26 +30,28 @@ import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
     val context = LocalContext.current
     val speech = remember { SpeechInput(context.applicationContext) }
-    val flow = remember { InputFlow() }
-    var step by remember { mutableStateOf<InputStep?>(null) }
-    var voice by remember { mutableStateOf(VoiceState.READY) }
-    var attempt by remember { mutableIntStateOf(0) }
+    // 입력 단계는 앱에 둔다. 회전 · 글자 크기 변경으로 화면이 다시 만들어져도 이어진다(#30 리뷰 ②).
+    val input = app.input
+    val flow = input.flow
+    val step = input.step
+    var voice by remember {
+        mutableStateOf(if ((step as? InputStep.Listen)?.retry == true) VoiceState.RETRY else VoiceState.READY)
+    }
 
     fun go(next: InputStep) {
         when (next) {
             is InputStep.Send -> {
                 speech.cancel()
-                if (app.submitGoal(next.text, next.mode)) step = next
+                if (app.submitGoal(next.text, next.mode)) input.moveTo(next)
             }
             InputStep.Ignored -> Unit
             is InputStep.Listen -> {
                 voice = if (next.retry) VoiceState.RETRY else VoiceState.READY
-                step = next
-                attempt++
+                input.moveTo(next)
             }
             is InputStep.Type -> {
                 speech.cancel()
-                step = next
+                input.moveTo(next)
             }
         }
     }
@@ -65,16 +66,16 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
     LaunchedEffect(app.activeSource) {
         if (app.activeSource == null) {
             speech.cancel()
-            step = null
+            input.clear()
         }
     }
     // 토리 버튼으로 열렸으면 바로 듣기 시작(권한이 없으면 묻지 않고 203).
     LaunchedEffect(toriEntry) {
         if (toriEntry > 0 && app.activeSource == GuideSource.TORI && step == null) begin(context.hasMic())
     }
-    // 202에 들어갈 때마다 한 번 듣는다.
-    LaunchedEffect(attempt) {
-        if (step !is InputStep.Listen) return@LaunchedEffect
+    // 202에 들어갈 때마다 한 번 듣는다. 화면이 다시 만들어지면 같은 202를 다시 듣는다(실패로 세지 않음).
+    LaunchedEffect(input.attempt) {
+        if (input.step !is InputStep.Listen) return@LaunchedEffect
         speech.listen { event ->
             when (event) {
                 SpeechEvent.Ready -> if (voice != VoiceState.RETRY) voice = VoiceState.READY
