@@ -6,6 +6,8 @@ import android.os.Looper
 import android.view.WindowManager
 import androidx.compose.runtime.*
 import kr.co.lgcns.dotori.data.remote.*
+import kr.co.lgcns.dotori.guide.engine.ConfirmCommand
+import kr.co.lgcns.dotori.guide.engine.ContinuousGuide
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
@@ -31,6 +33,13 @@ internal class DebugGuideConfig : DotoriApplication() {
     private var accepting by mutableStateOf(true)
     private var openRail by mutableStateOf(false)
     private var canRetry by mutableStateOf(false)
+
+    fun bindBooking(
+        guide: ContinuousGuide, read: () -> BookingScreen?, emit: (ConfirmCommand) -> Unit,
+    ): BookingFlow? {
+        if (activeSource == null || awaitingHome || connection() == null) return null
+        return session?.bindBooking(guide, read, emit)
+    }
 
     @Suppress("DEPRECATION")
     private fun installed(name: String) = try {

@@ -139,7 +139,7 @@ class WaitRetryTest {
         timer.fire()
         retry.onResponse(nextBody("r1", "WAIT", ""","reason":"AI_TIMEOUT","retryAfterMs":3000"""))
         timer.fire()
-        retry.onResponse(nextBody("r2", "GUIDE", ""","target":{"idx":3}"""))
+        retry.onResponse(nextBody("r2", "GUIDE", ""","source":"MAP","target":{"idx":3}"""))
 
         assertEquals(listOf("r1", "r2"), sender.sent.map { it.requestId })
         assertEquals(listOf("waiting", "waiting", "result"), listener.events)
@@ -302,7 +302,7 @@ class WaitRetryTest {
         retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
         timer.fire()
 
-        retry.onResponse(nextBody("r0", "GUIDE", ""","target":{"idx":3}"""))
+        retry.onResponse(nextBody("r0", "GUIDE", ""","source":"MAP","target":{"idx":3}"""))
 
         assertEquals(listOf("waiting"), listener.events)
         assertEquals(WaitRetry.State.AWAITING, retry.state)

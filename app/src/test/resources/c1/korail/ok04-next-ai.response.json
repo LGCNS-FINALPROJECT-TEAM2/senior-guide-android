@@ -9,7 +9,7 @@
   "say": "'출발'을 누르세요",
   "sub": "서울역을 고를 거예요",
   "source": "AI",
-  "confidence": 0.86,
+  "confidence": 0.92,
   "expectNext": "역 고르기",
   "timing": {
     "serverMs": 2310,
