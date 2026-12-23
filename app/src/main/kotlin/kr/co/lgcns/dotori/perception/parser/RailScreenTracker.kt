@@ -7,6 +7,9 @@ import kr.co.lgcns.dotori.perception.privacy.RailFrame
 import kr.co.lgcns.dotori.perception.privacy.homeFrame
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 import kr.co.lgcns.dotori.perception.resolver.guidePosition
+import kr.co.lgcns.dotori.guide.wait.Cancelable
+import kr.co.lgcns.dotori.guide.wait.RetryTimer
+import kr.co.lgcns.dotori.perception.scroll.*
 
 internal enum class RailScreen { NONE, HOME, STATION }
 
@@ -14,15 +17,30 @@ internal enum class RailScreen { NONE, HOME, STATION }
 internal class RailScreenTracker(
     private val active: () -> Boolean,
     private val read: () -> RailTargets?,
+    private val timer: RetryTimer = RetryTimer { _, _ -> error("No refresh timer installed") },
     private val publish: (RailScreen) -> Unit,
 ) {
     private var current: RailFrame? = null
     private var railWindow: Int? = null
     private var generation = 0L
     private var dismiss: (() -> Unit)? = null
+    private class Binding(
+        val target: C1Target, val show: (Position.Highlight) -> Unit, val hide: () -> Unit,
+    )
+    private var binding: Binding? = null
+    private var restore: Binding? = null
+    private var normalRead: Cancelable? = null
+    private var serverResult: ((ScrollOutcome) -> Unit)? = null
+    private var lastScreen = RailScreen.NONE
+    // Keep the validated screen marker even if ScrollTracker rejects the previous position.
+    private var settledScreen: RailTargets? = null
+    private val scroll = ScrollTracker<Unit>(
+        timer, ::hideForScroll, ::readAfterScroll, { _, _, outcome -> settle(outcome) },
+    )
     val trackedWindow: Int? get() = current?.window ?: railWindow
 
     private fun invalidateDisplay() {
+        binding = null
         val remove = dismiss
         dismiss = null
         remove?.invoke()
@@ -34,10 +52,102 @@ internal class RailScreenTracker(
     }
 
     private fun invalidateFrame() {
+        normalRead?.cancel()
+        normalRead = null
+        scroll.cancel()
+        settledScreen = null
+        restore = null
+        serverResult = null
+        lastScreen = RailScreen.NONE
         generation++
         current = null
         invalidateDisplay()
         publish(RailScreen.NONE)
+    }
+
+    fun scheduleRefresh(update: () -> Unit) {
+        if (scroll.scrolling || !active()) return
+        normalRead?.cancel()
+        normalRead = timer.schedule(80L, update)
+    }
+
+    // A content event accompanying a scroll must neither shorten nor restart the 200 ms wait.
+    fun routeScrollEvent(owner: CharSequence?, window: Int, scrolled: Boolean, content: Boolean): Boolean {
+        if (!active() || owner?.toString() != PrivacyGuard.RAIL || window < 0) return false
+        if (content) return scroll.scrolling && window == railWindow
+        if (!scrolled) return false
+        if (scroll.scrolling && window == railWindow) {
+            scroll.onScroll()
+            return true
+        }
+        if (trackedWindow != window) clear()
+        railWindow = window
+        // Local gestures never issue a request or replace the engine's snapshot ID.
+        scroll.begin(ScrollSource.LOCAL, "local", frame(window, lastScreen, current))
+        return true
+    }
+
+    fun observeServerScroll(expected: RailFrame, snapshotId: String, result: (ScrollOutcome) -> Unit): Boolean {
+        if (!active() || current !== expected || snapshotId.isBlank() || scroll.scrolling) return false
+        railWindow = expected.window
+        serverResult = result
+        scroll.begin(ScrollSource.SERVER, snapshotId, frame(expected.window, lastScreen, expected))
+        return true
+    }
+
+    private fun frame(window: Int, screen: RailScreen, home: RailFrame?) =
+        ScrollFrame(window, screen.name, home?.buttons?.keys.orEmpty().map { it.idx.toLong() })
+
+    private fun hideForScroll() {
+        generation++
+        normalRead?.cancel()
+        normalRead = null
+        restore = binding
+        current = null
+        invalidateDisplay()
+    }
+
+    private fun readAfterScroll(): ScrollRead<Unit>? {
+        if (!active()) return null
+        val ticket = generation
+        val targets = read()?.takeIf { it.window >= 0 } ?: return null
+        if (ticket != generation || !active()) return null
+        val home = targets.homeFrame()
+        val screen = when {
+            home != null -> RailScreen.HOME
+            targets.station -> RailScreen.STATION
+            else -> return null
+        }
+        settledScreen = targets
+        return ScrollRead(frame(targets.window, screen, home), null)
+    }
+
+    private fun settle(outcome: ScrollOutcome) {
+        val targets = settledScreen
+        settledScreen = null
+        val previous = restore
+        val notify = serverResult
+        restore = null
+        serverResult = null
+        if (!active()) {
+            clear()
+            return
+        }
+        val ticket = generation
+        railWindow = targets?.window
+        accept(targets)
+        if (ticket != generation || !active()) return
+        // Only a local move may restore the previous target. Never replay a standalone bubble.
+        val home = current
+        if (previous != null && outcome == ScrollOutcome.LocalOnly && targets != null && home != null) {
+            val position = targets.guidePosition(previous.target, home.window)
+            if (position is Position.Highlight) {
+                binding = previous
+                dismiss = previous.hide
+                previous.show(position)
+            }
+        }
+        if (ticket == generation && active()) notify?.invoke(outcome)
     }
 
     fun changed(packageName: CharSequence?, windowId: Int = -1): (() -> Unit)? {
@@ -69,18 +179,24 @@ internal class RailScreenTracker(
     }
 
     private fun refresh(): RailTargets? {
+        if (scroll.scrolling) return null
         val targets = if (active()) read() else null
+        accept(targets)
+        return targets
+    }
+
+    private fun accept(targets: RailTargets?) {
         val home = targets?.takeUnless { it.station }?.homeFrame()
         if (current != home) {
             current = home
             invalidateDisplay()
         }
-        publish(when {
+        lastScreen = when {
             home != null -> RailScreen.HOME
             targets?.station == true -> RailScreen.STATION
             else -> RailScreen.NONE
-        })
-        return targets
+        }
+        publish(lastScreen)
     }
 
     fun readHome(): RailFrame? {
@@ -115,6 +231,7 @@ internal class RailScreenTracker(
         invalidateDisplay()
         val position = resolve(target, expected)
         if (position is Position.Highlight) {
+            binding = Binding(target, show, hide)
             dismiss = hide
             show(position)
         }

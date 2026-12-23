@@ -7,6 +7,8 @@ import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import kr.co.lgcns.dotori.DotoriApplication
+import kr.co.lgcns.dotori.guide.wait.Cancelable
+import kr.co.lgcns.dotori.guide.wait.RetryTimer
 import kr.co.lgcns.dotori.perception.privacy.SafeRailReader
 
 /** No screen reads outside an explicit guide session. */
@@ -19,7 +21,11 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        app.serviceChanged(reader)
+        app.serviceChanged(reader, RetryTimer { delay, action ->
+            val task = Runnable { action() }
+            refresh.postDelayed(task, delay)
+            Cancelable { refresh.removeCallbacks(task) }
+        })
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -29,7 +35,11 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         }
         // An overlay redraw must not cancel a pending read of the underlying screen.
         if (event != null && isGuideOverlayEvent(event)) return
-        refresh.removeCallbacksAndMessages(null)
+        if (event != null && app.routeScrollEvent(
+                event.packageName, event.windowId,
+                scrolled = event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED,
+                content = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            )) return
         // Never retain the event or inspect its text/source. Other packages only invalidate.
         val update = if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && event.packageName == null) {
             val changes = event.windowChanges
@@ -42,8 +52,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         } else {
             app.screenChanged(event?.packageName, event?.windowId ?: -1)
         }
-        if (update == null) return
-        refresh.postDelayed({ update() }, 80L)
+        if (update != null) app.scheduleRefresh(update)
     }
 
     private fun isGuideOverlayEvent(event: AccessibilityEvent): Boolean {
