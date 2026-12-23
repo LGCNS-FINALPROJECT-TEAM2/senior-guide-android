@@ -54,6 +54,12 @@ class GuideApiTest {
         assertNull(apps("s", null))
     }
 
+    @Test fun failedInstallCheckIsUnknownNotEmpty() {
+        assertEquals(listOf(RAIL), installedGuideApps { it == RAIL })
+        assertEquals(emptyList<String>(), installedGuideApps { false })
+        assertNull(installedGuideApps { throw RuntimeException("PackageManager") })
+    }
+
     @Test fun protectCredentials() {
         assertNull(bearer("bad"))
         assertNull(bearer("a.b.c\nX: bad"))
