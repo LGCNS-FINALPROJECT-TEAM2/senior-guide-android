@@ -90,7 +90,7 @@ internal class MapCheckActivity : Activity() {
             MapResult.Failure.WRONG_REVISION -> "목록과 파일의 판 번호가 다릅니다."
             MapResult.Failure.UNSUPPORTED -> "지원 버전 범위를 확인하세요."
             MapResult.Failure.NETWORK -> "$stage 통신 실패"
-            MapResult.Failure.HEADERS -> "$stage 응답에 추적 번호 또는 파일 태그가 없습니다."
+            MapResult.Failure.HEADERS -> "$stage 응답의 추적 번호 또는 파일 태그를 확인하세요."
             MapResult.Failure.CANCELLED -> "조회가 취소됐습니다."
         }
     }

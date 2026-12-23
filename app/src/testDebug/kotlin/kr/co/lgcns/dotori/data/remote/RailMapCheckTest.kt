@@ -25,6 +25,7 @@ class RailMapCheckTest {
         body: String = file, version: String? = "7.1.10", list: String = index,
         listCode: Int = 200, fileCode: Int = 200, headers: Boolean = true,
         base: String = "https://example.org", cancel: Boolean = false, tag: Boolean = true,
+        fileTag: String? = null,
     ): MapResult {
         requests.clear()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -37,7 +38,11 @@ class RailMapCheckTest {
                 .apply {
                     if (headers) {
                         header("X-Trace-Id", "test")
-                        if (!first && tag) header("ETag", "\"fixture\"")
+                        if (!first && tag) {
+                            val encoded = java.net.URLEncoder.encode(version.orEmpty(), "UTF-8")
+                                .replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
+                            header("ETag", fileTag ?: "\"com.korail.talk-v6-$encoded\"")
+                        }
                     }
                 }
                 .code(code).message("fixture").body((if (first) list else body).toResponseBody()).build()
@@ -127,6 +132,85 @@ class RailMapCheckTest {
         assertEquals(1, requests.size)
         assertEquals(MapResult.Failure.HEADERS, runCheck(tag = false))
         assertEquals(2, requests.size)
+    }
+
+    private val journey = file
+        .replace("\"route\":[\"HOME\"]", """"slots":["arrival"],"route":["HOME","PAY"]""")
+        .replace("\"screen\":\"HOME\"", """"screen":"PAY","after":"HOME"""")
+        .replace("\"risk\":\"NONE\"}", """
+            "risk":"CONFIRM","valid":{"from":"7.1.5"}},
+            {"key":"PAY","name":"결제","match":{"tokens":["TEXT:결제"],"title":null,
+             "required_text":["결제"],"min_elements":0,"max_elements":5,"activity":null},
+             "risk":"WAIT","sensitive_kind":"PAYMENT"}
+        """)
+        .replace("\"edges\":[]", """
+            "edges":[{"id":"e-1","feature":"book","from":"HOME","to":"PAY","action":"TAP",
+            "selector":{"role":"BUTTON","pick":"only","text_has":"예매","region":"main","screen_has":["홈"]},
+            "confirm":true,"important":true,"say":"예매","status":"ACTIVE","source":"manual"}],
+            "risk_rules":[{"text_has":["예매"],"note":"확인"}]
+        """)
+
+    private fun rejectChanges(original: String, vararg changes: Pair<String, String>) {
+        for ((before, after) in changes) {
+            val bad = original.replace(before, after)
+            assertNotEquals(before, original, bad)
+            assertFalse(after, runCheck(bad) is MapResult.Match)
+        }
+    }
+
+    @Test fun acceptsConnectedScreensAndValidActions() {
+        assertEquals(MapResult.Match(RAIL_PACKAGE, "7.1.10", 6, 2, 1), runCheck(journey))
+        for (action in listOf(""""SCROLL","scroll":"NEXT"""", "\"WAIT\"", "\"PICK_BY_USER\"")) {
+            assertTrue(runCheck(journey.replace("\"TAP\"", action)) is MapResult.Match)
+        }
+    }
+
+    @Test fun rejectsMalformedMatchValues() {
+        for (invalid in listOf(""""title":123""", """"max_elements":-1""", """"tokens":false""",
+            """"required_text":42""", """"max_elements":0.5""", """"tokens":["button:조회"]""",
+            """"tokens":["BUTTON:"]""", """"required_text":[null]""")) {
+            rejectChanges(file, "\"title\":\"예매\"" to invalid)
+        }
+        rejectChanges(journey, "\"activity\":null" to "\"activity\":false", "min_elements\":0" to "min_elements\":6")
+    }
+
+    @Test fun rejectsInvalidSelectorsAndOptionalEdgeFields() {
+        rejectChanges(journey, "\"BUTTON\"" to "\"UNKNOWN\"", "\"only\"" to "\"last\"",
+            "\"main\"" to "\"left\"", "\"예매\",\"region\"" to "false,\"region\"",
+            "[\"홈\"]" to "[1]", "\"important\":true" to "\"important\":\"true\"",
+            "\"confirm\":true" to "\"confirm\":1", "\"e-1\"" to "\"E 1\"",
+            "\"TAP\"" to "\"SCROLL\"", "\"TAP\"" to "\"SCROLL\",\"scroll\":\"UP\"")
+    }
+
+    @Test fun rejectsMissingConfirmationAndHiddenConfirmations() {
+        rejectChanges(journey, "\"confirm\":true," to "", "\"confirm\":true" to "\"confirm\":false",
+            "\"important\":true" to "\"important\":false")
+        rejectChanges(journey.replace("CONFIRM", "NONE"), "\"confirm\":true," to "")
+    }
+
+    @Test fun rejectsInvalidKeysRangesAndRiskRules() {
+        rejectChanges(journey, "HOME" to "home", "arrival" to "Arrival", "book" to "Book",
+            "\"feature\":\"book\"" to "\"feature\":\"other\"", "\"valid\":{\"from\":\"7.1.5\"}" to "\"valid\":{}",
+            "\"valid\":{\"from\":\"7.1.5\"}" to "\"valid\":{\"from\":\"8\"}",
+            "[\"예매\"]" to "[]", "\"note\":\"확인\"" to "\"note\":null",
+            "\"schema_version\"" to "\"unexpected\":1,\"schema_version\"")
+    }
+
+    @Test fun checksIndexMetadataAndPartialRanges() {
+        for (extra in listOf(""""name":false""", """"app_version_range":{"from":"7.1.5","to":5}""")) {
+            assertFalse(runCheck(list = index.replace(":6", ":6,$extra")) is MapResult.Match)
+            assertEquals(1, requests.size)
+        }
+        val partial = index.replace(":6", """:6,"app_version_range":{"to":"7.1.10"}""")
+        assertTrue(runCheck(list = partial) is MapResult.Match)
+    }
+
+    @Test fun verifiesQuotedFileTagAgainstRequestedVersionAndRevision() {
+        for (wrong in listOf("\"com.korail.talk-v5-7.1.10\"", "\"com.korail.talk-v6-7.1.9\"", "\"other-v6-7.1.10\"")) {
+            assertFalse(runCheck(fileTag = wrong) is MapResult.Match)
+        }
+        assertTrue(runCheck(version = "7.1.5-한글 *~%+",
+            fileTag = "\"com.korail.talk-v6-7.1.5-%ED%95%9C%EA%B8%80%20%2A~%25%2B\"") is MapResult.Match)
     }
 
     @Test fun cancelledAndUnsafeOriginsNeverReachTransport() {
