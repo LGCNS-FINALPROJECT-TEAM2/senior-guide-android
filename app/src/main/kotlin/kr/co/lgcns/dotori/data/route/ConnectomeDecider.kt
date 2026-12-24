@@ -112,8 +112,10 @@ internal object ConnectomeDecider {
         val expected = session.seen.lastOrNull()
             ?.let { last -> map.edges.filter { it.from == last && it.isActive }.map { it.to } }
             .orEmpty()
-        return when (val match = ScreenMatcher.identify(map, elements, expected)) {
-            is ScreenMatch.Found -> decideOn(map, session, match.key, elements)
+        val labels = elements.filterNot { it.editable }
+        return when (val match = ScreenMatcher.identify(map, labels, expected)) {
+            ScreenMatch.Protected -> sensitive(null)
+            is ScreenMatch.Found -> decideOn(map, session, match.key, labels)
             is ScreenMatch.Ambiguous -> ConnectomeStep.Unresolved(ConnectomeStep.Reason.AMBIGUOUS)
             ScreenMatch.None -> ConnectomeStep.Unresolved(ConnectomeStep.Reason.UNREGISTERED)
         }
@@ -121,21 +123,26 @@ internal object ConnectomeDecider {
 
     /** 화면 키를 이미 안다고 보고 고른다. */
     fun decideOn(map: Connectome, session: GuideSession, screen: String, elements: List<UiText>): ConnectomeStep {
-        if (SensitiveScreen.isSensitive(elements)) return sensitive(screen)
+        if (elements.isNotEmpty() && SensitiveScreen.isSensitive(elements)) return sensitive(screen)
         val info = map.screen(screen)
-        val canSend = info?.sensitiveKind == null
+        if (info?.protection()?.blocked == true) {
+            if (info.protection() == Protection.SECURE) return sensitive(screen)
+            val wait = map.usableEdges(screen, session.feature).singleOrNull { it.action == "WAIT" }
+                ?: return sensitive(screen)
+            return stepOf(map, session, screen, wait, false, emptyMap())
+        }
         when (ScreenStatus.classify(map, session.feature, screen, session.seen)) {
             ScreenKind.UNREGISTERED -> return ConnectomeStep.Unresolved(ConnectomeStep.Reason.UNREGISTERED)
             ScreenKind.DONE -> return ConnectomeStep.Done(screen)
-            ScreenKind.NO_NEXT -> return ConnectomeStep.Unresolved(ConnectomeStep.Reason.NO_NEXT, screen, canSend)
+            ScreenKind.NO_NEXT -> return ConnectomeStep.Unresolved(ConnectomeStep.Reason.NO_NEXT, screen)
             ScreenKind.HAS_NEXT -> Unit
         }
         val candidates = map.usableEdges(screen, session.feature)
         val pick = KorailHome.choose(map, session, screen, candidates, elements)
             ?: choose(map, session, screen, candidates, elements)
         return when (pick) {
-            is Pick.Edge -> stepOf(map, session, screen, pick.edge, canSend, pick.values)
-            is Pick.No -> ConnectomeStep.Unresolved(pick.reason, screen, canSend)
+            is Pick.Edge -> stepOf(map, session, screen, pick.edge, true, pick.values)
+            is Pick.No -> ConnectomeStep.Unresolved(pick.reason, screen)
         }
     }
 
@@ -260,12 +267,4 @@ internal object ConnectomeDecider {
             if (!PLACEHOLDER.containsMatchIn(sentence)) return@mapNotNull sentence
             sentence.split(" · ").mapNotNull { fill(it, values) }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
         }.joinToString(". ")
-}
-
-/** 로그인 · 인증 낱말과 글자 쓰는 칸이 함께 있으면 민감 화면이다. 서버에 보내지 않고 기다린다. 로그인 흐름 전체는 1월에 한다. */
-internal object SensitiveScreen {
-    private val WORDS = listOf("로그인", "비밀번호", "인증번호", "본인인증", "본인 인증", "본인확인", "본인 확인", "회원번호")
-
-    fun isSensitive(elements: List<UiText>): Boolean =
-        elements.any { it.editable } && elements.any { el -> WORDS.any { it in el.text } }
 }
