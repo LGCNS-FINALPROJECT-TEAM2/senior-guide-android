@@ -16,12 +16,30 @@ import kotlin.coroutines.resumeWithException
 
 private fun id() = UUID.randomUUID().toString()
 internal const val RAIL = kr.co.lgcns.dotori.perception.privacy.PrivacyGuard.RAIL
+// shortcut: 12월 서버 등록 앱 2개를 고정한다. GET /v1/maps를 받게 되면 그 목록으로 바꾼다.
+internal const val BAEMIN = "com.sampleapp"
+internal val GUIDE_APPS = listOf(RAIL, BAEMIN)
+// 조회가 실패하면 "깔린 앱 없음"([])과 구분되게 null을 준다.
+internal fun installedGuideApps(canOpen: (String) -> Boolean): List<String>? =
+    try { GUIDE_APPS.filter(canOpen) } catch (_: RuntimeException) { null }
 internal val sample by lazy {
     val file = checkNotNull(GuideApi::class.java.getResourceAsStream("/korail-p0.json"))
     file.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
 }
 internal val elements get() = sample.getAsJsonObject("screen").getAsJsonArray("elements").map { it.asJsonObject }
 internal fun JsonObject.str(name: String) = get(name)?.takeUnless { it.isJsonNull }?.asString
+private fun JsonObject.optionalObject(name: String) = get(name)?.takeUnless { it.isJsonNull }?.asJsonObject
+private const val CLARIFY_LIMIT = "CLARIFY_LIMIT"
+
+// Gson also converts single-element arrays to strings. C1 requires a numeric
+// index and an optional string, both in diagnostics and at the drawing boundary.
+internal fun JsonObject.targetIndex(): Int {
+    val index = get("idx")
+    require(index != null && index.isJsonPrimitive && index.asJsonPrimitive.isNumber)
+    val text = get("text")
+    require(text == null || text.isJsonNull || (text.isJsonPrimitive && text.asJsonPrimitive.isString))
+    return requireNotNull(index.asString.toIntOrNull())
+}
 
 internal fun bearer(raw: String) = kr.co.lgcns.dotori.data.remote.bearer(raw)
 
@@ -67,11 +85,20 @@ internal data class Reply(
     val highlight: Int? = null,
     val reason: String? = null,
     val packageName: String? = null
-)
+) {
+    val clarificationEnded get() = status == "STOP" && reason == CLARIFY_LIMIT
+
+    // A null choice means free text or speech. Only the server counts questions.
+    fun acceptsInput(choice: String? = null): Boolean {
+        if (status != "ASK") return session.isEmpty() && choice == null && !clarificationEnded
+        if (choice != null) return choice in options
+        return reason != CLARIFY_LIMIT && "YES" !in options
+    }
+}
 
 internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonObject) {
     fun intent(session: String, text: String, button: Boolean = false, voice: Boolean = false,
-               railInstalled: Boolean = false) = JsonObject().apply {
+               installed: List<String>? = null) = JsonObject().apply {
         require(text.isNotBlank() && text.length <= 500)
         addProperty("sessionId", session.ifEmpty { null })
         addProperty("utteranceId", id())
@@ -79,9 +106,8 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             addProperty("type", when { button -> "BUTTON"; voice -> "VOICE"; else -> "TEXT" })
             addProperty(if (button) "value" else "text", text)
         })
-        if (session.isEmpty()) add("installedApps", com.google.gson.JsonArray().apply {
-            if (railInstalled) add(RAIL)
-        })
+        // 서버는 요청마다 이 목록으로 앱 보기를 거른다. 확인하지 못했으면(null) 칸을 뺀다(C1 정보 없음).
+        installed?.let { apps -> add("installedApps", com.google.gson.JsonArray().apply { apps.forEach { add(it) } }) }
     }
 
     fun next(session: String, frame: JsonObject = sample) = frame.deepCopy().apply {
@@ -121,9 +147,12 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
         val originalKey = body.str(key)
         while (true) {
             body.addProperty("requestId", id())
+            currentCoroutineContext().ensureActive()
             val outgoing = body.deepCopy()
             currentCoroutineContext().ensureActive()
-            if (route == "next") verifyNext(outgoing, audit)
+            if (route == "next") {
+                if (audit != null) audit.evidence.check(outgoing, audit) else verifyNext(outgoing, null)
+            }
             if (polls > 0) {
                 val matches = outgoing.str("requestId") != previousRequest &&
                     outgoing.str("sessionId") == expectedSession &&
@@ -134,7 +163,11 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             previousRequest = outgoing.str("requestId")
             currentCoroutineContext().ensureActive()
             if (route == "end") diagnostics?.sentEnd()
+            if (route == "intent" && polls == 0) {
+                diagnostics?.recordApps(outgoing.getAsJsonArray("installedApps")?.map { it.asString })
+            }
             val r = post(route, outgoing)
+            // 취소한 뒤 도착한 답은 화면에 알리거나 다시 묻는 데 쓰지 않는다.
             currentCoroutineContext().ensureActive()
             val status = requireNotNull(r.str("status"))
             val sid = requireNotNull(r.str("sessionId") ?: body.str("sessionId"))
@@ -148,6 +181,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
                 require(status == "DONE" && r.str("sessionId") == sid)
                 return Reply(status = "DONE", message = r.str("say") ?: "세션 종료 완료")
             }
+            if (route == "next") audit?.evidence?.compare(outgoing, r)
             require(body.str("requestId") == r.str("requestId"))
             if (route == "intent") {
                 require(r.str("sessionId") == sid && body.str("utteranceId") == r.str("utteranceId"))
@@ -161,20 +195,24 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             delay(ms)
             body.addProperty("sessionId", sid)
             body.addProperty("stuck", "WAITING")
-            if (route == "intent") {
-                body.remove("input")
-                body.remove("installedApps")
-            }
+            if (route == "intent") body.remove("input")
         }
     }
 
     private fun decode(sid: String, status: String, r: JsonObject, request: JsonObject): Reply {
         require(status in setOf("ASK","OPEN_APP","GUIDE","PICK_BY_USER","STOP","DONE"))
         val ask = r.getAsJsonObject("ask")
-        val choices = ask?.getAsJsonArray("options")?.map { it.asString }.orEmpty()
-        val target = r.getAsJsonObject("target")
+        val reason = r.str("reason")
+        val choices = if (status == "ASK") {
+            ask?.getAsJsonArray("options")?.map { it.asString }?.filter { it.isNotBlank() }?.distinct().orEmpty()
+        } else emptyList()
+        if (reason == CLARIFY_LIMIT) {
+            require(status == "STOP" || (status == "ASK" && ask?.str("type") == "QUESTION" && choices.isNotEmpty()))
+        }
+        val target = r.optionalObject("target")
+        val scroll = r.optionalObject("scroll")
         val idx = if (status == "GUIDE" && target != null) {
-            val n = requireNotNull(target.str("idx")?.toIntOrNull())
+            val n = target.targetIndex()
             val sent = request.getAsJsonObject("screen").getAsJsonArray("elements")
             val element = requireNotNull(sent.singleOrNull { it.asJsonObject["idx"].asInt == n }).asJsonObject
             require(element["clickable"].asBoolean && element["enabled"]?.asBoolean != false)
@@ -182,8 +220,8 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             n
         } else null
         val notices = r.getAsJsonArray("notices")?.mapNotNull { it.asJsonObject.str("text") }.orEmpty()
-        val msg = notices + listOfNotNull(ask?.str("text") ?: r.str("say"), r.getAsJsonObject("scroll")?.str("dir"))
-        return Reply(sid, status, msg.joinToString("\n"), choices, idx, r.str("reason"),
+        val msg = notices + listOfNotNull(ask?.str("text") ?: r.str("say"), scroll?.str("dir"))
+        return Reply(sid, status, msg.joinToString("\n"), choices, idx, reason,
             r.getAsJsonObject("app")?.str("package"))
     }
 }

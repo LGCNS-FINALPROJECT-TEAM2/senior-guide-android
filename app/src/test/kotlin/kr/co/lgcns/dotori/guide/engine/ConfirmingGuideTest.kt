@@ -357,16 +357,27 @@ class ConfirmingGuideTest {
     }
 
     @Test
-    fun editedDepartureThatDiffersIsReadOut() {
+    fun editedDepartureIsComparedOnHome() {
         toCard()
         choose("c1", ConfirmChoice.EDIT)
         run(g.onEdited(mapOf("departure" to "용산")))
         assertEquals("e02-departure", edge(see(home())))
         see(listOf(t("출발역 선택"), b("닫기"), b("서울"), b("용산")))
-        // 다른 역을 골랐으면 모르고 지나가지 않게 읽어 드린다.
-        val search = (see(home()).single() as ConfirmCommand.Guide).turn as GuideTurn.Show
-        assertEquals("e08-search", search.step.edge.id)
-        assertTrue(search.step.say, "출발역 서울" in search.step.say)
+        // 다른 역을 골랐으면 조회로 넘어가지 않고 출발역을 다시 안내한다.
+        assertEquals("e02-departure", edge(see(home())))
+        assertEquals("e08-search", edge(see(home().map { if (it.text == "출발역 서울") b("출발역 용산") else it })))
+    }
+
+    @Test
+    fun editedStationWithSuffixIsTheSameStation() {
+        toCard()
+        choose("c1", ConfirmChoice.EDIT)
+        run(g.onEdited(mapOf("arrival" to "부산역", "departure" to "서울역")))
+        // 출발역은 화면과 같은 역이라 도착역만 다시 안내한다.
+        assertEquals("e03b-arrival", edge(see(home())))
+        val pick = (see(listOf(t("도착역 선택"), b("닫기"), b("대전"), b("부산"))).single() as ConfirmCommand.Guide).turn as GuideTurn.Show
+        assertEquals("'부산'을 누르세요", pick.step.say)
+        assertEquals("e08-search", edge(see(home("부산"))))
     }
 
     @Test
