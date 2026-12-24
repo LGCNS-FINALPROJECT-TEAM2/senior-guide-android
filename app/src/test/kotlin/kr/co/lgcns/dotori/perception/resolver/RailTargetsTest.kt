@@ -44,6 +44,41 @@ internal object PositionSamples {
 }
 
 class RailTargetsTest {
+    @Test fun requiredButtonUnderPopupBlocksTheFrameButEdgeContactDoesNot() {
+        val screen = PositionSamples.screen
+        assertNull(screen.copy(covers = listOf(PixelBox(119, 100, 150, 160))).homeFrame())
+        assertEquals(screen.homeFrame(), screen.copy(covers = listOf(PixelBox(120, 100, 150, 160))).homeFrame())
+        assertNull(screen.copy(covers = listOf(PixelBox(0, 0, 0, 0))).homeFrame())
+    }
+
+    @Test fun optionalCoveredButtonAndItsLabelStayLocal() {
+        val base = PositionSamples.screen
+        val date = ButtonHit(RailControl.DATE, 4, PixelBox(10, 200, 120, 260),
+            child = PixelBox(15, 210, 90, 230))
+        val clear = base.copy(hits = base.hits + date)
+        assertTrue(requireNotNull(clear.homeFrame()).buttons.containsKey(RailControl.DATE))
+        val covered = clear.copy(covers = listOf(PixelBox(110, 210, 130, 240)))
+        assertEquals(Position.Hold.COVERED, covered.resolve(RailControl.DATE, base.window))
+        assertEquals(base.homeFrame(), covered.homeFrame())
+    }
+
+    @Test fun childIndexCannotUseAnInvisibleOrConflictingLabel() {
+        val child = PositionSamples.child
+        val hidden = PositionSamples.withFrom(PositionSamples.button, child.copy(visible = false))
+        assertEquals(Position.Hold.MISSING, hidden.guidePosition(C1Target(103), 7))
+        val conflict = PositionSamples.withFrom(child, child.copy(child = PixelBox(40, 110, 90, 140)))
+        assertEquals(Position.Hold.AMBIGUOUS, conflict.guidePosition(C1Target(103), 7))
+        assertNull(conflict.homeFrame())
+    }
+
+    @Test fun mixedVisibleAndOffscreenOwnersCannotSupplyAUniqueTarget() {
+        val duplicate = PositionSamples.button.copy(owner = 9, visible = false,
+            bounds = PixelBox(10, 460, 120, 510))
+        val screen = PositionSamples.withFrom(PositionSamples.button, duplicate)
+        assertEquals(Position.Hold.AMBIGUOUS, screen.guidePosition(C1Target(3), 7))
+        assertNull(screen.homeFrame())
+    }
+
     @Test fun normalAppUsesExpectedPositionForEverySample() {
         for ((name, screen, expected) in PositionSamples.cases) {
             assertEquals(name, expected, screen.guidePosition(C1Target(3, "출발"), 7))

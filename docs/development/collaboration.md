@@ -10,6 +10,8 @@
 
 Android는 기능별 브랜치를 만들어 기본적으로 `main`에 PR을 보낸다. 현재 공통 통합 브랜치로 `develop`을 쓰지 않는다. 아래는 첫 작업을 처음 시작할 때의 예시다. 이미 브랜치가 있으면 다시 만들지 않는다.
 
+[공통 검사 #7](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-android/pull/7) 반영 후 신규 코드 작업에는 발급된 네 단계 작업 번호를 쓴다. 예를 들어 작업 번호가 `3.7.1.3`이면 브랜치는 `feat/3.7.1.3-home`, 제목은 `[3.7.1.3] 홈 화면 구현` 형식이다. 별도 검토가 필요한 하위 작업은 `3.7.1.3-1`처럼 쓴다. 기존 두세 단계 번호도 허용한다. 첫 PR #4는 3.7.1 브랜치를 유지하며 [3.7.1.3](https://team-workspace-phi.vercel.app/issues/TEAM-542)에서 검증한다.
+
 ```bash
 git status -sb
 git fetch origin
@@ -32,6 +34,12 @@ git switch -c feat/3.7.1-android-bootstrap origin/main
 
 선행 PR의 코드가 꼭 필요하면 해당 브랜치를 임시 대상으로 지정하고 본문에 선행 PR 링크와 병합 순서를 적는다. 선행 PR을 squash로 병합한 뒤에는 후속 변경만 남았는지 확인하고 대상을 `main`으로 조정한다. 대상 변경만으로 Android CI가 다시 실행된다고 가정하지 않는다.
 
+### 공통 코드를 함께 바꿀 때
+
+1. 작업 전에 [소스 위치와 시작 규칙](../architecture/android-overview.md#일반-앱과-시험-앱을-연결하는-기준)을 확인한다. 같은 파일을 바꾸는 열린 PR이 있으면 작업별 편집 담당과 반영 순서를 먼저 맞춘다. 담당자와 일정은 WBS를 따른다.
+2. 한쪽이 다른 쪽의 함수를 호출하면 입력 예시, 기대 결과, 실패·취소 시 동작을 같이 남긴다. 공통 자료형을 바꾸는 쪽은 호출하는 코드와 시험에 미치는 영향을 확인한다.
+3. 시험 빌드가 추가된 뒤 공통 코드를 바꾸면 일반 Debug와 Probe를 각각 빌드하고 공통 시험과 시험 전용 결과를 구분한다. 같은 시험을 두 번 집계하지 않는다. 시작점·권한·빌드 설정이 바뀌면 일반 배포본에 시험 도구가 들어가지 않는지도 확인한다.
+
 ## 2. 커밋과 리뷰 요청
 
 1. [로컬 검사](android-setup.md)를 실행한다. 빌드·단위 테스트·Lint 결과와 아직 확인하지 못한 기기 조건을 구분한다.
@@ -40,7 +48,7 @@ git switch -c feat/3.7.1-android-bootstrap origin/main
 4. 기술이나 라이브러리를 추가할 때는 선택 이유와 검토한 대안을 [기술 결정 기록](../adr/ADR-001-android-bootstrap.md)과 같은 형식으로 해당 PR에 포함한다.
 5. 작업 브랜치를 Push하고 PR을 작성한다. 명세 검토나 실기기 확인이 남아 있다면 Draft로 열고 남은 확인 항목을 적는다. 직접 읽고 설명할 수 있는 변경만 리뷰를 요청한다.
 
-**첫 PR의 병합 보류 조건**. [3.7.1](https://team-workspace-phi.vercel.app/issues/TEAM-529)은 화면 명세와 그에 따른 기능 명세가 모두 확정되면 [앱 구조](../architecture/android-overview.md)와 [모듈 책임](../architecture/module-responsibilities.md)을 다시 대조한다. [백엔드 PR #10 리뷰](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/10#pullrequestreview-6342933361)의 답변과 실제 계약 파일을 구분하고 필요한 문서 수정과 재검증을 마칠 때까지 병합을 보류한다.
+**첫 PR의 병합 전 확인**. [3.7.1.3](https://team-workspace-phi.vercel.app/issues/TEAM-542)에서 확정본이 [화면 명세](https://team-workspace-phi.vercel.app/issues/TEAM-726)와 기능 명세에 반영됐는지 확인한다. [홈 비교](../architecture/android-overview.md#개발용-홈과-서비스-홈)와 [계약 대조표](../architecture/module-responsibilities.md#계약-병합-전-대조표)를 다시 읽고 바뀐 항목을 수정한다. [백엔드 #10 리뷰](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/pull/10#pullrequestreview-6342933361)의 답변, 병합된 계약, 후속 제안을 구분한다. 최신 빌드의 실기기 확인과 검사가 남아 있으면 초안을 유지한다.
 
 ## 3. 자동 검사 결과 읽기
 

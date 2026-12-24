@@ -9,12 +9,26 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import kr.co.lgcns.dotori.perception.resolver.ButtonHit
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 
+internal fun coversRailWindow(
+    layer: Int, activeLayer: Int, type: Int, windowId: Int, toriWindowId: Int?,
+): Boolean {
+    if (layer <= activeLayer) return false
+    val ownButton = type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+        windowId >= 0 && windowId == toriWindowId
+    return !ownButton
+}
+
 /** No tree or free-form labels escape this reader. Only called for an explicit guide operation. */
-internal class SafeRailReader(private val service: AccessibilityService, private val connected: () -> Boolean) {
+internal class SafeRailReader(
+    private val service: AccessibilityService,
+    private val toriWindowId: () -> Int? = { null },
+    private val connected: () -> Boolean,
+) {
     private fun sensitive(node: AccessibilityNodeInfo) = PrivacyGuard.sensitive(
         node.isEditable, node.isPassword, Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive
     )
@@ -84,7 +98,8 @@ internal class SafeRailReader(private val service: AccessibilityService, private
         val active = windows.singleOrNull { it.id == root.windowId } ?: return null
         val viewport = Rect().also(active::getBoundsInScreen).box()
             .intersect(service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.box())
-        val covers = windows.filter { it.layer > active.layer }
+        val ownButton = toriWindowId()
+        val covers = windows.filter { coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton) }
             .map { Rect().also(it::getBoundsInScreen).box() }
         return RailTargets(root.windowId, viewport, hits, covers)
     }
@@ -97,13 +112,14 @@ internal fun RailTargets.homeFrame(): RailFrame? {
     val children = mutableMapOf<RailControl, List<Int>>()
     val buttons = mutableMapOf<RailControl, List<Int>>()
     for ((control, group) in visible.groupBy { it.control }) {
-        val first = group.first()
-        if (!viewport.contains(first.bounds) || group.any { it.owner != first.owner || it.bounds != first.bounds })
-            return null
-        val labels = group.mapNotNull { it.child }.distinct()
-        if (labels.size > 1) return null
-        labels.singleOrNull()?.let { children[control] = it.pixels() }
-        buttons[control] = first.bounds.pixels()
+        // Apply the same owner and occlusion checks before sending and drawing.
+        // RailFrame.valid rejects a frame that lost a mandatory home control.
+        when (val position = resolve(control, window)) {
+            Position.Hold.COVERED, Position.Hold.CLIPPED, is Position.Direction -> continue
+            is Position.Highlight -> buttons[control] = position.bounds.pixels()
+            else -> return null
+        }
+        group.firstNotNullOfOrNull { it.child }?.let { children[control] = it.pixels() }
     }
     return RailFrame(window, buttons, children).takeIf { it.valid(viewport.right, viewport.bottom) }
 }

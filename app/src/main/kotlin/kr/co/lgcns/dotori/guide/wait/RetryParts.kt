@@ -19,7 +19,7 @@ fun interface RetryTimer {
 
 /**
  * 보내기 부품: 직전 요청을 [RetryRequest]의 값으로 바꿔 서버에 다시 보낸다.
- * 서버 답은 기다리지 않고 돌아오며, 답이 오면 보내는 쪽이 [WaitRetry.onResponse]로 넘겨준다.
+ * 서버 답은 기다리지 않고 돌아오며, 답이 오면 보내는 쪽이 보낸 번호표와 함께 [WaitRetry.onResponse]로 넘겨준다.
  */
 fun interface RetrySender {
     fun send(request: RetryRequest)
