@@ -1,0 +1,11 @@
+<!-- 203 마이크 아이콘. 선 2dp, 28dp 기준. 색은 쓰는 곳에서 tint로 정한다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp" android:height="28dp"
+    android:viewportWidth="28" android:viewportHeight="28">
+    <path android:strokeColor="#FF000000" android:strokeWidth="2" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:fillColor="#00000000"
+        android:pathData="M14,3.5 a4,4 0 0,1 4,4 v6 a4,4 0 0,1 -8,0 v-6 a4,4 0 0,1 4,-4 z" />
+    <path android:strokeColor="#FF000000" android:strokeWidth="2" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:fillColor="#00000000"
+        android:pathData="M6.5,12.5 a7.5,7.5 0 0,0 15,0 M14,20 v4.5 M10,24.5 h8" />
+</vector>
