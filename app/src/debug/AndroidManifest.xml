@@ -15,6 +15,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".ReserveLabActivity"
+            android:exported="true"
+            android:label="313 시험"
+            android:taskAffinity="kr.co.lgcns.dotori.lab313">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <activity android:name=".MapCheckActivity" android:exported="true"
             android:label="@string/map_check_title" android:excludeFromRecents="true"
             android:taskAffinity="${applicationId}.mapcheck">
