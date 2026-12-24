@@ -615,6 +615,79 @@ class ContinuousGuideTest {
         assertTrue(g.homeValues.isEmpty())
     }
 
+    private var requests = 0
+    private fun scrolling() = ContinuousGuide(today = { LocalDate.of(2026, 12, 23) }, newRequestId = { "n${++requests}" }) { KorailV6.map }
+        .also { it.start("book_ticket", slots) }
+
+    @Test
+    fun changedListAsksOnceWithNewNumbers() {
+        val g = scrolling()
+        g.onScreen("a", unknown)
+        assertTrue(g.onScrollOrder("a", "r1"))
+        assertFalse(g.onScrollOrder("a", "r1")) // 같은 응답이 또 와도 두 번 넘기지 않는다.
+        assertEquals(ScrollRequest("b", "n1", "NONE"), g.onScrolled("a", ScrollResult.ListChanged("b")))
+        assertNull(g.onScrolled("a", ScrollResult.ListChanged("c")))
+        assertNull(g.onScrolled("a", ScrollResult.NoMove))
+        // 바뀐 화면을 읽어도 같은 화면을 또 묻지 않는다. 그다음 화면은 묻는다.
+        repeat(2) { assertNull(g.onScreen("b", unknown)) }
+        assertEquals("c", (g.onScreen("c", unknown) as GuideTurn.AskServer).snapshotId)
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun changedListReadFirstIsNotAskedTwice() {
+        val g = scrolling()
+        g.onScreen("a", unknown)
+        g.onScrollOrder("a", "r1")
+        assertEquals("b", (g.onScreen("b", unknown) as GuideTurn.AskServer).snapshotId)
+        assertNull(g.onScrolled("a", ScrollResult.ListChanged("b")))
+    }
+
+    @Test
+    fun sameListReportsNoMoveOnceAndStopsScrolling() {
+        val g = scrolling()
+        g.onScreen("a", unknown)
+        g.onScrollOrder("a", "r1")
+        assertEquals(ScrollRequest("a", "n1", "NO_MOVE"), g.onScrolled("a", ScrollResult.NoMove))
+        assertNull(g.onScrolled("a", ScrollResult.NoMove))
+        // 목록 끝을 알린 화면에 스크롤 지시가 또 와도 따르지 않는다.
+        assertFalse(g.onScrollOrder("a", "n1"))
+        assertNull(g.onScrolled("a", ScrollResult.NoMove))
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun fiveOrdersAreAllFollowedBecauseTheServerCounts() {
+        val g = scrolling()
+        g.onScreen("s0", unknown)
+        repeat(6) { i ->
+            assertTrue(g.onScrollOrder("s$i", "r$i"))
+            assertEquals("s${i + 1}", g.onScrolled("s$i", ScrollResult.ListChanged("s${i + 1}"))?.snapshotId)
+        }
+        assertEquals(6, requests)
+    }
+
+    @Test
+    fun nothingIsSentForOwnScrollScreenChangeStopOrUnknownResult() {
+        val results = listOf(ScrollResult.NoMove, ScrollResult.ListChanged("z"))
+        fun check(name: String, act: (ContinuousGuide) -> Unit) = results.forEach { result ->
+            val g = scrolling()
+            g.onScreen("a", trains)
+            act(g)
+            assertNull(name, g.onScrolled("a", result))
+        }
+        check("앱 자체 스크롤") { }
+        check("다른 화면") { it.onScrollOrder("a", "r1"); it.onScreen("b", home()) }
+        check("모르는 화면을 거쳐 다른 화면") { it.onScrollOrder("a", "r1"); it.onScreen("b", unknown); it.onScreen("c", home()) }
+        check("민감 화면") { it.onScrollOrder("a", "r1"); it.onScreen("b", listOf(t("로그인"), UiText("INPUT", "비밀번호", editable = true))) }
+        check("사용자 중단") { it.onScrollOrder("a", "r1"); it.cancelScroll() }
+        check("안내 끝") { it.onScrollOrder("a", "r1"); it.stop() }
+        check("판정 불가") { it.onScrollOrder("a", "r1"); assertNull(it.onScrolled("a", ScrollResult.Unusable)) }
+        check("지난 지시의 결과") { it.onScrollOrder("old", "r1") }
+        check("번호가 그대로인 변경") { it.onScrollOrder("a", "r1"); assertNull(it.onScrolled("a", ScrollResult.ListChanged("a"))) }
+        assertEquals(0, requests)
+    }
+
     @Test
     fun newRequestIsRefusedAndStopSilencesEverything() {
         val g = guide()
