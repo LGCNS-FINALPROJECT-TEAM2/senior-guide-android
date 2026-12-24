@@ -3,6 +3,7 @@ package kr.co.lgcns.dotori.guide.engine
 import kr.co.lgcns.dotori.data.route.Connectome
 import kr.co.lgcns.dotori.data.route.ConnectomeLoader
 import kr.co.lgcns.dotori.data.route.ConnectomeStep
+import kr.co.lgcns.dotori.data.route.HomeField
 import kr.co.lgcns.dotori.data.route.KorailV6
 import kr.co.lgcns.dotori.data.route.UiText
 import kr.co.lgcns.dotori.data.route.string
@@ -587,6 +588,31 @@ class ContinuousGuideTest {
         // 쓸 커넥톰이 없어도 민감 화면은 서버에 묻지 않는다.
         assertTrue(guide(map = null).see(login) is GuideTurn.Wait)
         assertNull((guide(map = null).see(home()) as GuideTurn.AskServer).reason)
+    }
+
+    @Test
+    fun homeValuesAreKeptUntilTheyBecomeInvalid() {
+        val g = guide()
+        assertTrue(g.homeValues.isEmpty()) // 목표만 있고 화면에서 본 것은 없다.
+        g.see(home())
+        val seen = mapOf(
+            HomeField.DEPARTURE to "서울", HomeField.ARRIVAL to "대전", HomeField.DATE to "2026년 12월 24일 (목) 15:20",
+            HomeField.PASSENGERS to "어른 1명", HomeField.SEAT to "일반석",
+        )
+        // 뒤 화면 · 로딩 · 모르는 화면 · 로그인 칸을 거쳐도 그대로다.
+        listOf(trains, loading, unknown, listOf(t("로그인"), UiText("INPUT", "비밀번호", editable = true)), sheet, seats).forEach {
+            g.see(it)
+            assertEquals(seen, g.homeValues)
+        }
+        // 목록에서 날짜를 넘기면 날짜만 버린다.
+        g.see(trains)
+        g.onTap(b("다음날"))
+        assertEquals(seen - HomeField.DATE, g.homeValues)
+        // 홈을 다시 보면 새로 읽고, 못 읽은 칸은 옛 값을 쓰지 않는다.
+        g.see(home(departure = "수원").filterNot { it.text.startsWith("인원") })
+        assertEquals(seen - HomeField.PASSENGERS + (HomeField.DEPARTURE to "수원"), g.homeValues)
+        g.stop()
+        assertTrue(g.homeValues.isEmpty())
     }
 
     @Test

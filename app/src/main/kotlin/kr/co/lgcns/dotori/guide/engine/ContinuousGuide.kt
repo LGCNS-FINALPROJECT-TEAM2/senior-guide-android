@@ -83,6 +83,13 @@ internal class ContinuousGuide(
     var progress: GuideProgress? = null
         private set
 
+    /**
+     * 이번 안내에서 홈에서 읽은 값(실제 화면 글자). 목표 값이 아니라 화면에서 본 것이고, 열차 · 자리처럼 뒤에서 고른 것은 없다.
+     * 홈을 볼 때마다 새로 읽는다. 못 읽은 칸은 옛 값을 남기지 않고 뺀다. 313 카드의 구간 · 날짜 · 인원에 쓴다(3.5.3.2).
+     */
+    var homeValues: Map<HomeField, String> = emptyMap()
+        private set
+
     /** 안내를 시작한다. [slots]는 서버가 준 목표 값이다(date는 2026-12-24 형식). 이미 안내 중이면 false이고 아무것도 바꾸지 않는다(안내 중 새 요청은 받지 않는다). */
     fun start(feature: String, slots: Map<String, String>): Boolean {
         if (isGuiding || feature.isBlank()) return false
@@ -104,12 +111,15 @@ internal class ContinuousGuide(
         followed = false
         month = null
         onCurrent = false
+        homeValues = emptyMap()
     }
 
     /** 사용자가 누른 버튼. 출발역 · 도착역 구분과 날짜를 골랐는지 볼 때만 쓴다. 다음 화면은 [onScreen]으로 받는다. */
     fun onTap(button: UiText) {
         val session = session ?: return
         val map = map ?: return
+        // 열차 목록에서 날짜를 넘기면 홈에서 본 날짜는 더는 맞지 않는다. 나머지 값은 그대로 둔다.
+        if (map.packageName == KorailHome.PACKAGE && DAY_MOVES.any { it in button.text }) homeValues = homeValues - HomeField.DATE
         val screen = current?.takeIf { onCurrent } ?: return
         val edges = map.usableEdges(screen, session.feature)
         if (map.packageName == KorailHome.PACKAGE && screen == homeOf(map, session)) {
@@ -250,6 +260,10 @@ internal class ContinuousGuide(
             next = next.copy(seen = next.seen + screen, pickDone = false, homeReread = false)
             current = screen
         }
+        if (map.packageName == KorailHome.PACKAGE && screen == home) {
+            val read = KorailHome.read(KorailHome.fieldEdges(map.usableEdges(screen, next.feature)), elements)
+            homeValues = read.entries.mapNotNull { (field, value) -> value?.let { field to it } }.toMap()
+        }
         if (map.packageName == KorailHome.PACKAGE && screen == KorailHome.stationScreen(map, next.feature)) {
             next = next.copy(homeItem = stationItem(elements))
         }
@@ -296,6 +310,7 @@ internal class ContinuousGuide(
         if (HOME_VALUE in step.edge.say.orEmpty() && !readsHome(step)) step.copy(say = step.say.replace(CHANGE_CLAUSE, "")) else step
 
     private companion object {
+        val DAY_MOVES = listOf("이전날", "다음날")
         const val HOME_VALUE = "{${ConnectomeDecider.HOME_PREFIX}"
         const val CHANGE_CLAUSE = "바꾸시려면 그 칸을 누르고, "
     }
