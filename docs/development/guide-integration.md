@@ -6,14 +6,16 @@
 
 공용 서버 배포 전에는 `scrollReportsEnabled` 기본값을 꺼 둔다. 모의 전송 시험에서만 켠다. 별도 브랜치의 #62가 화면을 비교하고, #64가 그 결과를 #36의 `GuideSession`에 전달한다.
 
-1. `next` 응답이 `GuideAction.Scroll`이면 그때의 `session.scrollTurn`을 보관한다. 없으면 결과 요청을 보내지 않는다. 스크롤 전 #62의 `readScrollList()`로 비교 기준을 얻고, 지시한 동작 직후 `observeServerScroll`에 해당 기준과 `turn.snapshotId`를 넘긴다.
-2. 정지 후 결과가 있으면 `session.guideAfterScroll(turn, report.snapshotId, report.stuck, frame, env)`를 한 번 호출한다. 콜백 안에서 새 지시를 다시 조회하지 않는다. `frame`과 `env`는 정지 후 확인한 현재 화면과 기기 정보다. 기존 홈 화면이나 임의 좌표로 대체하지 않는다. 현재 #36의 화면 검사는 출발·도착·열차 조회 버튼이 있는 화면만 허용한다.
-3. 비교 실패, 취소, 전송할 수 있는 화면 부재 시 `session.cancelScroll(turn)`을 호출한다. 화면 전환은 `screenChanged()`, 안내 종료는 `guideEnd()`로 처리한다. 앱 자체 스크롤은 요청을 만들지 않는다.
+1. `next` 응답이 `GuideAction.Scroll`이면 그때의 `session.scrollTurn`을 보관한다. #64의 `onScrollOrder(turn.snapshotId, turn.requestId)`가 지시를 수락했을 때만 진행한다. 대기 후 받은 지시라면 해당 응답에 대응하는 마지막 조회 번호를 쓴다.
+2. 스크롤 전 #62의 `readScrollList()`로 기준을 얻고, 지시한 동작 직후 `observeServerScroll`에 기준과 `turn.snapshotId`를 넘긴다. 정지 후 목록 변경은 `ListChanged(새 화면 번호)`, 동일은 `NoMove`, 판정 불가는 `Unusable`로 #64의 `onScrolled(turn.snapshotId, result)`에 전달한다.
+3. #64가 반환한 요청이 있으면 `session.guideAfterScroll(turn, request.snapshotId, request.requestId, request.stuck, frame, env)`를 한 번 호출한다. #36은 #64의 번호를 그대로 사용한다. 빈 번호와 직전 지시의 번호는 거절한다. 콜백에서는 처음 보관한 지시를 사용한다.
+4. `frame`과 `env`는 정지 후 확인한 현재 화면과 기기 정보다. 기존 홈 화면이나 임의 좌표로 대체하지 않는다. 현재 #36의 화면 검사는 출발·도착·열차 조회 버튼이 있는 화면만 허용한다.
+5. 비교 실패나 취소, 전송할 수 있는 화면 부재 시 #64의 대기를 취소하고 #36의 `session.cancelScroll(turn)`을 호출한다. 화면 전환은 `screenChanged()`, 안내 종료는 `guideEnd()`로 처리한다. 앱 자체 스크롤은 요청을 만들지 않는다.
 
 | 상황 | 화면 번호 | 요청 번호 | stuck |
 | --- | --- | --- | --- |
-| 목록 변경 | #62가 발급한 새 값 | 새 값 | NONE |
-| 목록 동일 | 지시를 받은 기존 값 | 새 값 | NO_MOVE |
+| 목록 변경 | #62가 발급한 새 값 | #64가 발급한 새 값 | NONE |
+| 목록 동일 | 지시를 받은 기존 값 | #64가 발급한 새 값 | NO_MOVE |
 | 통신 응답 유실 또는 서버 혼잡으로 같은 요청 재전송 | 유지 | 유지 | 유지 |
 | WAIT 후 결과 조회 | 유지 | 새 값 | WAITING |
 

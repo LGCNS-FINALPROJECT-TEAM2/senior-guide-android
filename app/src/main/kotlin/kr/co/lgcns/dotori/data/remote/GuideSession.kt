@@ -53,7 +53,7 @@ internal fun httpSender(dispatch: (() -> Unit) -> Unit) = GuideSender { request,
 }
 
 /** One server instruction. Identity also distinguishes an old callback from a later instruction. */
-internal class ScrollTurn(val snapshotId: String, val window: Int)
+internal class ScrollTurn(val snapshotId: String, val requestId: String, val window: Int)
 
 /** One explicit guide, owned on the main thread. Only a pending next can retain a frame. */
 internal class GuideSession(
@@ -69,7 +69,7 @@ internal class GuideSession(
 ) {
     private data class Pending(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
-        val scrollStuck: String? = null,
+        val requestId: String, val scrollStuck: String? = null,
     )
     var scrollTurn: ScrollTurn? = null
         private set
@@ -84,7 +84,7 @@ internal class GuideSession(
     private val gate = GuideCloseGate()
     private val retry = WaitRetry(timer, { request ->
         // Keep the utterance id but invalidate callbacks from every previous poll.
-        pending?.let { send(it.copy(), request.requestId, waiting = true) }
+        pending?.let { send(it.copy(requestId = request.requestId), waiting = true) }
     }, object : RetryListener {
         override fun onWaiting(say: String?) = Unit
         override fun onResult(action: GuideAction) = finish(action)
@@ -103,19 +103,21 @@ internal class GuideSession(
             }
         }
         scrollTurn = null
-        send(Pending(RetryKind.INTENT, id(), fields, null))
+        send(Pending(RetryKind.INTENT, id(), fields, null, requestId = id()))
         return true
     }
 
     fun guideNext(frame: RailFrame, env: RailEnvironment): Boolean =
-        nextScreen(frame, env, id(), null)
+        nextScreen(frame, env, snapshotId = id(), requestId = id(), scrollStuck = null)
 
-    // #62 passes the settled snapshotId and stuck via #64. No list keys or raw labels cross this boundary.
+    // #64 owns the result request ID. Never replace it with a transport-generated ID.
     fun guideAfterScroll(
-        turn: ScrollTurn, snapshotId: String, stuck: String, frame: RailFrame, env: RailEnvironment,
+        turn: ScrollTurn, snapshotId: String, requestId: String, stuck: String,
+        frame: RailFrame, env: RailEnvironment,
     ): Boolean {
         if (!scrollReportsEnabled || scrollTurn !== turn) return false
         scrollTurn = null
+        if (requestId.isBlank() || requestId.length > 64 || requestId == turn.requestId) return false
         if (frame.window != turn.window || frame.window < 0 || snapshotId.isBlank() || snapshotId.length > 64)
             return false
         when (stuck) {
@@ -123,14 +125,16 @@ internal class GuideSession(
             "NO_MOVE" -> if (snapshotId != turn.snapshotId) return false
             else -> return false
         }
-        return nextScreen(frame, env, snapshotId, stuck)
+        return nextScreen(frame, env, snapshotId, requestId, stuck)
     }
 
     fun cancelScroll(turn: ScrollTurn) {
         if (scrollTurn === turn) scrollTurn = null
     }
 
-    private fun nextScreen(frame: RailFrame, env: RailEnvironment, snapshotId: String, scrollStuck: String?): Boolean {
+    private fun nextScreen(
+        frame: RailFrame, env: RailEnvironment, snapshotId: String, requestId: String, scrollStuck: String?,
+    ): Boolean {
         if (closed || session == null || pending != null || env.versionName.isBlank() || env.versionCode <= 0) return false
         if (currentGoal?.get("package")?.jsonPrimitive?.content?.let { it != PrivacyGuard.RAIL } == true) return false
         // Use the current window measured for this frame, not the maximum display size.
@@ -146,7 +150,7 @@ internal class GuideSession(
             put("screen", PayloadValidator.screen(frame, PayloadValidator.Contract.BUTTONS_ONLY))
         }
         scrollTurn = null
-        send(Pending(RetryKind.NEXT, snapshotId, fields, frame, scrollStuck))
+        send(Pending(RetryKind.NEXT, snapshotId, fields, frame, requestId, scrollStuck))
         return true
     }
 
@@ -156,7 +160,8 @@ internal class GuideSession(
             .header("X-App-Version", BuildConfig.VERSION_CODE.toString()).build()
     }
 
-    private fun send(item: Pending, requestId: String = id(), waiting: Boolean = false) {
+    private fun send(item: Pending, waiting: Boolean = false) {
+        val requestId = item.requestId
         pending = item
         val next = item.kind == RetryKind.NEXT
         val body = buildJsonObject {
@@ -172,13 +177,13 @@ internal class GuideSession(
             val raw = response.getOrElse {
                 val error = (it as? HttpFailure)?.error
                 if (error?.serverBusy == true) {
-                    return@receive offerRetry(item, requestId, waiting, error)
+                    return@receive offerRetry(item, waiting, error)
                 }
                 // Lost response: retry only on explicit request, with the original IDs and frozen body.
                 if (item.scrollStuck != null && it is IOException && it !is HttpFailure) {
                     val paused = item.copy()
                     pending = paused
-                    busyRetry = { send(paused.copy(), requestId, waiting) }
+                    busyRetry = { send(paused.copy(), waiting) }
                     failed(null)
                     if (pending === paused && !closed) retryAvailable(true)
                     return@receive
@@ -211,7 +216,7 @@ internal class GuideSession(
     }
 
     // 503은 기존 요청을 사용자가 다시 보낸다. WAIT처럼 새 번호를 발급하지 않는다.
-    private fun offerRetry(item: Pending, requestId: String, waiting: Boolean, error: GuideHttpError) {
+    private fun offerRetry(item: Pending, waiting: Boolean, error: GuideHttpError) {
         // 같은 번호로 재전송해도 이전 호출의 콜백은 참조 비교로 걸러낸다.
         val paused = item.copy()
         pending = paused
@@ -220,7 +225,7 @@ internal class GuideSession(
             call = timer.schedule(seconds * 1000) {
                 if (pending !== paused || closed) return@schedule
                 call = null
-                busyRetry = { send(paused.copy(), requestId, waiting) }
+                busyRetry = { send(paused.copy(), waiting) }
                 retryAvailable(true)
             }
         }
@@ -247,7 +252,7 @@ internal class GuideSession(
         val frame = item.frame
         if (action is GuideAction.Scroll && item.scrollStuck == "NO_MOVE") return fail(null)
         if (scrollReportsEnabled && action is GuideAction.Scroll && frame != null && frame.window >= 0)
-            scrollTurn = ScrollTurn(item.key, frame.window)
+            scrollTurn = ScrollTurn(item.key, item.requestId, frame.window)
         pending = null
         if (action is GuideAction.Notify && action.goal != null) {
             val previous = currentGoal
