@@ -4,6 +4,7 @@ import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.BuildConfig
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
+import kr.co.lgcns.dotori.perception.ShadeRefresh
 import kr.co.lgcns.dotori.perception.UnlockRefresh
 import kr.co.lgcns.dotori.perception.parser.RailScreen
 import kr.co.lgcns.dotori.perception.parser.RailScreenTracker
@@ -394,6 +395,124 @@ class GuideSessionTest {
         fresh.guide()
         assertSame(tracker.readHome(), results.last().second)
         assertEquals(3, sent.size)
+    }
+
+    // Exercise the real tracker, first request and session with a simulated system panel.
+    private inner class ShadeReturn {
+        private val owner = Any()
+        private val shade = ShadeRefresh()
+        private val window = PositionSamples.screen.window
+        private var state = RailScreen.NONE
+        var visible = true
+        val tracker = RailScreenTracker({ true }, { PositionSamples.screen.takeIf { visible } }) { state = it }
+        val home = FirstHomeRequest(tracker::readHome, { env }, session::guideNext)
+
+        fun expand() {
+            shade.systemUi(owner, tracker.trackedWindow.takeIf { state == RailScreen.HOME }, false)
+            systemChange()
+            shade.systemUi(owner, null, true)
+        }
+
+        fun systemChange() {
+            home.invalidate()
+            session.screenChanged()
+            tracker.changed(null)
+        }
+
+        fun resume(): () -> Unit {
+            shade.railResumed(owner, window)
+            assertTrue(shade.pending(owner))
+            return checkNotNull(tracker.changed(PrivacyGuard.RAIL, window, home::ready))
+        }
+
+        fun settle() {
+            val id = shade.takeWindow(owner, state, true) { window } ?: return
+            checkNotNull(tracker.changed(PrivacyGuard.RAIL, id, home::ready)).invoke()
+        }
+    }
+
+    @Test fun shadeReturnDropsOldWaitAndSendsOneFreshScreenAfterEarlyEmptyRead() {
+        open()
+        val panel = ShadeReturn()
+        panel.home.start()
+        val old = sent.last()
+        old.waiting()
+        val oldPoll = checkNotNull(tick)
+        panel.expand()
+        assertNull(tick)
+        panel.visible = false
+        panel.resume().invoke()
+        panel.systemChange()
+        oldPoll()
+        assertEquals(2, sent.size)
+        panel.visible = true
+        panel.settle()
+        panel.settle()
+        panel.home.checkCurrent()
+        val fresh = sent.last()
+        assertEquals(listOf("intent", "next", "next"), sent.map { it.request.url.pathSegments.last() })
+        assertNotEquals(old.body["snapshotId"], fresh.body["snapshotId"])
+        assertNotEquals(old.body["requestId"], fresh.body["requestId"])
+        assertEquals(old.body["sessionId"], fresh.body["sessionId"])
+        old.guide()
+        assertEquals(1, results.size)
+        fresh.guide()
+        assertSame(panel.tracker.readHome(), results.last().second)
+    }
+
+    @Test fun ordinaryShadeReturnAndLaunchCheckCannotDuplicatePendingWait() {
+        open()
+        val panel = ShadeReturn()
+        panel.home.start()
+        val original = sent.last()
+        panel.expand()
+        assertTrue(original.cancelled)
+        panel.resume().invoke()
+        val current = sent.last()
+        current.waiting()
+        val poll = checkNotNull(tick)
+        panel.settle()
+        panel.home.checkCurrent()
+        panel.home.ready(checkNotNull(panel.tracker.readHome()))
+        assertEquals(3, sent.size)
+        assertSame(poll, tick)
+        poll()
+        assertEquals(4, sent.size)
+        assertEquals(current.body["snapshotId"], sent.last().body["snapshotId"])
+        assertNotEquals(current.body["requestId"], sent.last().body["requestId"])
+    }
+
+    @Test fun reopeningShadeInvalidatesQueuedReadBeforeFinalReturn() {
+        open()
+        val panel = ShadeReturn()
+        panel.home.start()
+        panel.expand()
+        val queued = panel.resume()
+        panel.expand()
+        queued()
+        assertEquals(2, sent.size)
+        panel.resume().invoke()
+        panel.settle()
+        assertEquals(3, sent.size)
+        assertTrue(panel.home.unchanged(PositionSamples.screen.window))
+    }
+
+    @Test fun closingGuideBeforeShadeSettlesSuppressesAllLateSends() {
+        open()
+        val panel = ShadeReturn()
+        panel.home.start()
+        val old = sent.last()
+        panel.expand()
+        val queued = panel.resume()
+        panel.home.reset()
+        panel.tracker.clear()
+        session.guideEnd()
+        queued()
+        panel.settle()
+        panel.home.checkCurrent()
+        old.guide()
+        assertEquals(listOf("intent", "next", "end"), sent.map { it.request.url.pathSegments.last() })
+        assertEquals(1, results.size)
     }
 
     @Test fun duplicateHomeDuringWaitPreservesSnapshotAndOnlyTimerPolls() {
