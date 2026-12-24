@@ -2,6 +2,7 @@ package kr.co.lgcns.dotori.perception.parser
 
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.perception.bounds.Position
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.perception.privacy.RailFrame
 import kr.co.lgcns.dotori.perception.privacy.homeFrame
@@ -20,6 +21,9 @@ internal class RailScreenTracker(
     private val timer: RetryTimer = RetryTimer { _, _ -> error("No refresh timer installed") },
     private val publish: (RailScreen) -> Unit,
 ) {
+    var onStable: (RailTargets?) -> Unit = {}
+    var onMoving: (Boolean) -> Unit = {}
+
     private var current: RailFrame? = null
     private var railWindow: Int? = null
     private var generation = 0L
@@ -39,6 +43,10 @@ internal class RailScreenTracker(
     private val scroll = ScrollTracker<Unit>(
         timer, ::hideForScroll, ::readAfterScroll, { _, _, outcome -> settle(outcome) },
     )
+    // Keep only visible geometry between reads. Never keep the local labels or send them.
+    var keepClear: List<PixelBox> = emptyList()
+        private set
+    val latestHome: RailFrame? get() = current
     val trackedWindow: Int? get() = current?.window ?: railWindow
 
     private fun invalidateDisplay() {
@@ -66,6 +74,7 @@ internal class RailScreenTracker(
     private fun invalidateFrame() {
         normalRead?.cancel()
         normalRead = null
+        if (scroll.scrolling) onMoving(false)
         scroll.cancel()
         settledScreen = null
         restore = null
@@ -74,6 +83,7 @@ internal class RailScreenTracker(
         visibleList = null
         generation++
         current = null
+        keepClear = emptyList()
         invalidateDisplay()
         publish(RailScreen.NONE)
     }
@@ -130,6 +140,8 @@ internal class RailScreenTracker(
         generation++
         normalRead?.cancel()
         normalRead = null
+        onMoving(true)
+        keepClear = emptyList()
         restore = binding
         visibleList = null
         current = null
@@ -146,10 +158,12 @@ internal class RailScreenTracker(
             settledScreen = targets
             return ScrollRead(it, null)
         }
+        if (targets.scrolling) return null
         val home = targets.homeFrame()
         val screen = when {
             home != null -> RailScreen.HOME
             targets.station -> RailScreen.STATION
+            targets.labels.isNotEmpty() -> RailScreen.NONE
             else -> return null
         }
         settledScreen = targets
@@ -168,12 +182,17 @@ internal class RailScreenTracker(
         val ticket = generation
         railWindow = targets?.window
         accept(targets)
+        onMoving(false)
         if (ticket != generation || !active()) return
         // Publishing the screen can synchronously enter WAIT and discard the pending binding.
         val previous = restore
         restore = null
         // Only a local move may restore the previous target. Never replay a standalone bubble.
         val home = current
+        if (notify == null && !waiting && (previous == null || outcome != ScrollOutcome.LocalOnly)) {
+            onStable(targets)
+            if (ticket != generation || !active()) return
+        }
         if (!waiting && previous != null && outcome == ScrollOutcome.LocalOnly && targets != null && home != null) {
             val position = targets.guidePosition(previous.target, home.window)
             if (position is Position.Highlight) {
@@ -185,17 +204,20 @@ internal class RailScreenTracker(
         if (ticket == generation && active()) notify?.invoke(outcome)
     }
 
-    fun changed(packageName: CharSequence?, windowId: Int = -1): (() -> Unit)? {
+    fun changed(
+        packageName: CharSequence?, windowId: Int = -1, onHome: (RailFrame) -> Unit = {},
+    ): (() -> Unit)? {
         clear()
         if (!active() || packageName?.toString() != PrivacyGuard.RAIL) return null
         railWindow = windowId.takeIf { it >= 0 }
-        return pendingRead()
+        return pendingRead(onHome)
     }
 
     // Android can report the final window bounds without an app package.
     // Never use such an event to establish a new owner or reuse an old frame.
     fun windowChanged(
-        id: Int, boundsChanged: Boolean, removed: Boolean, activeWindow: () -> Int?,
+        id: Int, boundsChanged: Boolean, removed: Boolean,
+        onHome: (RailFrame) -> Unit = {}, activeWindow: () -> Int?,
     ): (() -> Unit)? {
         invalidateFrame()
         if (!active() || removed && id == railWindow) {
@@ -203,13 +225,17 @@ internal class RailScreenTracker(
             return null
         }
         if (!boundsChanged || id != railWindow) return null
-        return pendingRead { activeWindow() == id }
+        return pendingRead(onHome) { activeWindow() == id }
     }
 
-    private fun pendingRead(allowed: () -> Boolean = { true }): () -> Unit {
+    private fun pendingRead(onHome: (RailFrame) -> Unit, allowed: () -> Boolean = { true }): () -> Unit {
         val expected = generation
         return {
-            if (expected == generation && active() && allowed()) refresh()
+            if (expected == generation && active() && allowed()) {
+                val stable = refresh()
+                if (expected == generation && active()) current?.let(onHome)
+                if (expected == generation && active() && !waiting) onStable(stable)
+            }
         }
     }
 
@@ -221,6 +247,7 @@ internal class RailScreenTracker(
     }
 
     private fun accept(targets: RailTargets?) {
+        keepClear = targets?.swapBounds.orEmpty()
         visibleList = targets?.visibleList?.takeIf {
             !targets.scrolling && it.windowId == targets.window && it.keys.isNotEmpty()
         }
@@ -239,6 +266,8 @@ internal class RailScreenTracker(
 
     fun readHome(): RailFrame? {
         refresh()
+        // A direct first read may precede the first window event.
+        current?.let { railWindow = it.window }
         return current
     }
 

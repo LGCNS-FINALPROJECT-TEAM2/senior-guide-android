@@ -11,6 +11,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.bounds.ScrollArea
+import kr.co.lgcns.dotori.perception.resolver.LocalLabel
 import kr.co.lgcns.dotori.perception.resolver.ButtonHit
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 import kr.co.lgcns.dotori.perception.scroll.RailItemKeys
@@ -25,12 +26,14 @@ internal fun coversRailWindow(
     return !ownButton
 }
 
-/** No tree or free-form labels escape this reader. Only called for an explicit guide operation. */
+/** Visible labels are used only for local guidance. No tree escapes this reader. Only called for an explicit guide operation. */
 internal class SafeRailReader(
     private val service: AccessibilityService,
     private val toriWindowId: () -> Int? = { null },
     private val connected: () -> Boolean,
 ) {
+    var localGuide = false
+
     private fun sensitive(node: AccessibilityNodeInfo) = PrivacyGuard.sensitive(
         node.isEditable, node.isPassword, Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive
     )
@@ -65,6 +68,8 @@ internal class SafeRailReader(
 
     private fun collect(detectStation: Boolean = false): RailTargets? {
         val root = activeRoot() ?: return null
+        val local = mutableListOf<LocalLabel>()
+        val swapBounds = mutableSetOf<PixelBox>()
         val hits = mutableListOf<ButtonHit>()
         val guard = StationGuard(detectStation)
         val entries = if (detectStation) VisibleRailList(itemKeys) else null
@@ -121,6 +126,13 @@ internal class SafeRailReader(
                             entries.entry(lists.getOrPut(list) { lists.size }, owner.box, label)
                         }
                     }
+                    if (detectStation && node.isVisibleToUser && label.length in 1..160) {
+                        val visible = owner?.takeIf {
+                            it.visible && (it.list == null || it.list.bounds.contains(it.box))
+                        }
+                        if (visible != null && ("바꾸기" in label || "교환" in label)) swapBounds += visible.box
+                        if (localGuide) local += LocalLabel(label.trim(), visible?.box, visible?.id)
+                    }
                     val control = RailControl.match(label) ?: continue
                     if (owner == null) continue
                     val visible = owner.visible && node.isVisibleToUser &&
@@ -145,6 +157,7 @@ internal class SafeRailReader(
         val covers = windows.filter { coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton) }
             .map { Rect().also(it::getBoundsInScreen).box() }
         return RailTargets(root.windowId, viewport, if (station) emptyList() else hits, covers, station = station,
+            labels = local, swapBounds = swapBounds.toList(),
             visibleList = entries?.finish(root.windowId, viewport, covers, station))
     }
 }

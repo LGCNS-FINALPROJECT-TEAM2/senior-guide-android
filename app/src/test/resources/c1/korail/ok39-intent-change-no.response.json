@@ -1,0 +1,17 @@
+{
+  "sessionId": "gs_8a1f",
+  "requestId": "6f0d2c1e-0039",
+  "utteranceId": "utt_0039",
+  "status": "GUIDE",
+  "goal": {
+    "package": "com.korail.talk",
+    "task": "book_ticket",
+    "slots": {
+      "departure": "서울",
+      "arrival": "대전",
+      "date": "2026-12-05",
+      "passengers": 2
+    }
+  },
+  "say": "그대로 이어서 안내할게요"
+}

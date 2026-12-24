@@ -1,0 +1,1135 @@
+package kr.co.lgcns.dotori.data.remote
+
+import kotlinx.serialization.json.*
+import kr.co.lgcns.dotori.BuildConfig
+import kr.co.lgcns.dotori.guide.response.*
+import kr.co.lgcns.dotori.guide.wait.*
+import kr.co.lgcns.dotori.perception.ShadeRefresh
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.resolver.ButtonHit
+import kr.co.lgcns.dotori.perception.scroll.ScrollOutcome
+import kr.co.lgcns.dotori.perception.UnlockRefresh
+import kr.co.lgcns.dotori.perception.parser.RailScreen
+import kr.co.lgcns.dotori.perception.parser.RailScreenTracker
+import kr.co.lgcns.dotori.perception.privacy.*
+import kr.co.lgcns.dotori.perception.resolver.PositionSamples
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+
+class GuideSessionTest {
+    private class Sent(val request: Request, val callback: (Result<String>) -> Unit) {
+        var cancelled = false
+        val body = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+        fun reply(status: String, extra: JsonObjectBuilder.() -> Unit = {}) {
+            callback(Result.success(buildJsonObject {
+                put("sessionId", "s")
+                put("status", status)
+                for (k in listOf("requestId", "utteranceId", "snapshotId")) body[k]?.let { put(k, it) }
+                extra()
+            }.toString()))
+        }
+    }
+
+    private val sent = mutableListOf<Sent>()
+    private val results = mutableListOf<Pair<GuideAction, RailFrame?>>()
+    private val errors = mutableListOf<GuideHttpError?>()
+    private val ended = mutableListOf<Boolean>()
+    private var tick: (() -> Unit)? = null
+    private var delayMs = 0L
+    private var canRetry = false
+    private val session = testSession(enableScroll = true)
+    private fun testSession(enableScroll: Boolean) = GuideSession(
+        GuideTransport.Connection.create("https://example.test", "a.b.c")!!,
+        GuideSender { request, callback ->
+            val item = Sent(request, callback)
+            sent.add(item)
+            Cancelable { item.cancelled = true }
+        },
+        RetryTimer { ms, task -> delayMs = ms; tick = task; Cancelable { tick = null } },
+        { a, f -> results.add(a to f) }, { errors.add(it) }, { ended.add(it) },
+        retryAvailable = { canRetry = it },
+        scrollReportsEnabled = enableScroll,
+    )
+    private var scheduled: (() -> Unit)? = null
+    private val homeTimer = RetryTimer { ms, action ->
+        assertEquals(350L, ms)
+        assertNull(scheduled)
+        scheduled = action
+        Cancelable { if (scheduled === action) scheduled = null }
+    }
+    private fun settleHome() {
+        val action = checkNotNull(scheduled)
+        scheduled = null
+        action()
+    }
+
+    private val env = RailEnvironment("6.0", 600, 1.3f, 1080, 2400)
+    private val frame = RailFrame(1, mapOf(
+        RailControl.FROM to listOf(10, 20, 100, 70),
+        RailControl.TO to listOf(200, 20, 300, 70),
+        RailControl.SEARCH to listOf(10, 300, 300, 380),
+    ), mapOf(RailControl.TO to listOf(220, 25, 280, 65)))
+
+    @Test fun openAppGoalIsLocalAndNeverCopiedIntoNext() {
+        assertTrue(session.guideIntent("기차표 예매", GuideInput.VOICE, setOf(PrivacyGuard.RAIL)))
+        sent.single().reply("OPEN_APP") {
+            putJsonObject("app") { put("package", PrivacyGuard.RAIL) }
+            putJsonObject("goal") {
+                put("package", PrivacyGuard.RAIL)
+                put("task", "book_ticket")
+                putJsonObject("slots") { put("arrival", "대전") }
+            }
+        }
+        assertEquals(JsonPrimitive("대전"), session.currentGoal?.get("slots")?.jsonObject?.get("arrival"))
+        assertTrue(session.guideNext(frame, env))
+        assertFalse(sent.last().body.containsKey("goal"))
+        assertFalse("대전" in sent.last().body.toString())
+        session.guideEnd()
+        assertNull(session.currentGoal)
+    }
+
+    @Test fun mismatchedOpenAppGoalCannotStartEitherRoute() {
+        assertTrue(session.guideIntent("기차표 예매", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
+        sent.single().reply("OPEN_APP") {
+            putJsonObject("app") { put("package", PrivacyGuard.RAIL) }
+            putJsonObject("goal") { put("package", "another.app"); put("task", "book_ticket") }
+        }
+        assertNull(session.currentGoal)
+        assertEquals(1, errors.size)
+        assertTrue(results.isEmpty())
+        assertFalse(session.guideNext(frame, env))
+    }
+
+    private fun open(type: GuideInput = GuideInput.TEXT) {
+        assertTrue(session.guideIntent("기차표 예매", type, setOf(PrivacyGuard.RAIL, "other.package")))
+        sent.last().reply("OPEN_APP") { putJsonObject("app") { put("package", PrivacyGuard.RAIL) } }
+        assertTrue(results.last().first is GuideAction.OpenApp)
+    }
+
+    private fun Sent.scroll() = reply("GUIDE") {
+        put("source", "MAP")
+        putJsonObject("scroll") { put("dir", "NEXT"); put("mode", "USER") }
+    }
+
+    private fun startScroll(): ScrollTurn {
+        open()
+        assertTrue(session.guideNext(frame, env))
+        sent.last().scroll()
+        assertTrue(results.last().first is GuideAction.Scroll)
+        return requireNotNull(session.scrollTurn).also {
+            assertEquals(sent.last().body["requestId"], JsonPrimitive(it.requestId))
+            assertEquals(sent.last().body["snapshotId"], JsonPrimitive(it.snapshotId))
+        }
+    }
+
+    private fun verifySettledReport(changed: Boolean) {
+        val jobs = mutableListOf<() -> Unit>()
+        var screen = PositionSamples.screen
+        val tracker = RailScreenTracker({ true }, { screen }, RetryTimer { ms, task ->
+            assertEquals(200L, ms)
+            jobs += task
+            Cancelable {}
+        }) {}
+        val home = requireNotNull(tracker.readHome())
+        open()
+        assertTrue(session.guideNext(home, env))
+        sent.last().scroll()
+        val turn = requireNotNull(session.scrollTurn)
+        assertTrue(tracker.observeServerScroll(home, turn.snapshotId) { outcome ->
+            assertTrue(session.finishScroll(turn, outcome, tracker.latestHome, env))
+        })
+        assertTrue(tracker.routeScrollEvent(PrivacyGuard.RAIL, home.window, true, false))
+        screen = if (changed) screen.copy(hits = screen.hits +
+            ButtonHit(RailControl.DATE, 4, PixelBox(10, 400, 150, 450)))
+        else PositionSamples.withFrom(PositionSamples.button.copy(bounds = PixelBox(10, 180, 120, 240)))
+        jobs.first()()
+        assertEquals(2, sent.size)
+        jobs.last()()
+        jobs.last()()
+        assertEquals(3, sent.size)
+        val body = sent.last().body
+        assertEquals(JsonPrimitive(if (changed) "NONE" else "NO_MOVE"), body["stuck"])
+        assertEquals(changed, body["snapshotId"] != JsonPrimitive(turn.snapshotId))
+        assertNotEquals(JsonPrimitive(turn.requestId), body["requestId"])
+        assertEquals(PayloadValidator.screen(requireNotNull(tracker.latestHome),
+            PayloadValidator.Contract.BUTTONS_ONLY), body["screen"])
+        assertNull(session.scrollTurn)
+    }
+
+    @Test fun settledChangedListSendsOneNewSnapshot() = verifySettledReport(true)
+
+    @Test fun settledSameControlsSendFreshBoundsWithNoMove() = verifySettledReport(false)
+
+    @Test fun foreignWindowDiscardsTurnAndRejectsLateResult() {
+        val turn = startScroll()
+        assertFalse(session.finishScroll(turn, ScrollOutcome.NoMovement, frame.copy(window = 2), env))
+        assertNull(session.scrollTurn)
+        assertFalse(session.finishScroll(turn, ScrollOutcome.NoMovement, frame, env))
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun scrollChangedListUsesSettledFrameAndNewIdsOnce() {
+        val turn = startScroll()
+        val initial = sent.last().body
+        val updated = frame.copy(buttons = frame.buttons + (RailControl.TO to listOf(210, 30, 310, 80)),
+            childBounds = emptyMap())
+        assertTrue(session.guideAfterScroll(turn, "new-screen", "engine-result", "NONE", updated, env))
+        assertFalse(session.guideAfterScroll(turn, "new-screen", "engine-result", "NONE", updated, env))
+        assertEquals(3, sent.size)
+        val next = sent.last()
+        assertEquals("/v1/guide/next", next.request.url.encodedPath)
+        assertEquals(JsonPrimitive("new-screen"), next.body["snapshotId"])
+        assertNotEquals(initial["snapshotId"], next.body["snapshotId"])
+        assertEquals(JsonPrimitive("engine-result"), next.body["requestId"])
+        assertEquals(JsonPrimitive("NONE"), next.body["stuck"])
+        assertEquals(PayloadValidator.screen(updated, PayloadValidator.Contract.BUTTONS_ONLY), next.body["screen"])
+        next.guide()
+        assertSame(updated, results.last().second)
+        assertFalse(session.guideAfterScroll(turn, "late", "engine-result", "NONE", frame, env))
+    }
+
+    @Test fun scrollNoMoveKeepsSnapshotAndHandsOffDirectSelection() {
+        val turn = startScroll()
+        val old = sent.last()
+        assertTrue(session.guideAfterScroll(turn, turn.snapshotId, "engine-result", "NO_MOVE", frame, env))
+        val next = sent.last()
+        assertEquals(old.body["snapshotId"], next.body["snapshotId"])
+        assertEquals(JsonPrimitive("engine-result"), next.body["requestId"])
+        assertEquals(JsonPrimitive("NO_MOVE"), next.body["stuck"])
+        next.reply("PICK_BY_USER") { put("reason", "AI_UNSURE") }
+        assertTrue(results.last().first is GuideAction.PickByUser)
+        assertNull(session.scrollTurn)
+        assertEquals(3, sent.size)
+    }
+
+    @Test fun scrollTransportRetryPreservesWholeRequestAndDropsLateCallbacks() {
+        val turn = startScroll()
+        assertTrue(session.guideAfterScroll(turn, turn.snapshotId, "engine-result", "NO_MOVE", frame, env))
+        val lost = sent.last()
+        assertEquals(JsonPrimitive("engine-result"), lost.body["requestId"])
+        lost.callback(Result.failure(java.net.SocketTimeoutException()))
+        assertTrue(canRetry)
+        assertEquals(3, sent.size)
+        assertTrue(session.retryBusy())
+        assertFalse(session.retryBusy())
+        assertEquals(lost.body, sent.last().body)
+        lost.scroll()
+        assertNull(session.scrollTurn)
+        sent.last().reply("ASK") {
+            putJsonObject("ask") { put("type", "CLARIFY"); put("text", "이름을 다시 알려주세요") }
+        }
+        assertTrue(results.last().first is GuideAction.Ask)
+        assertEquals(4, sent.size)
+    }
+
+    @Test fun scrollBusyReusesIdsButWaitPollGetsANewRequest() {
+        val turn = startScroll()
+        assertTrue(session.guideAfterScroll(turn, "screen2", "engine-result", "NONE", frame, env))
+        val first = sent.last()
+        assertEquals(JsonPrimitive("engine-result"), first.body["requestId"])
+        first.http(503, """{"error":{"code":"SERVER_BUSY"}}""", "2")
+        assertFalse(session.retryBusy())
+        assertEquals(2000L, delayMs)
+        tick!!()
+        assertTrue(session.retryBusy())
+        assertEquals(first.body, sent.last().body)
+        sent.last().waiting()
+        tick!!()
+        val poll = sent.last()
+        assertEquals(JsonPrimitive("WAITING"), poll.body["stuck"])
+        assertEquals(first.body["snapshotId"], poll.body["snapshotId"])
+        assertNotEquals(first.body["requestId"], poll.body["requestId"])
+        poll.guide()
+        assertTrue(results.last().first is GuideAction.Highlight)
+        assertEquals(5, sent.size)
+    }
+
+    @Test fun scrollResultRequiresNewEngineIdWithoutFallback() {
+        open()
+        for (invalid in listOf("", "   ", "x".repeat(65), null)) {
+            assertTrue(session.guideNext(frame, env))
+            sent.last().scroll()
+            val turn = requireNotNull(session.scrollTurn)
+            val count = sent.size
+            assertFalse(session.guideAfterScroll(turn, "changed", invalid ?: turn.requestId, "NONE", frame, env))
+            assertNull(session.scrollTurn)
+            assertEquals(count, sent.size)
+        }
+    }
+
+    @Test fun scrollOrderAfterWaitUsesPollIdAndRejectsWrongReplyId() {
+        open()
+        session.guideNext(frame, env)
+        val initial = sent.last()
+        initial.waiting()
+        tick!!()
+        val poll = sent.last()
+        poll.scroll()
+        val turn = requireNotNull(session.scrollTurn)
+        assertNotEquals(initial.body["requestId"], JsonPrimitive(turn.requestId))
+        assertEquals(poll.body["requestId"], JsonPrimitive(turn.requestId))
+        assertTrue(session.guideAfterScroll(turn, "new", "engine-id", "NONE", frame, env))
+        val count = results.size
+        sent.last().reply("GUIDE") {
+            put("requestId", turn.requestId)
+            putJsonObject("scroll") { put("dir", "NEXT") }
+        }
+        assertEquals(count, results.size)
+        assertNull(session.scrollTurn)
+        assertEquals(1, errors.size)
+    }
+
+    @Test fun scrollInvalidOrReplayedDecisionsNeverSend() {
+        val first = startScroll()
+        assertFalse(session.guideAfterScroll(first, "wrong", "engine-result", "NO_MOVE", frame, env))
+        assertFalse(session.guideAfterScroll(first, first.snapshotId, "engine-result", "NO_MOVE", frame, env))
+        for (kind in listOf("NONE", "WAITING", "OTHER")) {
+            assertTrue(session.guideNext(frame, env))
+            sent.last().scroll()
+            val turn = requireNotNull(session.scrollTurn)
+            assertFalse(session.guideAfterScroll(turn, turn.snapshotId, "engine-result", kind, frame, env))
+        }
+        assertEquals(5, sent.size)
+    }
+
+    @Test fun scrollCancelWindowChangeAndStopDiscardReports() {
+        var turn = startScroll()
+        session.cancelScroll(turn)
+        assertFalse(session.guideAfterScroll(turn, "next", "engine-result", "NONE", frame, env))
+        session.guideNext(frame, env)
+        sent.last().scroll()
+        turn = requireNotNull(session.scrollTurn)
+        assertFalse(session.guideAfterScroll(turn, "next", "engine-result", "NONE", frame.copy(window = 2), env))
+        session.guideNext(frame, env)
+        sent.last().scroll()
+        turn = requireNotNull(session.scrollTurn)
+        session.screenChanged()
+        assertFalse(session.guideAfterScroll(turn, "next", "engine-result", "NONE", frame, env))
+        session.guideNext(frame, env)
+        sent.last().scroll()
+        turn = requireNotNull(session.scrollTurn)
+        session.guideEnd()
+        assertFalse(session.guideAfterScroll(turn, "next", "engine-result", "NONE", frame, env))
+        assertEquals(4, sent.count { it.request.url.encodedPath.endsWith("/next") })
+    }
+
+    @Test fun scrollRetryExpiresOnScreenChange() {
+        val turn = startScroll()
+        session.guideAfterScroll(turn, "next", "engine-result", "NONE", frame, env)
+        sent.last().callback(Result.failure(java.io.IOException()))
+        session.screenChanged()
+        assertFalse(canRetry)
+        assertFalse(session.retryBusy())
+        assertEquals(3, sent.size)
+    }
+
+    @Test fun scrollDisabledCannotReportEvenWhenServerRequestsIt() {
+        val disabled = testSession(enableScroll = false)
+        assertTrue(disabled.guideIntent("테스트", GuideInput.TEXT, supportedPackages))
+        sent.last().reply("OPEN_APP") { putJsonObject("app") { put("package", PrivacyGuard.RAIL) } }
+        assertTrue(disabled.guideNext(frame, env))
+        sent.last().scroll()
+        assertNull(disabled.scrollTurn)
+        val fake = ScrollTurn(sent.last().body.getValue("snapshotId").jsonPrimitive.content, "fake-order", frame.window)
+        assertFalse(disabled.guideAfterScroll(fake, fake.snapshotId, "engine-result", "NO_MOVE", frame, env))
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun scrollOldTurnCannotConsumeLaterInstruction() {
+        val old = startScroll()
+        assertTrue(session.guideAfterScroll(old, "screen2", "engine-result", "NONE", frame, env))
+        sent.last().scroll()
+        val current = requireNotNull(session.scrollTurn)
+        session.cancelScroll(old)
+        assertFalse(session.guideAfterScroll(old, old.snapshotId, "engine-result", "NO_MOVE", frame, env))
+        assertTrue(session.guideAfterScroll(current, current.snapshotId, "second-result", "NO_MOVE", frame, env))
+        assertEquals(4, sent.size)
+    }
+
+    @Test fun scrollNoMoveDoesNotStartAnotherScroll() {
+        val turn = startScroll()
+        session.guideAfterScroll(turn, turn.snapshotId, "engine-result", "NO_MOVE", frame, env)
+        sent.last().scroll()
+        assertNull(session.scrollTurn)
+        assertEquals(1, errors.size)
+        assertEquals(3, sent.size)
+    }
+
+    private fun Sent.guide() = reply("GUIDE") {
+        put("source", "MAP")
+        put("confidence", 1.0)
+        putJsonObject("target") { put("idx", 4); put("text", "도착") }
+    }
+
+    private fun Sent.waiting() = reply("WAIT") {
+        put("reason", "AI_PENDING")
+        put("retryAfterMs", 300)
+    }
+
+    private fun Sent.changed(arrival: String, session: String = "s") = reply("GUIDE") {
+        put("sessionId", session)
+        putJsonObject("goal") {
+            put("package", PrivacyGuard.RAIL)
+            put("task", "book_ticket")
+            putJsonObject("slots") { put("arrival", arrival) }
+        }
+        put("say", "이어서 안내할게요")
+    }
+
+    @Test fun waitAndDuplicateCallbacksCannotReplaceAcceptedGoal() {
+        open()
+        assertTrue(session.guideIntent("YES", GuideInput.BUTTON, supportedPackages))
+        val initial = sent.last()
+        initial.waiting()
+        tick!!()
+        val poll = sent.last()
+        initial.changed("잘못된 역")
+        assertNull(session.currentGoal)
+        poll.changed("부산")
+        poll.changed("대전")
+        assertTrue(errors.isEmpty())
+        assertEquals(1, results.count { it.first is GuideAction.Notify })
+        assertEquals("부산", session.currentGoal!!["slots"]!!.jsonObject["arrival"]!!.jsonPrimitive.content)
+        assertTrue(session.guideIntent("글자 크기", GuideInput.TEXT, supportedPackages))
+        sent.last().reply("GUIDE") {
+            putJsonArray("notices") { addJsonObject { put("reason", "DEVICE_SETTING"); put("text", "설정에서 바꿔 주세요") } }
+        }
+        assertEquals("부산", session.currentGoal!!["slots"]!!.jsonObject["arrival"]!!.jsonPrimitive.content)
+        session.guideEnd()
+        assertNull(session.currentGoal)
+    }
+
+    @Test fun intentResumeUsesOnlyTheNewFrameAndSameSession() {
+        open()
+        assertTrue(session.guideNext(frame, env))
+        val old = sent.last()
+        session.screenChanged()
+        assertTrue(session.guideIntent("NO", GuideInput.BUTTON, supportedPackages))
+        session.screenChanged()
+        sent.last().changed("대전")
+        val fresh = frame.copy(window = 9)
+        assertTrue(session.guideNext(fresh, env))
+        val next = sent.last()
+        assertEquals("s", next.body["sessionId"]!!.jsonPrimitive.content)
+        assertNotEquals(old.body["snapshotId"], next.body["snapshotId"])
+        assertFalse(next.body.toString().contains("대전"))
+        old.guide()
+        next.guide()
+        assertSame(fresh, results.single { it.first is GuideAction.Highlight }.second)
+    }
+
+    @Test fun mismatchedSessionAndClosedGuideCannotAdoptGoal() {
+        open()
+        assertTrue(session.guideIntent("YES", GuideInput.BUTTON, supportedPackages))
+        val request = sent.last()
+        request.changed("부산", "other")
+        assertEquals(1, errors.size)
+        session.guideEnd()
+        request.changed("부산")
+        assertNull(session.currentGoal)
+        assertTrue(results.none { it.first is GuideAction.Notify })
+    }
+
+    private fun Sent.http(status: Int, body: String, retryAfter: String? = null) {
+        val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+            .code(status).message("test").body(body.toResponseBody())
+            .apply { retryAfter?.let { header("Retry-After", it) } }.build()
+        callback(runCatching { response.use { it.guideBody() } })
+    }
+
+    @Test fun revokedIntentClosesLocallyWithoutEndOrFurtherRequests() {
+        session.guideIntent("예매", GuideInput.TEXT, supportedPackages)
+        sent.single().reply("STOP") { put("reason", "NO_AI_CONSENT") }
+        assertTrue(GuideResponseInterpreter.consentRevoked(results.single().first))
+        assertFalse(session.guideIntent("다시", GuideInput.TEXT, supportedPackages))
+        assertFalse(session.guideNext(frame, env))
+        session.guideEnd()
+        session.guideEnd(true)
+        assertEquals(1, sent.size)
+        assertTrue(ended.isEmpty())
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun revokedNextAfterWaitDropsFrameAndIgnoresLateCallbacks() {
+        open()
+        session.guideNext(frame, env)
+        sent.last().waiting()
+        val timer = tick!!
+        timer()
+        val poll = sent.last()
+        poll.reply("STOP") { put("reason", "NO_AI_CONSENT") }
+        session.guideEnd()
+        timer()
+        poll.guide()
+        assertEquals(3, sent.size)
+        assertEquals(2, results.size)
+        assertTrue(GuideResponseInterpreter.consentRevoked(results.last().first))
+        assertNull(results.last().second)
+        assertFalse(session.guideNext(frame, env))
+    }
+
+    @Test fun unrelatedStopAndNonStopConsentReasonDoNotSuppressNormalEnd() {
+        open()
+        session.guideNext(frame, env)
+        sent.last().reply("PICK_BY_USER") { put("reason", "NO_AI_CONSENT") }
+        assertTrue(results.last().first is GuideAction.PickByUser)
+        assertTrue(session.guideNext(frame, env))
+        sent.last().reply("STOP") { put("reason", "OUT_OF_SCOPE") }
+        session.guideEnd()
+        assertEquals("end", sent.last().request.url.pathSegments.last())
+    }
+
+    @Test fun busyIntentIsNotWaitOrRevocation() {
+        session.guideIntent("예매", GuideInput.TEXT, supportedPackages)
+        sent.single().http(503, """{"error":{"code":"SERVER_BUSY","message":"internal"},"traceId":"t"}""", "17")
+        assertEquals(GuideHttpError(503, "SERVER_BUSY", 17), errors.single())
+        assertTrue(errors.single()!!.serverBusy)
+        assertEquals(17000L, delayMs)
+        assertFalse(session.retryBusy())
+        assertFalse(canRetry)
+        assertTrue(results.isEmpty())
+        assertEquals(1, sent.size)
+        val timer = tick!!
+        timer()
+        assertTrue(canRetry)
+        assertEquals(1, sent.size)
+        assertTrue(session.retryBusy())
+        timer()
+        assertFalse(canRetry)
+        assertFalse(session.retryBusy())
+        assertEquals(sent.first().body, sent.last().body)
+        assertEquals(2, sent.size)
+        sent.first().reply("STOP") { put("reason", "NO_AI_CONSENT") }
+        assertTrue(results.isEmpty())
+        sent.last().reply("STOP") { put("reason", "NO_AI_CONSENT") }
+        session.guideEnd()
+        assertEquals(2, sent.size)
+        assertTrue(GuideResponseInterpreter.consentRevoked(results.single().first))
+    }
+
+    @Test fun busyDuringNextPollKeepsSessionButStopsPolling() {
+        open()
+        session.guideNext(frame, env)
+        sent.last().waiting()
+        val timer = tick!!
+        timer()
+        sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", "4")
+        timer()
+        assertEquals(GuideHttpError(503, "SERVER_BUSY", 4), errors.single())
+        assertEquals(3, sent.size)
+        assertEquals(1, results.size)
+        assertEquals(4000L, delayMs)
+        val poll = sent.last().body
+        tick!!()
+        assertTrue(session.retryBusy())
+        assertEquals(poll, sent.last().body)
+        assertEquals(JsonPrimitive("s"), sent.last().body["sessionId"])
+        sent.last().guide()
+        assertTrue(results.last().first is GuideAction.Highlight)
+        session.guideEnd()
+        assertEquals("end", sent.last().request.url.pathSegments.last())
+    }
+
+    @Test fun invalidErrorDataDoesNotInventConsentOrRetryTiming() {
+        open()
+        for (value in listOf(null, "bad", "-1", "0", "9999999999999999999999")) {
+            assertTrue(session.guideNext(frame, env))
+            sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", value)
+            assertEquals(GuideHttpError(503, "SERVER_BUSY", null), errors.last())
+            assertEquals(10000L, delayMs)
+            session.screenChanged()
+        }
+        for (body in listOf("{", "x".repeat(65537), """{"error":"SERVER_BUSY"}""")) {
+            session.guideNext(frame, env)
+            sent.last().http(503, body, "8")
+            assertEquals(GuideHttpError(503, null, 8), errors.last())
+            assertFalse(errors.last()!!.serverBusy)
+        }
+        assertNull(tick)
+        assertEquals(1, results.size)
+    }
+
+    @Test fun navigationAndCloseInvalidateBusyRetriesBeforeAndAfterDelay() {
+        open()
+        for (ready in listOf(false, true)) {
+            assertTrue(session.guideNext(frame, env))
+            sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", "2")
+            val timer = tick!!
+            if (ready) timer()
+            session.screenChanged()
+            timer()
+            assertFalse(canRetry)
+            assertFalse(session.retryBusy())
+        }
+        assertTrue(session.guideIntent("예매", GuideInput.TEXT, supportedPackages))
+        sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", "2")
+        val late = tick!!
+        session.guideEnd()
+        late()
+        assertFalse(canRetry)
+        assertFalse(session.retryBusy())
+        assertEquals(listOf("intent", "next", "next", "intent", "end"), sent.map { it.request.url.pathSegments.last() })
+    }
+
+    @Test fun realFieldsAndParentOnlyWithDotoriVersionOnEveryRoute() {
+        open()
+        assertTrue(session.guideNext(frame, env))
+        val body = sent.last().body
+        assertEquals(JsonPrimitive("s"), body["sessionId"])
+        assertFalse(body.containsKey("goal"))
+        assertEquals(Json.parseToJsonElement("""{"fontScale":1.3,"screenW":1080,"screenH":2400}"""), body["device"])
+        assertTrue(PayloadValidator.matches(frame, body["app"], body["screen"], "6.0", 600))
+        sent.last().guide()
+        assertSame(frame, results.last().second)
+        assertEquals(C1Target(4, "도착"), (results.last().first as GuideAction.Highlight).target)
+        session.guideEnd()
+        session.guideEnd()
+        sent.last().reply("DONE")
+        assertEquals(listOf(true), ended)
+        assertEquals(listOf("intent","next","end"), sent.map { it.request.url.pathSegments.last() })
+        sent.forEach { assertEquals(BuildConfig.VERSION_CODE.toString(), it.request.header("X-App-Version")) }
+    }
+
+    private fun sixButtons(offset: Int) = RailFrame(7, RailControl.entries.associateWith {
+        val y = it.idx * 100
+        listOf(20 + offset, y, 250 + offset, y + 60)
+    })
+
+    @Test fun movingLaunchBoundsSendOnlyFinalSixButtons() {
+        open()
+        var screen = sixButtons(24)
+        val home = FirstHomeRequest({ screen }, { env }, homeTimer, session::guideNext)
+        home.start()
+        val early = checkNotNull(scheduled)
+        assertTrue(home.checkCurrent())
+        assertSame(early, scheduled)
+        screen = sixButtons(0)
+        assertFalse(home.unchanged(7))
+        home.invalidate()
+        session.screenChanged()
+        home.ready(screen)
+        early()
+        assertEquals(1, sent.size)
+        settleHome()
+        home.checkCurrent()
+        assertEquals(2, sent.size)
+        assertEquals(PayloadValidator.screen(screen, PayloadValidator.Contract.BUTTONS_ONLY), sent.last().body["screen"])
+        sent.last().guide()
+        assertSame(screen, results.last().second)
+    }
+
+    @Test fun silentMotionAndEnvironmentChangeRequireAnotherStableRead() {
+        open()
+        var screen = sixButtons(18)
+        var device = env
+        val home = FirstHomeRequest({ screen }, { device }, homeTimer, session::guideNext)
+        home.start()
+        screen = sixButtons(0)
+        settleHome()
+        device = env.copy(fontScale = 1.5f)
+        settleHome()
+        assertEquals(1, sent.size)
+        settleHome()
+        assertEquals(2, sent.size)
+        assertTrue(home.unchanged(7))
+    }
+
+    @Test fun hiddenHomeAndClosedGuideDropScheduledFirstSend() {
+        open()
+        var screen: RailFrame? = frame
+        val home = FirstHomeRequest({ screen }, { env }, homeTimer, session::guideNext)
+        home.start()
+        screen = null
+        settleHome()
+        assertNull(scheduled)
+        screen = frame
+        home.checkCurrent()
+        val stale = checkNotNull(scheduled)
+        home.reset()
+        assertNull(scheduled)
+        stale()
+        home.checkCurrent()
+        assertEquals(1, sent.size)
+    }
+
+    @Test fun shadeBeforeFirstSendCancelsEvenWhenWindowReturns() {
+        open()
+        val panel = ShadeReturn()
+        panel.home.start()
+        val stale = checkNotNull(scheduled)
+        panel.expand()
+        assertNull(scheduled)
+        panel.resume().invoke()
+        stale()
+        assertEquals(1, sent.size)
+        settleHome()
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun confirmedGoalReadsAlreadyOpenHomeOnceAndKeepsTheResponse() {
+        val screen = PositionSamples.screen
+        var reads = 0
+        val tracker = RailScreenTracker({ true }, { reads++; screen }) {}
+        val home = FirstHomeRequest(tracker::readHome, { env }, homeTimer, session::guideNext)
+        home.checkCurrent()
+        home.ready(frame)
+        assertEquals(0, reads)
+        assertTrue(sent.isEmpty())
+        open(GuideInput.VOICE)
+        home.start()
+        assertEquals(1, reads)
+        settleHome()
+        assertEquals(screen.window, tracker.trackedWindow)
+        val request = sent.last()
+        assertTrue(home.unchanged(screen.window))
+        home.ready(tracker.readHome()!!)
+        home.checkCurrent()
+        assertFalse(request.cancelled)
+        request.guide()
+        home.reset()
+        home.ready(tracker.readHome()!!)
+        assertEquals(listOf("intent", "next"), sent.map { it.request.url.pathSegments.last() })
+        assertSame(tracker.readHome(), results.last().second)
+    }
+
+    @Test fun delayedLaunchCheckAndWindowEventSendOnceInEitherOrder() {
+        open()
+        var visible = false
+        val tracker = RailScreenTracker({ visible }, { PositionSamples.screen }) {}
+        val home = FirstHomeRequest(tracker::readHome, { env }, homeTimer, session::guideNext)
+        for (eventFirst in listOf(true, false)) {
+            visible = false
+            home.start()
+            val before = sent.size
+            visible = true
+            val event = tracker.changed(PrivacyGuard.RAIL, 7, home::ready)!!
+            if (eventFirst) event()
+            home.checkCurrent()
+            if (!eventFirst) event()
+            assertEquals(before, sent.size)
+            settleHome()
+            assertEquals(before + 1, sent.size)
+            sent.last().guide()
+            home.reset()
+            assertSame(tracker.readHome(), results.last().second)
+        }
+    }
+
+    @Test fun protectedStationAndClosedGuideDoNotSendALateFirstScreen() {
+        open()
+        var screen = PositionSamples.screen.copy(station = true)
+        var active = true
+        val tracker = RailScreenTracker({ active }, { screen }) {}
+        val home = FirstHomeRequest(tracker::readHome, { env }, homeTimer, session::guideNext)
+        home.start()
+        screen = PositionSamples.screen.copy(scrolling = true)
+        home.checkCurrent()
+        active = false
+        screen = PositionSamples.screen
+        home.checkCurrent()
+        active = true
+        val late = tracker.changed(PrivacyGuard.RAIL, 7, home::ready)!!
+        home.reset()
+        session.guideEnd()
+        late()
+        home.checkCurrent()
+        assertEquals(listOf("intent", "end"), sent.map { it.request.url.pathSegments.last() })
+    }
+
+    @Test fun unlockOnSameWindowSendsOneFreshSnapshotAndDropsPreLockAnswer() {
+        open()
+        val owner = Any()
+        val unlock = UnlockRefresh()
+        val screen = PositionSamples.screen
+        var state = RailScreen.NONE
+        val tracker = RailScreenTracker({ true }, { screen }) { state = it }
+        val home = FirstHomeRequest(tracker::readHome, { env }, homeTimer, session::guideNext)
+        home.start()
+        settleHome()
+        val old = sent.last()
+        old.waiting()
+        val latePoll = requireNotNull(tick)
+        unlock.screenOff(owner)
+        home.invalidate()
+        session.screenChanged()
+        tracker.changed(null, -1, home::ready)
+        latePoll()
+        assertNull(unlock.takeWindow(owner, state, false) { error("locked") })
+        assertEquals(2, sent.size)
+        val window = requireNotNull(unlock.takeWindow(owner, state, true) { screen.window })
+        tracker.changed(PrivacyGuard.RAIL, window, home::ready)!!.invoke()
+        settleHome()
+        val fresh = sent.last()
+        assertNotEquals(old.body["snapshotId"], fresh.body["snapshotId"])
+        assertNull(unlock.takeWindow(owner, state, true) { error("duplicate unlock") })
+        assertTrue(home.unchanged(window))
+        old.guide()
+        assertEquals(1, results.size)
+        fresh.guide()
+        assertSame(tracker.readHome(), results.last().second)
+        assertEquals(3, sent.size)
+    }
+
+    // Exercise the real tracker, first request and session with a simulated system panel.
+    private inner class ShadeReturn {
+        private val owner = Any()
+        private val shade = ShadeRefresh()
+        private val window = PositionSamples.screen.window
+        private var state = RailScreen.NONE
+        var visible = true
+        val tracker = RailScreenTracker({ true }, { PositionSamples.screen.takeIf { visible } }) { state = it }
+        val home = FirstHomeRequest(tracker::readHome, { env }, homeTimer, session::guideNext)
+
+        fun expand() {
+            shade.systemUi(owner, tracker.trackedWindow.takeIf { state == RailScreen.HOME }, false)
+            systemChange()
+            shade.systemUi(owner, null, true)
+        }
+
+        fun systemChange() {
+            home.invalidate()
+            session.screenChanged()
+            tracker.changed(null)
+        }
+
+        fun resume(): () -> Unit {
+            shade.railResumed(owner, window)
+            assertTrue(shade.pending(owner))
+            return checkNotNull(tracker.changed(PrivacyGuard.RAIL, window, home::ready))
+        }
+
+        fun settle() {
+            val id = shade.takeWindow(owner, state, true) { window } ?: return
+            checkNotNull(tracker.changed(PrivacyGuard.RAIL, id, home::ready)).invoke()
+        }
+    }
+
+    @Test fun shadeReturnDropsOldWaitAndSendsOneFreshScreenAfterEarlyEmptyRead() {
+        open()
+        val panel = ShadeReturn()
+        panel.home.start()
+        settleHome()
+        val old = sent.last()
+        old.waiting()
+        val oldPoll = checkNotNull(tick)
+        panel.expand()
+        assertNull(tick)
+        panel.visible = false
+        panel.resume().invoke()
+        panel.systemChange()
+        oldPoll()
+        assertEquals(2, sent.size)
+        panel.visible = true
+        panel.settle()
+        panel.settle()
+        panel.home.checkCurrent()
+        settleHome()
+        val fresh = sent.last()
+        assertEquals(listOf("intent", "next", "next"), sent.map { it.request.url.pathSegments.last() })
+        assertNotEquals(old.body["snapshotId"], fresh.body["snapshotId"])
+        assertNotEquals(old.body["requestId"], fresh.body["requestId"])
+        assertEquals(old.body["sessionId"], fresh.body["sessionId"])
+        old.guide()
+        assertEquals(1, results.size)
+        fresh.guide()
+        assertSame(panel.tracker.readHome(), results.last().second)
+    }
+
+    @Test fun ordinaryShadeReturnAndLaunchCheckCannotDuplicatePendingWait() {
+        open()
+        val panel = ShadeReturn()
+        panel.home.start()
+        settleHome()
+        val original = sent.last()
+        panel.expand()
+        assertTrue(original.cancelled)
+        panel.resume().invoke()
+        settleHome()
+        val current = sent.last()
+        current.waiting()
+        val poll = checkNotNull(tick)
+        panel.settle()
+        panel.home.checkCurrent()
+        panel.home.ready(checkNotNull(panel.tracker.readHome()))
+        assertEquals(3, sent.size)
+        assertSame(poll, tick)
+        poll()
+        assertEquals(4, sent.size)
+        assertEquals(current.body["snapshotId"], sent.last().body["snapshotId"])
+        assertNotEquals(current.body["requestId"], sent.last().body["requestId"])
+    }
+
+    @Test fun reopeningShadeInvalidatesQueuedReadBeforeFinalReturn() {
+        open()
+        val panel = ShadeReturn()
+        panel.home.start()
+        settleHome()
+        panel.expand()
+        val queued = panel.resume()
+        panel.expand()
+        queued()
+        assertEquals(2, sent.size)
+        panel.resume().invoke()
+        panel.settle()
+        settleHome()
+        assertEquals(3, sent.size)
+        assertTrue(panel.home.unchanged(PositionSamples.screen.window))
+    }
+
+    @Test fun closingGuideBeforeShadeSettlesSuppressesAllLateSends() {
+        open()
+        val panel = ShadeReturn()
+        panel.home.start()
+        settleHome()
+        val old = sent.last()
+        panel.expand()
+        val queued = panel.resume()
+        panel.home.reset()
+        panel.tracker.clear()
+        session.guideEnd()
+        queued()
+        panel.settle()
+        panel.home.checkCurrent()
+        old.guide()
+        assertEquals(listOf("intent", "next", "end"), sent.map { it.request.url.pathSegments.last() })
+        assertEquals(1, results.size)
+    }
+
+    @Test fun duplicateHomeDuringWaitPreservesSnapshotAndOnlyTimerPolls() {
+        open()
+        val tracker = RailScreenTracker({ true }, { PositionSamples.screen }) {}
+        val home = FirstHomeRequest(tracker::readHome, { env }, homeTimer, session::guideNext)
+        home.start()
+        settleHome()
+        val first = sent.last()
+        first.waiting()
+        assertTrue(home.unchanged(7))
+        home.ready(tracker.readHome()!!)
+        assertEquals(2, sent.size)
+        tick!!()
+        assertEquals(3, sent.size)
+        assertEquals(first.body["snapshotId"], sent.last().body["snapshotId"])
+        assertNotEquals(first.body["requestId"], sent.last().body["requestId"])
+    }
+
+    @Test fun changedDeviceOrLostHomeCancelsOldRequestAndRejectsItsLateAnswer() {
+        open()
+        var currentEnv = env
+        var screen = PositionSamples.screen
+        val tracker = RailScreenTracker({ true }, { screen }) {}
+        val home = FirstHomeRequest(tracker::readHome, { currentEnv }, homeTimer, session::guideNext)
+        home.start()
+        settleHome()
+        val first = sent.last()
+        assertFalse(home.unchanged(-1))
+        assertFalse(home.unchanged(8))
+        currentEnv = env.copy(fontScale = 2f)
+        assertFalse(home.unchanged(7))
+        home.invalidate()
+        session.screenChanged()
+        tracker.windowChanged(7, true, false, home::ready) { 7 }!!.invoke()
+        settleHome()
+        val second = sent.last()
+        assertTrue(first.cancelled)
+        assertNotEquals(first.body["snapshotId"], second.body["snapshotId"])
+        screen = screen.copy(station = true)
+        assertFalse(home.unchanged(7))
+        home.invalidate()
+        session.screenChanged()
+        home.checkCurrent()
+        first.guide()
+        second.guide()
+        assertTrue(second.cancelled)
+        assertEquals(3, sent.size)
+        assertEquals(1, results.size)
+    }
+
+    @Test fun failedFrameValidationAllowsAValidHomeToFollow() {
+        open()
+        var device = env.copy(screenW = 0)
+        val home = FirstHomeRequest({ frame }, { device }, homeTimer, session::guideNext)
+        home.start()
+        settleHome()
+        assertEquals(1, sent.size)
+        device = env
+        home.ready(frame)
+        home.ready(frame)
+        settleHome()
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun boundsRecoverySendsFreshDeviceAndStationCancelsThePendingPoll() {
+        open()
+        var screen = PositionSamples.screen
+        var currentEnv = env
+        val tracker = RailScreenTracker({ true }, { screen }) {}
+        val window = screen.window
+        val send: (RailFrame) -> Unit = { assertTrue(session.guideNext(it, currentEnv)) }
+        fun resize(): () -> Unit {
+            session.screenChanged()
+            return tracker.windowChanged(window, true, false, send) { window }!!
+        }
+        tracker.changed(PrivacyGuard.RAIL, window, send)!!.invoke()
+        val first = sent.last()
+        val stale = resize()
+        assertTrue(first.cancelled)
+        val fresh = resize()
+        currentEnv = env.copy(fontScale = 2f, screenW = 2400, screenH = 1080)
+        stale()
+        assertEquals(2, sent.size)
+        fresh()
+        val next = sent.last()
+        assertEquals(3, sent.size)
+        assertNotEquals(first.body["snapshotId"], next.body["snapshotId"])
+        assertEquals(Json.parseToJsonElement("""{"fontScale":2.0,"screenW":2400,"screenH":1080}"""), next.body["device"])
+        first.guide()
+        assertEquals(1, results.size)
+        next.waiting()
+        val late = requireNotNull(tick)
+        screen = screen.copy(station = true)
+        session.screenChanged()
+        tracker.changed(PrivacyGuard.RAIL, window, send)!!.invoke()
+        late()
+        assertEquals(3, sent.size)
+        assertEquals(1, results.size)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun measuredDeviceMatchesRequestAndWaitRetry() {
+        open()
+        val sample = requireNotNull(javaClass.classLoader?.getResource("device/korail-home-1222.json"))
+        val expected = Json.parseToJsonElement(sample.readText())
+        assertTrue(session.guideNext(frame, env.copy(fontScale = 1f, screenH = 2340)))
+        assertEquals(expected, sent.last().body["device"])
+        sent.last().waiting()
+        tick!!()
+        assertEquals(expected, sent.last().body["device"])
+    }
+
+    @Test fun rejectBadDeviceAndOutOfWindowControlsBeforeSending() {
+        open()
+        val count = sent.size
+        for (bad in listOf(env.copy(screenW = 0), env.copy(screenH = -1), env.copy(screenW = 299),
+            env.copy(screenH = 379), env.copy(fontScale = Float.POSITIVE_INFINITY), env.copy(fontScale = 0f))) {
+            assertFalse(session.guideNext(frame, bad))
+        }
+        assertEquals(count, sent.size)
+    }
+
+    @Test fun voiceAndTextShareTheSameInputAndPackageFilter() {
+        open(GuideInput.VOICE)
+        open()
+        val inputs = sent.map { it.body.getValue("input").jsonObject }
+        assertEquals(inputs.first()["text"], inputs.last()["text"])
+        assertEquals(listOf("VOICE","TEXT"), inputs.map { it.getValue("type").jsonPrimitive.content })
+        sent.forEach { assertEquals(JsonArray(listOf(JsonPrimitive(PrivacyGuard.RAIL))), it.body["installedApps"]) }
+        assertEquals(JsonPrimitive("s"), sent.last().body["sessionId"])
+    }
+
+    @Test fun waitPreservesAppsButDoesNotResendInput() {
+        session.guideIntent("주문 취소", GuideInput.TEXT, supportedPackages)
+        val first = sent.single().body
+        sent.single().waiting()
+        tick!!()
+        val poll = sent.last().body
+        assertEquals(first["installedApps"], poll["installedApps"])
+        assertEquals(2, poll.getValue("installedApps").jsonArray.size)
+        assertFalse(poll.containsKey("input"))
+        assertEquals(first["utteranceId"], poll["utteranceId"])
+        assertNotEquals(first["requestId"], poll["requestId"])
+        assertEquals(JsonPrimitive("WAITING"), poll["stuck"])
+        sent.last().reply("ASK") { putJsonObject("ask") { put("type", "APP"); put("text", "어느 앱인가요?") } }
+        assertTrue(session.guideIntent("배달의민족", GuideInput.BUTTON, setOf("com.sampleapp")))
+        assertEquals(JsonPrimitive("s"), sent.last().body["sessionId"])
+        assertEquals(JsonPrimitive("배달의민족"), sent.last().body.getValue("input").jsonObject["value"])
+    }
+
+    @Test fun screenChangeCancelsOldCallAndOnlyNewFrameCanReachRenderer() {
+        open()
+        session.guideNext(frame, env)
+        val old = sent.last()
+        session.screenChanged()
+        assertTrue(old.cancelled)
+        val fresh = frame.copy(buttons = frame.buttons + (RailControl.DATE to listOf(10, 110, 300, 160)))
+        session.guideNext(fresh, env)
+        assertNotEquals(old.body["snapshotId"], sent.last().body["snapshotId"])
+        old.guide()
+        assertEquals(1, results.size)
+        sent.last().guide()
+        assertSame(fresh, results.last().second)
+    }
+
+    @Test fun endDuringWaitCancelsTimerAndSuppressesLateCallback() {
+        open()
+        session.guideNext(frame, env)
+        sent.last().waiting()
+        val late = tick!!
+        session.guideEnd()
+        assertNull(tick)
+        late()
+        assertEquals(3, sent.size)
+        assertFalse(session.guideNext(frame, env))
+    }
+
+    @Test fun mismatchedReplyNeverReachesRenderer() {
+        open()
+        for (key in listOf("sessionId", "snapshotId", "requestId")) {
+            session.guideNext(frame, env)
+            sent.last().reply("GUIDE") {
+                put("source", "MAP")
+                put("confidence", 1.0)
+                put(key, "other")
+                putJsonObject("target") { put("idx", 4) }
+            }
+        }
+        assertEquals(3, errors.size)
+        assertEquals(1, results.size)
+    }
+
+    @Test fun nextWaitReusesSnapshotUntilNavigation() {
+        open()
+        session.guideNext(frame, env)
+        val first = sent.last().body
+        sent.last().waiting()
+        tick!!()
+        val poll = sent.last().body
+        for (k in listOf("app", "device", "screen", "snapshotId", "sessionId")) assertEquals(first[k], poll[k])
+        assertNotEquals(first["requestId"], poll["requestId"])
+        sent.last().waiting()
+        val late = tick!!
+        session.screenChanged()
+        late()
+        assertEquals(3, sent.size)
+        assertEquals(1, results.size)
+    }
+
+    @Test fun childNotSentAndMismatchedLabelAreRejected() {
+        open()
+        for (idx in listOf(104, 3)) {
+            session.guideNext(frame, env)
+            sent.last().reply("GUIDE") {
+                put("source", "MAP")
+                put("confidence", 1.0)
+                putJsonObject("target") { put("idx", idx); put("text", "도착") }
+            }
+        }
+        assertEquals(2, errors.size)
+        assertEquals(1, results.size)
+    }
+
+    @Test fun expiredAuthenticationAndInvalidFramesDoNotHighlight() {
+        assertFalse(session.guideNext(frame, env))
+        open()
+        assertFalse(session.guideNext(frame, env.copy(screenW = 100)))
+        assertFalse(session.guideNext(frame, env.copy(fontScale = Float.NaN)))
+        assertTrue(session.guideNext(frame, env))
+        sent.last().http(401, "")
+        assertEquals(401, errors.single()?.status)
+        assertEquals(1, results.size)
+    }
+}

@@ -54,6 +54,25 @@ class RailScrollIntegrationTest {
     private fun scroll(id: Int = 7) =
         assertTrue(tracker.routeScrollEvent(PrivacyGuard.RAIL, id, scrolled = true, content = false))
 
+    @Test fun settledHomeUsesOnlyOneRendererWithFreshBounds() {
+        val movement = mutableListOf<Boolean>()
+        var localTurns = 0
+        tracker.onMoving = { movement += it }
+        tracker.onStable = { localTurns++ }
+        highlight()
+        scroll()
+        screen = sample.withFrom(sample.button.copy(bounds = moved))
+        advance(200)
+        assertEquals(listOf(true, false), movement)
+        assertEquals(moved.pixels(), tracker.latestHome?.buttons?.get(RailControl.FROM))
+        assertEquals(0, localTurns)
+        assertEquals(listOf(sample.parent, moved), shown)
+        tracker.clear()
+        scroll()
+        advance(200)
+        assertEquals(1, localTurns)
+    }
+
     @Test fun lastEventWinsDespiteContentChangesAndNoSecondReadForDrawing() {
         val old = highlight()
         scroll()
