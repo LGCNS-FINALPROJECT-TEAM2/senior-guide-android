@@ -27,7 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -143,6 +145,9 @@ fun DotoriCard(
  * 단어 가운데에서 끊어야만 들어가면(폰 글자를 키운 경우 등) 위아래로 놓고 사이를 12dp로 줄인다(12/22 해원님 확인).
  * 줄을 나누는 자리는 앱이 직접 정한다. 기기 · 미리보기마다 다른 글자 단위 줄바꿈(「열 / 기」)에 맡기지 않는다.
  * 빠르게 여러 번 눌러도 [onChoice]는 한 번만 부른다. 다음 질문으로 바뀌면 [resetKey]를 바꾼다.
+ *
+ * 주요 버튼을 쓸 수 없으면([primaryEnabled] false) 버튼을 흐리게 두고 [disabledReason]을 버튼 바로 위에 보인다(TalkBack도 읽음).
+ * 이때 주요 버튼은 눌리지 않는다. 다시 쓸 수 있게 되면 이유를 지우고, 한 번 누르면 한 번만 부른다(12/23 석주님 리뷰 ③).
  */
 @Composable
 fun ChoiceButtons(
@@ -151,6 +156,8 @@ fun ChoiceButtons(
     onChoice: (Choice) -> Unit,
     modifier: Modifier = Modifier,
     resetKey: Any? = null,
+    primaryEnabled: Boolean = true,
+    disabledReason: String? = null,
 ) {
     val gate = remember(resetKey) { SingleFire() }
     val minHeight = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp
@@ -162,52 +169,101 @@ fun ChoiceButtons(
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
 
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val gap = DotoriTokens.BUTTON_GAP_DP.dp
-        // 나란히 놓을 때 버튼 하나의 안쪽 글자 폭.
-        val textWidthPx = with(density) {
-            ((maxWidth - gap) / 2 - padding.calculateLeftPadding(direction) - padding.calculateRightPadding(direction))
-                .roundToPx().coerceAtLeast(0)
-        }
-        val fits = { line: String ->
-            measurer.measure(text = line, style = label, softWrap = false, maxLines = 1).size.width <= textWidthPx
-        }
-        val secondaryText = splitLabel(secondaryLabel, fits)
-        val primaryText = splitLabel(primaryLabel, fits)
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(DotoriTokens.STACKED_BUTTON_GAP_DP.dp),
+    ) {
+        val reason = disabledReason?.takeIf { !primaryEnabled && it.isNotBlank() }
+        if (reason != null) DisabledReason(reason)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val gap = DotoriTokens.BUTTON_GAP_DP.dp
+            // 나란히 놓을 때 버튼 하나의 안쪽 글자 폭.
+            val textWidthPx = with(density) {
+                ((maxWidth - gap) / 2 - padding.calculateLeftPadding(direction) - padding.calculateRightPadding(direction))
+                    .roundToPx().coerceAtLeast(0)
+            }
+            val fits = { line: String ->
+                measurer.measure(text = line, style = label, softWrap = false, maxLines = 1).size.width <= textWidthPx
+            }
+            val secondaryText = splitLabel(secondaryLabel, fits)
+            val primaryText = splitLabel(primaryLabel, fits)
 
-        if (secondaryText != null && primaryText != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                OutlinedButton(
-                    onClick = { choose(Choice.Secondary) },
-                    modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = minHeight),
-                    shape = shape,
-                ) { Text(secondaryText, style = label, textAlign = TextAlign.Center) }
-                Button(
-                    onClick = { choose(Choice.Primary) },
-                    modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = minHeight),
-                    shape = shape,
-                ) { Text(primaryText, style = label, textAlign = TextAlign.Center) }
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(DotoriTokens.STACKED_BUTTON_GAP_DP.dp),
-            ) {
-                Button(
-                    onClick = { choose(Choice.Primary) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
-                    shape = shape,
-                ) { Text(primaryLabel, style = label, textAlign = TextAlign.Center) }
-                OutlinedButton(
-                    onClick = { choose(Choice.Secondary) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
-                    shape = shape,
-                ) { Text(secondaryLabel, style = label, textAlign = TextAlign.Center) }
+            if (secondaryText != null && primaryText != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    OutlinedButton(
+                        onClick = { choose(Choice.Secondary) },
+                        modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = minHeight),
+                        shape = shape,
+                    ) { Text(secondaryText, style = label, textAlign = TextAlign.Center) }
+                    Button(
+                        onClick = { choose(Choice.Primary) },
+                        enabled = primaryEnabled,
+                        modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = minHeight),
+                        shape = shape,
+                    ) { Text(primaryText, style = label, textAlign = TextAlign.Center) }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(DotoriTokens.STACKED_BUTTON_GAP_DP.dp),
+                ) {
+                    Button(
+                        onClick = { choose(Choice.Primary) },
+                        enabled = primaryEnabled,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
+                        shape = shape,
+                    ) { Text(primaryLabel, style = label, textAlign = TextAlign.Center) }
+                    OutlinedButton(
+                        onClick = { choose(Choice.Secondary) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
+                        shape = shape,
+                    ) { Text(secondaryLabel, style = label, textAlign = TextAlign.Center) }
+                }
             }
         }
+    }
+}
+
+/** 주요 버튼을 쓸 수 없는 이유 한 줄. 그 버튼 바로 위에 두고, 바뀌면 TalkBack도 읽는다. */
+@Composable
+private fun DisabledReason(text: String) {
+    Text(
+        text = text,
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = TextStyle(
+            fontSize = DotoriTokens.BODY_SP.sp,
+            lineHeight = DotoriTokens.BODY_LINE_SP.sp,
+            lineBreak = LineBreak.Paragraph,
+        ),
+    )
+}
+
+/**
+ * 버튼이 하나뿐인 카드의 버튼(404 「닫기」 등). 높이 56dp 이상, 카드 폭을 채운다.
+ * 빠르게 여러 번 눌러도 [onClick]은 한 번만 부른다.
+ */
+@Composable
+fun SingleButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    resetKey: Any? = null,
+) {
+    val gate = remember(resetKey) { SingleFire() }
+    OutlinedButton(
+        onClick = { if (gate.tryFire()) onClick() },
+        modifier = modifier.fillMaxWidth().heightIn(min = DotoriTokens.SECONDARY_BUTTON_HEIGHT_DP.dp),
+        shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
+    ) {
+        Text(
+            label,
+            style = TextStyle(fontSize = DotoriTokens.LABEL_LARGE_SP.sp, fontWeight = FontWeight.Bold),
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
