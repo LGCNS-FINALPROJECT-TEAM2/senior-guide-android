@@ -1,5 +1,6 @@
 package kr.co.lgcns.dotori.guide.input
 
+import kr.co.lgcns.dotori.guide.response.C1Ask
 import kr.co.lgcns.dotori.guide.response.GuideAction
 import kr.co.lgcns.dotori.guide.response.GuideResponseInterpreter
 import org.junit.Assert.assertEquals
@@ -71,7 +72,7 @@ class AnswerPromptTest {
         val action = GuideResponseInterpreter.intent(sample("sample01-intent-ask-app"))
         val p = requireNotNull(AnswerPrompt.from(action.action as GuideAction.Ask, action.key, limitReached = true))
         assertEquals(AnswerView.PICK_ONLY, p.view)
-        assertEquals(listOf("코레일톡", "카카오톡", "배달의민족"), p.options)
+        assertEquals("한도 도달 뒤에는 앞의 두 후보만", listOf("코레일톡", "카카오톡"), p.options)
     }
 
     @Test fun limitReachedWithoutCandidatesEnds() {
@@ -83,5 +84,44 @@ class AnswerPromptTest {
         val gate = AnswerGate()
         assertEquals("배달의민족", gate.answer(p, "배달의민족"))
         assertNull(gate.answer(p, "코레일톡"))
+    }
+
+    // ── 12/23 석주님 리뷰: 되묻기 한도 도달 시 후보 최대 2개 ──
+
+    private fun ask(vararg options: String) =
+        GuideAction.Ask(C1Ask(type = "app", text = "어떤 앱을 도와드릴까요?", options = options.toList()), say = null, reason = null)
+
+    private fun limited(vararg options: String) = requireNotNull(AnswerPrompt.from(ask(*options), "k", limitReached = true))
+
+    @Test fun limitWithOneValidCandidateShowsOneButton() {
+        val p = limited("코레일톡", " ", "코레일톡")
+        assertEquals(listOf("코레일톡"), p.options)
+        assertEquals(AnswerView.PICK_ONLY, p.view)
+    }
+
+    @Test fun limitWithTwoValidCandidatesShowsTwoButtons() {
+        val p = limited("코레일톡", "카카오톡")
+        assertEquals(listOf("코레일톡", "카카오톡"), p.options)
+        assertEquals(AnswerView.PICK_ONLY, p.view)
+    }
+
+    @Test fun limitWithFourCandidatesShowsOnlyTheFirstTwoInServerOrder() {
+        val p = limited("배달의민족", "코레일톡", "카카오톡", "유튜브")
+        assertEquals(listOf("배달의민족", "코레일톡"), p.options)
+        assertEquals("말하기 · 글자 입력은 열지 않는다", AnswerView.PICK_ONLY, p.view)
+    }
+
+    @Test fun limitCountsAfterRemovingBlanksAndDuplicates() {
+        assertEquals(listOf("코레일톡", "카카오톡"), limited(" ", "코레일톡", "코레일톡", "", "카카오톡", "유튜브").options)
+    }
+
+    @Test fun ordinaryQuestionStillShowsUpToFour() {
+        val p = requireNotNull(AnswerPrompt.from(ask("배달의민족", "코레일톡", "카카오톡", "유튜브", "지도"), "k"))
+        assertEquals(listOf("배달의민족", "코레일톡", "카카오톡", "유튜브"), p.options)
+        assertEquals(AnswerView.NORMAL, p.view)
+    }
+
+    @Test fun limitWithNoValidCandidateStillEnds() {
+        assertEquals(AnswerView.END, limited(" ", "").view)
     }
 }

@@ -158,4 +158,43 @@ class BubblePlacementTest {
     @Test fun aloneBubbleTallerThanTheUsableAreaIsHeld() {
         assertFalse(BubblePlacement.alone(800f, 2300f, 1080f, 2340f, 22f, safeTop = 63f, safeBottom = 66f).clear)
     }
+
+    // ── 12/24 석주님 리뷰 ① 꼬리까지 포함한 가림 판정 ──
+
+    private fun placeSmall(keepClear: List<Box>) = BubblePlacement.place(
+        highlight = Box(120f, 300f, 200f, 355f), bubbleWidth = 288f, bubbleHeight = 54f,
+        screenWidth = 320f, screenHeight = 640f, margin = 10f, gap = 8f,
+        tailHeight = 10f, tailHalfWidth = 10f, corner = 12f, keepClear = keepClear,
+    )
+
+    @Test fun tailCoveringAKeepClearAreaMovesTheBubbleBelow() {
+        // 석주님 재현 좌표: 위에 두면 몸통(228~282)은 비키지만 꼬리(282~292)가 보호 영역을 덮는다.
+        val guard = Box(158f, 283f, 162f, 290f)
+        val spot = placeSmall(listOf(guard))
+        assertEquals(TailDirection.UP, spot.tail)
+        assertEquals(373f, spot.box.top, 0.01f)
+        assertTrue(spot.clear)
+        assertFalse(spot.box.overlaps(guard))
+        assertFalse(spot.tailArea!!.overlaps(guard))
+    }
+
+    @Test fun withoutTheGuardTheBubbleStaysAboveAndReportsItsTail() {
+        val spot = placeSmall(emptyList())
+        assertEquals(TailDirection.DOWN, spot.tail)
+        assertEquals(228f, spot.box.top, 0.01f)
+        assertEquals(Box(150f, 282f, 170f, 292f), spot.tailArea)
+        assertTrue(spot.clear)
+    }
+
+    @Test fun whenOnlyTailsAndBandsAreBlockedTheBubbleIsHeld() {
+        // 위 · 아래 자리는 꼬리만 덮고, 맨 위 · 맨 아래 띠는 몸통이 덮이면 안전한 자리가 없으므로 보류한다.
+        val keep = listOf(
+            Box(158f, 283f, 162f, 290f), // 위 자리의 꼬리
+            Box(158f, 365f, 162f, 372f), // 아래 자리의 꼬리
+            Box(0f, 10f, 320f, 64f),     // 맨 위 띠
+            Box(0f, 576f, 320f, 630f),   // 맨 아래 띠
+        )
+        val spot = placeSmall(keep)
+        assertFalse(spot.clear)
+    }
 }

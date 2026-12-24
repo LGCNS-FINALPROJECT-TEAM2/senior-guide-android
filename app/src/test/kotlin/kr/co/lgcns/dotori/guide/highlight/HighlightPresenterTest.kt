@@ -165,4 +165,30 @@ class HighlightPresenterTest {
         assertEquals(1, display.shown.size)
         assertFalse(display.visible)
     }
+
+    // ── 12/24 석주님 리뷰 ② 재배치 실패 시 표시 상태 정리 ──
+
+    @Test fun failedRelayoutClearsTheShowingStateAndTheNextShowRestoresWithoutSpeaking() {
+        val guardA = listOf(Box(0f, 700f, 1080f, 830f))
+        val guardB = listOf(Box(0f, 300f, 1080f, 440f))
+        assertTrue(presenter.show("302", departure, "안내", keepClear = guardA))
+        display.works = false
+        assertFalse("재배치 실패는 false", presenter.show("302", departure, "안내", keepClear = guardB))
+        assertFalse("실패 직후 표시 중이 아님", presenter.isShowing)
+        assertFalse(display.visible)
+        display.works = true
+        assertTrue("정상 조건에서 다시 그림", presenter.show("302", departure, "안내", keepClear = guardA))
+        assertTrue(presenter.isShowing)
+        assertTrue(display.visible)
+        assertEquals(listOf("302", "302"), display.shown)
+        assertEquals("같은 단계는 한 번만 읽음", listOf("302"), spoken)
+    }
+
+    @Test fun successfulRelayoutKeepsShowingWithoutSpeaking() {
+        presenter.show("302", departure, "안내", keepClear = emptyList())
+        assertTrue(presenter.show("302", departure, "안내", keepClear = listOf(Box(0f, 700f, 1080f, 830f))))
+        assertTrue(presenter.isShowing)
+        assertEquals(2, display.shown.size)
+        assertEquals(listOf("302"), spoken)
+    }
 }

@@ -82,22 +82,30 @@ class HighlightPresenter(
             drawn = null
             false
         }
-        HighlightCommand.Keep -> {
-            relayout(neighbors, keepClear)
-            session.isShowing
-        }
+        HighlightCommand.Keep -> relayout(neighbors, keepClear)
     }
 
     /**
      * 같은 단계 · 같은 좌표를 이번 요청으로 다시 받았는데(늦은 응답 · 스크롤 중 · 종료 뒤가 아니라) 비켜야 할 곳이 바뀌었으면
      * 배치만 다시 한다. 단계는 이미 읽었으므로 음성 · 진동은 없다.
+     *
+     * 다시 그리기에 실패하면(창이 이미 내려간 상태) 화면에는 강조가 없으므로 표시 상태도 비운다(12/24 석주님 리뷰 ②).
+     * 그래서 false를 돌려주고 [isShowing]도 false가 되며, 다음 유효한 [show]에서 다시 그린다. 그 단계는 이미 읽었으므로
+     * 복구할 때 읽지 · 떨지 않는다. 보이는 중이면 true.
      */
-    private fun relayout(neighbors: List<Box>, keepClear: List<Box>) {
-        val current = drawn ?: return
-        if (!session.isShowing || session.acceptedSeq != seq) return
-        if (neighbors == drawnNeighbors && keepClear == drawnKeepClear) return
+    private fun relayout(neighbors: List<Box>, keepClear: List<Box>): Boolean {
+        val current = drawn ?: return session.isShowing
+        if (!session.isShowing || session.acceptedSeq != seq) return session.isShowing
+        if (neighbors == drawnNeighbors && keepClear == drawnKeepClear) return true
         val again = current.copy(speak = false)
-        if (display.show(again, neighbors, keepClear)) remember(again, neighbors, keepClear)
+        if (display.show(again, neighbors, keepClear)) {
+            remember(again, neighbors, keepClear)
+            return true
+        }
+        display.hide()
+        session.displayFailed()
+        drawn = null
+        return false
     }
 
     private fun remember(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>) {
