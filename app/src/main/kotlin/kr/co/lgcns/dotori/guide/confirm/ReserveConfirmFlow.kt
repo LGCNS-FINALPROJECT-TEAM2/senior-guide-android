@@ -54,8 +54,18 @@ enum class ReserveChoice {
  *
  * Android에 기대지 않아 단위 시험으로 확인한다. 선택은 [deliver]로 카드를 띄울 때 받은 confirmId와 함께 넘긴다
  * (수경님 3.5.3.2 `ConfirmingGuide`의 `onChoice(confirmId, choice)`). 옛 카드의 버튼은 confirmId로 그쪽에서도 버린다.
+ *
+ * 음성(12/24 석주님 요청): 3.2.1.2에서 알아들은 문장은 [heard]로 받아 [deliverVoice]로 넘긴다
+ * (수경님 #67 `ConfirmingGuide.onVoice(confirmId, text)`). 「네」 · 「아니요」 판정과 버튼과의 중복 처리는 그쪽이 한다.
+ * - 듣기를 시작할 때 [listeningFor]로 지금 카드의 confirmId를 받아 두고, 결과와 함께 돌려준다.
+ * - 카드가 닫히거나 다른 카드로 바뀐 뒤 도착한 이전 음성은 버린다. 버튼을 이미 누른 카드의 음성도 버린다.
+ * - 음성으로 결정이 나면 #67이 Clear를 내고 부르는 쪽이 [close]를 부르므로, 그 뒤 버튼은 무시된다(선택은 한 번).
+ * - 직접 확인 카드에서 「네」는 승인이 아니다(#67이 거름). 「확인했어요」 버튼으로만 승인한다.
  */
-class ReserveConfirmFlow(private val deliver: (confirmId: String?, choice: ReserveChoice) -> Unit) {
+class ReserveConfirmFlow(
+    private val deliverVoice: (confirmId: String, text: String) -> Unit = { _, _ -> },
+    private val deliver: (confirmId: String?, choice: ReserveChoice) -> Unit,
+) {
     var card: ReserveCard? = null
         private set
     /** 지금 카드를 띄울 때 받은 confirmId. */
@@ -87,6 +97,26 @@ class ReserveConfirmFlow(private val deliver: (confirmId: String?, choice: Reser
 
     /** 「수정하기」. */
     fun edit(): Boolean = choose(ReserveChoice.EDIT)
+
+    /** 듣기를 시작할 때 부른다. 음성을 받을 카드의 confirmId. 받을 카드가 없거나(확인 중 · 닫힘) 이미 골랐으면 null. */
+    fun listeningFor(): String? {
+        val current = card
+        if (answered || current == null || current == ReserveCard.Checking) return null
+        return confirmId
+    }
+
+    /**
+     * 3.2.1.2에서 알아들은 문장 [text]. [forConfirmId]는 듣기를 시작할 때 [listeningFor]로 받은 값이다.
+     * 지금 카드와 같고 아직 고르지 않았을 때만 [deliverVoice]로 넘긴다. 넘겼으면 true.
+     */
+    fun heard(forConfirmId: String?, text: String): Boolean {
+        val id = listeningFor() ?: return false
+        if (forConfirmId != id) return false
+        val sentence = text.trim()
+        if (sentence.isEmpty()) return false
+        deliverVoice(id, sentence)
+        return true
+    }
 
     /** 화면이 바뀌거나 안내가 끝났다. 카드를 지우고 승인도 거둔다. */
     fun close() {
