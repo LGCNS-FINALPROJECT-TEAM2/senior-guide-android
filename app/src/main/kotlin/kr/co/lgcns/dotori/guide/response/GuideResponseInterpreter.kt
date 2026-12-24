@@ -42,8 +42,10 @@ object GuideResponseInterpreter {
         return InterpretedResponse(response.requestId, response.snapshotId, next(response))
     }
 
+    internal fun decodeIntent(body: String): C1IntentResponse? = decode<C1IntentResponse>(body)
+
     fun intent(body: String): InterpretedResponse {
-        val response = decode<C1IntentResponse>(body) ?: return unreadable(body)
+        val response = decodeIntent(body) ?: return unreadable(body)
         return InterpretedResponse(response.requestId, response.utteranceId, intent(response))
     }
 
@@ -95,7 +97,7 @@ object GuideResponseInterpreter {
             mismatch("OPEN_APP에는 app이 필요")
         } else {
             val goal = r.goal
-            if (goal != null && (!validGoal(goal) || goal["package"] != JsonPrimitive(r.app.packageName)))
+            if (goal != null && (!validGoal(goal) || openAppMismatch(r)))
                 mismatch("OPEN_APP 목표와 앱 정보 불일치")
             else GuideAction.OpenApp(r.app.packageName, r.app.deeplink, r.say, goal)
         }
@@ -105,6 +107,10 @@ object GuideResponseInterpreter {
         DONE -> GuideAction.Done(r.say, userCancelled = r.reason == USER_CANCELLED)
         else -> unknown("status", r.status)
     }
+
+    internal fun openAppMismatch(r: C1IntentResponse): Boolean =
+        r.status == OPEN_APP && r.app != null && r.goal != null && validGoal(r.goal) &&
+            r.goal["package"] != JsonPrimitive(r.app.packageName)
 
     private fun validGoal(goal: JsonObject): Boolean =
         listOf("package", "task").all { field ->

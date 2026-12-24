@@ -119,7 +119,13 @@ internal class DebugGuideConfig : DotoriApplication() {
             speech.read(message) {
                 if (owner !== session || activeSource == null) return@read
                 // Never launch the app again or send the frame from before the user's answer.
-                if (cards.isConfirmed && !useMap) {
+                val question = owner.pendingQuestion
+                if (question != null) {
+                    receive(question, null)
+                } else if (owner.currentGoal == null && !cards.isConfirmed) {
+                    accepting = true
+                    message = "요청 내용을 다시 말씀해 주세요."
+                } else if (cards.isConfirmed && !useMap) {
                     message = "코레일톡으로 돌아가면 안내를 계속합니다."
                     firstHome.start()
                 } else offerStart()

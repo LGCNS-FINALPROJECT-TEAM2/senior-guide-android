@@ -102,6 +102,118 @@ class GuideSessionTest {
         assertFalse(session.guideNext(frame, env))
     }
 
+    private fun JsonObjectBuilder.railGoal(arrival: String) {
+        putJsonObject("goal") {
+            put("package", PrivacyGuard.RAIL)
+            put("task", "book_ticket")
+            putJsonObject("slots") { put("arrival", arrival) }
+        }
+    }
+
+    private fun askForConfirmation() {
+        assertTrue(session.guideIntent("대전까지", GuideInput.VOICE, supportedPackages))
+        sent.last().reply("ASK") {
+            railGoal("대전")
+            putJsonObject("ask") { put("type", "CONFIRM"); put("text", "대전인가요?") }
+        }
+        assertTrue(results.last().first is GuideAction.Ask)
+        assertFalse(session.guideNext(frame, env))
+    }
+
+    private fun confirmAndOpen() {
+        askForConfirmation()
+        assertTrue(session.guideIntent("YES", GuideInput.BUTTON, supportedPackages))
+        sent.last().reply("OPEN_APP") {
+            railGoal("대전")
+            putJsonObject("app") { put("package", PrivacyGuard.RAIL) }
+        }
+        assertTrue(results.last().first is GuideAction.OpenApp)
+        assertNull(session.pendingQuestion)
+    }
+
+    @Test fun noticeCannotOverwriteConfirmedDestination() {
+        confirmAndOpen()
+        val before = requireNotNull(session.currentGoal)
+        assertTrue(session.guideIntent("글자 크기", GuideInput.TEXT, supportedPackages))
+        sent.last().reply("GUIDE") {
+            railGoal("부산")
+            putJsonArray("notices") { addJsonObject { put("reason", "DEVICE_SETTING"); put("text", "설정 안내") } }
+        }
+        val notice = results.last().first as GuideAction.Notify
+        assertNull(notice.goal)
+        assertEquals(listOf("설정 안내"), notice.messages)
+        assertSame(before, session.currentGoal)
+    }
+
+    @Test fun noticeKeepsQuestionAndAnswerUsesSameSession() {
+        askForConfirmation()
+        val question = requireNotNull(session.pendingQuestion)
+        assertTrue(session.guideIntent("소리", GuideInput.TEXT, supportedPackages))
+        sent.last().reply("GUIDE") {
+            railGoal("부산")
+            putJsonArray("notices") { addJsonObject { put("reason", "DEVICE_SETTING"); put("text", "설정 안내") } }
+        }
+        assertSame(question, session.pendingQuestion)
+        assertNull(session.currentGoal)
+        assertFalse(session.guideNext(frame, env))
+        assertTrue(session.guideIntent("YES", GuideInput.BUTTON, supportedPackages))
+        assertEquals(JsonPrimitive("s"), sent.last().body["sessionId"])
+        assertFalse(session.guideIntent("네", GuideInput.VOICE, supportedPackages))
+        sent.last().changed("대전")
+        assertNull(session.pendingQuestion)
+        assertTrue(session.guideNext(frame, env))
+    }
+
+    @Test fun noticeEchoingEditDoesNotCommitBeforeConfirmation() {
+        confirmAndOpen()
+        val previous = requireNotNull(session.currentGoal)
+        assertTrue(session.guideIntent("부산으로 변경", GuideInput.TEXT, supportedPackages))
+        sent.last().reply("ASK") {
+            railGoal("부산")
+            putJsonObject("ask") { put("type", "CONFIRM"); put("text", "부산인가요?") }
+        }
+        assertTrue(session.guideIntent("소리", GuideInput.TEXT, supportedPackages))
+        sent.last().reply("GUIDE") {
+            railGoal("부산")
+            putJsonArray("notices") { addJsonObject { put("reason", "DEVICE_SETTING"); put("text", "설정 안내") } }
+        }
+        assertSame(previous, session.currentGoal)
+        assertNull((results.last().first as GuideAction.Notify).goal)
+        assertNotNull(session.pendingQuestion)
+        assertTrue(session.guideIntent("NO", GuideInput.BUTTON, supportedPackages))
+        sent.last().changed("대전")
+        assertEquals(previous, session.currentGoal)
+        assertNull(session.pendingQuestion)
+        assertTrue(session.guideNext(frame, env))
+    }
+
+    @Test fun mismatchedAppAfterWaitCannotOpenOrSendScreen() {
+        confirmAndOpen()
+        val previous = requireNotNull(session.currentGoal)
+        assertTrue(session.guideIntent("다시", GuideInput.TEXT, supportedPackages))
+        sent.last().waiting()
+        tick!!()
+        sent.last().reply("OPEN_APP") {
+            railGoal("대전")
+            putJsonObject("app") { put("package", "com.sampleapp") }
+        }
+        assertSame(previous, session.currentGoal)
+        assertEquals(1, errors.size)
+        assertEquals(1, results.count { it.first is GuideAction.OpenApp })
+        assertFalse(session.guideNext(frame, env))
+    }
+
+    @Test fun unconfirmedResumeCannotReplaceActiveGoal() {
+        confirmAndOpen()
+        val previous = requireNotNull(session.currentGoal)
+        assertTrue(session.guideIntent("다시", GuideInput.TEXT, supportedPackages))
+        sent.last().changed("부산")
+        assertSame(previous, session.currentGoal)
+        assertEquals(1, errors.size)
+        assertTrue(results.none { it.first is GuideAction.Notify })
+        assertFalse(session.guideNext(frame, env))
+    }
+
     private fun open(type: GuideInput = GuideInput.TEXT) {
         assertTrue(session.guideIntent("기차표 예매", type, setOf(PrivacyGuard.RAIL, "other.package")))
         sent.last().reply("OPEN_APP") { putJsonObject("app") { put("package", PrivacyGuard.RAIL) } }

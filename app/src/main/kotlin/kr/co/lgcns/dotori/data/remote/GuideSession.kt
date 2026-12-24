@@ -6,6 +6,8 @@ import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.BuildConfig
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.session.GuideCloseGate
+import kr.co.lgcns.dotori.guide.state.GoalConversation
+import kr.co.lgcns.dotori.guide.state.GoalStep
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.privacy.*
 import okhttp3.*
@@ -78,6 +80,10 @@ internal class GuideSession(
     // The server owns the session goal. Do not echo arbitrary response fields into a screen payload.
     var currentGoal: JsonObject? = null
         private set
+    private val conversation = GoalConversation()
+    private var held = false
+    var pendingQuestion: GuideAction.Ask? = null
+        private set
     private var pending: Pending? = null
     private var call: Cancelable? = null
     private var busyRetry: (() -> Unit)? = null
@@ -136,7 +142,8 @@ internal class GuideSession(
     private fun nextScreen(
         frame: RailFrame, env: RailEnvironment, snapshotId: String, requestId: String, scrollStuck: String?,
     ): Boolean {
-        if (closed || session == null || pending != null || env.versionName.isBlank() || env.versionCode <= 0) return false
+        if (closed || held || pendingQuestion != null || session == null || pending != null ||
+            env.versionName.isBlank() || env.versionCode <= 0) return false
         if (currentGoal?.get("package")?.jsonPrimitive?.content?.let { it != PrivacyGuard.RAIL } == true) return false
         // Use the current window measured for this frame, not the maximum display size.
         val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return false
@@ -191,7 +198,14 @@ internal class GuideSession(
                 }
                 return@receive fail(error)
             }
-            val reply = if (next) GuideResponseInterpreter.next(raw) else GuideResponseInterpreter.intent(raw)
+            val reply = if (next) GuideResponseInterpreter.next(raw) else {
+                val intent = GuideResponseInterpreter.decodeIntent(raw) ?: return@receive fail(null)
+                if (intent.requestId != requestId || intent.utteranceId != item.key ||
+                    intent.sessionId.isBlank() || intent.sessionId.length > 64 ||
+                    session != null && session != intent.sessionId) return@receive fail(null)
+                val action = acceptIntent(intent) ?: return@receive fail(null)
+                InterpretedResponse(requestId, item.key, action)
+            }
             if (reply.requestId != requestId || reply.key != item.key || reply.action is GuideAction.Reject)
                 return@receive fail(null)
             // The resolver also knows child ids, but this request advertised parents only.
@@ -201,10 +215,10 @@ internal class GuideSession(
                 if (control == null || !target.text.isNullOrBlank() && target.text != control.label)
                     return@receive fail(null)
             }
-            val returned = Json.parseToJsonElement(raw).jsonObject["sessionId"]?.jsonPrimitive?.contentOrNull
-            if ((!next && returned.isNullOrBlank()) || (returned != null &&
-                    (returned.length !in 1..64 || session != null && session != returned))) return@receive fail(null)
-            if (session == null) session = returned
+            if (next) {
+                val returned = Json.parseToJsonElement(raw).jsonObject["sessionId"]?.jsonPrimitive?.contentOrNull
+                if (returned != null && returned != session) return@receive fail(null)
+            }
             when {
                 waiting -> retry.onResponse(requestId, reply)
                 reply.action is GuideAction.Wait -> {
@@ -214,6 +228,27 @@ internal class GuideSession(
                 else -> finish(reply.action)
             }
         }
+    }
+
+    private fun acceptIntent(intent: C1IntentResponse): GuideAction? {
+        val step = conversation.receive(intent)
+        if (step is GoalStep.Ignore || step is GoalStep.Hold) {
+            held = true
+            return null
+        }
+        session = intent.sessionId
+        val action = if (step is GoalStep.PassOn) step.action else GuideResponseInterpreter.intent(intent)
+        if (action is GuideAction.Wait) return action
+        if (action is GuideAction.Ask) {
+            pendingQuestion = action
+            val prefix = intent.notices.joinToString("\n") { it.text }
+            return if (prefix.isBlank()) action else action.copy(ask = action.ask.copy(text = prefix + "\n" + action.ask.text))
+        }
+        if (conversation.prompt == null) pendingQuestion = null
+        // An informational notice may echo the proposed edit before the user confirms it.
+        if (pendingQuestion != null && action is GuideAction.Notify) return action.copy(goal = null)
+        if (action is GuideAction.OpenApp || action is GuideAction.Notify && action.goal != null) held = false
+        return action
     }
 
     // 503은 기존 요청을 사용자가 다시 보낸다. WAIT처럼 새 번호를 발급하지 않는다.
@@ -258,12 +293,7 @@ internal class GuideSession(
         if (action is GuideAction.OpenApp && item.kind == RetryKind.INTENT) {
             currentGoal = action.goal
         }
-        if (action is GuideAction.Notify && action.goal != null) {
-            val previous = currentGoal
-            if (previous != null && (previous["package"] != action.goal["package"] ||
-                    previous["task"] != action.goal["task"])) return fail(null)
-            currentGoal = action.goal
-        }
+        if (action is GuideAction.Notify && action.goal != null) currentGoal = action.goal
         if (GuideResponseInterpreter.consentRevoked(action)) {
             // 서버가 이미 종료했다. UI의 닫기 콜백보다 먼저 후속 송신을 막는다.
             closed = true
