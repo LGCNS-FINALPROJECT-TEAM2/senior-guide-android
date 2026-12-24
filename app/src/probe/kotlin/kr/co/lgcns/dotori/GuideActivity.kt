@@ -167,6 +167,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
         if (job != null) return
         if (route == "intent" && (sid != reply.session || !reply.acceptsInput(choice))) return
         if (route == "intent" && sid.isEmpty()) newGuide()
+        if (route != "end") diagnostics.rail = null
         voice.cancelInput()
         voice.silence()
         focus.clearFocus()
@@ -294,6 +295,14 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
             }
         }
         Text(diagnostics.summary())
+        diagnostics.rail?.let { evidence ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(if (demo) "기기 내 모의 응답 · 서버 전송 없음" else "P1 · 홈서버 요청 대조")
+                    Text(evidence.summary())
+                }
+            }
+        }
         if (demo && unlocked) {
             TextButton(onClick = { mockPair = !mockPair }) {
                 Text(if (mockPair) "실제 설치 조건 보기" else "07 · 모의 두 앱 후보 보기")
@@ -376,6 +385,7 @@ private fun GuidePanel(voice: GuideVoice, saved: String, save: (String) -> Unit,
                 if (job != null) return@Button
                 val service = RailLink.service.get() ?: return@Button
                 val api = flow ?: return@Button
+                diagnostics.rail = null
                 val launch = context.packageManager.getLaunchIntentForPackage(RAIL)
                 if (launch == null) {
                     info = "코레일톡 설치를 확인하세요."

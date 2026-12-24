@@ -31,6 +31,16 @@ internal fun JsonObject.str(name: String) = get(name)?.takeUnless { it.isJsonNul
 private fun JsonObject.optionalObject(name: String) = get(name)?.takeUnless { it.isJsonNull }?.asJsonObject
 private const val CLARIFY_LIMIT = "CLARIFY_LIMIT"
 
+// Gson also converts single-element arrays to strings. C1 requires a numeric
+// index and an optional string, both in diagnostics and at the drawing boundary.
+internal fun JsonObject.targetIndex(): Int {
+    val index = get("idx")
+    require(index != null && index.isJsonPrimitive && index.asJsonPrimitive.isNumber)
+    val text = get("text")
+    require(text == null || text.isJsonNull || (text.isJsonPrimitive && text.asJsonPrimitive.isString))
+    return requireNotNull(index.asString.toIntOrNull())
+}
+
 internal fun bearer(raw: String) = kr.co.lgcns.dotori.data.remote.bearer(raw)
 
 internal class GuideFailure(val detail: String) : IOException(detail)
@@ -140,7 +150,9 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
             currentCoroutineContext().ensureActive()
             val outgoing = body.deepCopy()
             currentCoroutineContext().ensureActive()
-            if (route == "next") verifyNext(outgoing, audit)
+            if (route == "next") {
+                if (audit != null) audit.evidence.check(outgoing, audit) else verifyNext(outgoing, null)
+            }
             if (polls > 0) {
                 val matches = outgoing.str("requestId") != previousRequest &&
                     outgoing.str("sessionId") == expectedSession &&
@@ -169,6 +181,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
                 require(status == "DONE" && r.str("sessionId") == sid)
                 return Reply(status = "DONE", message = r.str("say") ?: "세션 종료 완료")
             }
+            if (route == "next") audit?.evidence?.compare(outgoing, r)
             require(body.str("requestId") == r.str("requestId"))
             if (route == "intent") {
                 require(r.str("sessionId") == sid && body.str("utteranceId") == r.str("utteranceId"))
@@ -199,7 +212,7 @@ internal class GuideFlow(private val post: suspend (String, JsonObject) -> JsonO
         val target = r.optionalObject("target")
         val scroll = r.optionalObject("scroll")
         val idx = if (status == "GUIDE" && target != null) {
-            val n = requireNotNull(target.str("idx")?.toIntOrNull())
+            val n = target.targetIndex()
             val sent = request.getAsJsonObject("screen").getAsJsonArray("elements")
             val element = requireNotNull(sent.singleOrNull { it.asJsonObject["idx"].asInt == n }).asJsonObject
             require(element["clickable"].asBoolean && element["enabled"]?.asBoolean != false)
