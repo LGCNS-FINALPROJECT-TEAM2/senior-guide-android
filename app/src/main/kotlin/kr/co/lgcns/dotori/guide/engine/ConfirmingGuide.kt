@@ -349,6 +349,15 @@ internal class ConfirmingGuide(
         return listOf(ConfirmCommand.Clear)
     }
 
+    /** 안내는 두고 카드 · 표시 · 기다리던 요청과 허락만 버린다. 다음 화면에서 처음부터 다시 정한다(3.5.1.4). */
+    fun discard(): List<ConfirmCommand> {
+        if (!guide.isGuiding) return emptyList()
+        guide.repeatLast()
+        guide.cancelScroll()
+        reset()
+        return listOf(ConfirmCommand.Clear)
+    }
+
     /** 끝내기 · 취소 · 닫기. 뒤에 온 응답과 버튼에는 아무 명령도 내지 않는다. */
     fun stop(): List<ConfirmCommand> {
         if (!guide.isGuiding) return emptyList()

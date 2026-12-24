@@ -314,6 +314,32 @@ class ContinuousGuideTest {
     }
 
     @Test
+    fun oldTicketOpenedFromPaymentIsNotDone() {
+        // 결제 화면에서 결제하지 않고 미등록 화면(승차권 목록 등)을 거쳐 이전 승차권을 열었다(3.5.1.4 석주님 댓글).
+        fun paying() = guide().also { g -> listOf(home(), trains, sheet, seats, reserved, payment).forEach { g.see(it) } }
+        val old = GuideTurn.Hold("K7_PAID", ConnectomeStep.Reason.NO_NEXT)
+        val g = paying()
+        assertTrue(g.see(unknown) is GuideTurn.AskServer)
+        assertEquals(old, g.see(paid))
+        assertTrue(g.isGuiding)
+        // 결제 동의만 눌렀거나, 결제를 눌렀다가 그만두고 결제 화면으로 돌아온 뒤에도 같다.
+        val agreed = paying()
+        agreed.onTap(b("결제 동의"))
+        agreed.see(unknown)
+        assertEquals(old, agreed.see(paid))
+        val canceled = paying()
+        canceled.onTap(b("59,800원 결제"))
+        listOf(unknown, payment, unknown).forEach { canceled.see(it) }
+        assertEquals(old, canceled.see(paid))
+        // 다시 눌러 마치면 완료다. 모르는 화면 없이 바로 이어져도 완료다.
+        val again = paying()
+        again.onTap(b("결제하기"))
+        listOf(unknown, unknown).forEach { again.see(it) }
+        assertTrue(again.see(paid) is GuideTurn.Done)
+        assertTrue(paying().see(paid) is GuideTurn.Done)
+    }
+
+    @Test
     fun undecidedScreenStillEndsTheScreenBefore() {
         // 열차 목록과 시트가 비겨 정하지 못한 화면도 앞 화면을 떠난 것이다.
         val g = guide()
@@ -335,6 +361,8 @@ class ContinuousGuideTest {
         // 결제 화면에 비밀번호 칸이 있어 민감 화면으로 먼저 걸려도 결제 화면을 지난 것으로 본다.
         val card = payment + UiText("INPUT", "카드 비밀번호", editable = true)
         assertFalse((g.see(card) as GuideTurn.Wait).step.sendScreen)
+        g.onTap(b("59,800원 결제")) // 이번 결제라는 근거(3.5.1.4)
+        g.see(card)
         g.see(loading)
         g.see(unknown) // 카드사 화면
         assertTrue(g.see(paid) is GuideTurn.Done)
