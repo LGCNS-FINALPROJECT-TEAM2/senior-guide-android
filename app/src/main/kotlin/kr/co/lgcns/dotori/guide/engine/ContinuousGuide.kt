@@ -90,7 +90,7 @@ internal class ContinuousGuide(
     /** 결제 화면에서 결제 버튼을 눌렀는지. 카드사 화면을 거친 이번 결제와, 결제하지 않고 연 이전 승차권을 나누는 근거다(3.5.1.4). */
     private var payPressed = false
 
-    /** 결제 화면 뒤에 등록되지 않은 화면을 봤는지. */
+    /** 지금 위치([current])를 떠나 등록되지 않은 화면이나 로그인 · 인증 화면을 봤는지. */
     private var strayed = false
 
     val isGuiding: Boolean get() = session != null
@@ -296,10 +296,14 @@ internal class ContinuousGuide(
                 val found = ScreenMatcher.identify(m, elements) as? ScreenMatch.Found
                 if (found != null && m.screen(found.key)?.sensitiveKind != null) enter(m, found.key, elements)
             }
-            if (!onCurrent) forgetPick()
+            if (!onCurrent) {
+                strayed = true
+                forgetPick()
+            }
             return GuideTurn.Wait(ConnectomeStep.Wait(null, null, null, false, ConnectomeStep.WaitReason.SENSITIVE))
         }
         if (LoginGate.mustWait(login)) {
+            strayed = true
             forgetPick()
             return GuideTurn.WaitLogin
         }

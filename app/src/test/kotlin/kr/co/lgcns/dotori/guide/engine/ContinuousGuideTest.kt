@@ -331,6 +331,13 @@ class ContinuousGuideTest {
         canceled.onTap(b("59,800원 결제"))
         listOf(unknown, payment, unknown).forEach { canceled.see(it) }
         assertEquals(old, canceled.see(paid))
+        // 비밀번호 칸이 있는 모르는 화면이나 로그인 대기를 거쳐 열어도 같다.
+        val login = paying()
+        login.see(listOf(t("로그인"), UiText("INPUT", "비밀번호", editable = true)))
+        assertEquals(old, login.see(paid))
+        val waited = paying()
+        waited.onScreen("s${++snapshot}", trains, LoginFacts(required = true, state = LoginState.LOGGED_OUT))
+        assertEquals(old, waited.see(paid))
         // 다시 눌러 마치면 완료다. 모르는 화면 없이 바로 이어져도 완료다.
         val again = paying()
         again.onTap(b("결제하기"))
