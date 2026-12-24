@@ -258,6 +258,86 @@ class StoppableGuideTest {
         assertBackWith("gs_1", old)
     }
 
+    // ---------- 수정 중 민감 화면 ----------
+
+    /** 수정 중 민감 화면에 들어갔다. 바로 기다리고, 늦은 수정 답변이나 재질문이 와도 돌아올 때까지 조용하다. */
+    private fun assertEditIsProtected(sensitive: List<UiText>) {
+        val entered = see(sensitive)
+        assertTrue("$entered", sends(entered).isEmpty())
+        assertEquals(clear, entered.first())
+        assertTrue(((entered.last() as RunCommand.Do).command as ConfirmCommand.Guide).turn is GuideTurn.Wait)
+        assertTrue(g.isProtected)
+        log.clear()
+        see(sensitive)
+        run(g.onEdited(mapOf("arrival" to "부산")))
+        run(g.askAgain())
+        run(g.onMenuEdit())
+        run(g.onChoice("c1", ConfirmChoice.APPROVE))
+        run(g.onVoice("c1", "네"))
+        assertSilent(null, unknown, sensitive, unknown)
+        // 돌아오면 같은 세션과 목표로, 새 화면에서 다시 정한다.
+        val back = see(home("광주송정"))
+        assertTrue(((back.last() as RunCommand.Do).command as ConfirmCommand.Guide).turn is GuideTurn.Show)
+        assertFalse(g.isProtected)
+        assertEquals(goal, inner.goal)
+        val asked = sends(see(unknown)).single()
+        assertEquals("gs_1", asked.sessionId)
+        assertNull(asked.request.answer)
+        assertEquals("s$snapshot", asked.request.snapshotId)
+    }
+
+    @Test
+    fun passwordScreenWhileEditingFromTheMenuIsProtected() {
+        start()
+        see(home())
+        run(g.onMenuEdit())
+        assertEditIsProtected(password)
+    }
+
+    @Test
+    fun paymentScreenWhileEditingFromTheMenuIsProtected() {
+        start()
+        see(home())
+        run(g.onMenuEdit())
+        assertEditIsProtected(payment)
+    }
+
+    @Test
+    fun passwordScreenWhileEditingTheCardIsProtected() {
+        reply(toReserve(), card)
+        run(g.onChoice("c1", ConfirmChoice.EDIT))
+        assertEditIsProtected(password)
+    }
+
+    @Test
+    fun passwordOnTheSameSnapshotWhileEditingTheCardIsProtected() {
+        reply(toReserve(), card)
+        run(g.onChoice("c1", ConfirmChoice.EDIT))
+        snapshot--
+        assertEditIsProtected(password)
+    }
+
+    @Test
+    fun askingAgainRightAfterThePasswordScreenSendsNothing() {
+        start()
+        see(home())
+        run(g.onMenuEdit())
+        see(password)
+        assertTrue(run(g.askAgain()).isEmpty())
+        assertTrue(sends(see(unknown)).isEmpty())
+    }
+
+    @Test
+    fun editingOnNormalScreensStillWorks() {
+        start()
+        see(home())
+        run(g.onMenuEdit())
+        assertTrue(see(home()).isEmpty())
+        assertFalse(g.isProtected)
+        assertEquals(listOf(clear, read), run(g.onEdited(mapOf("arrival" to "부산"))))
+        assertEquals("부산", inner.goal?.slots?.get("arrival"))
+    }
+
     // ---------- 완료 ----------
 
     private fun toPayment() {
@@ -297,6 +377,23 @@ class StoppableGuideTest {
         // 끝난 안내에는 USER_STOP을 보내지 않는다.
         assertTrue(run(g.close()).isEmpty())
         assertEquals(0, ends.size)
+    }
+
+    /** 결제 화면에서 [button]을 누르고 모르는 화면을 거쳐 승차권을 열었을 때의 완료 수. */
+    private fun doneAfter(button: String): Int {
+        run(g.close())
+        log.clear()
+        toPayment()
+        run(g.onTap(b(button)))
+        listOf(unknown, paid).forEach { see(it) }
+        return doneCount
+    }
+
+    @Test
+    fun onlyTheWholePayButtonCountsAsPaying() {
+        listOf("59,800원 결제", "59,800원 결제하기", "59,800원 결제, 버튼", "결제하기", "결제", " 결제 ").forEach { assertEquals(it, 1, doneAfter(it)) }
+        listOf("59,800원 결제 취소", "59,800원 결제 취소, 버튼", "결제 내역", "결제 동의", "결제 취소", "59,800원 결제 내역", "결제하기 전 확인", "간편결제")
+            .forEach { assertEquals(it, 0, doneAfter(it)) }
     }
 
     // ---------- 일반 질문 ----------

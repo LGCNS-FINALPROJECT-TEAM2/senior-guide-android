@@ -1,6 +1,5 @@
 package kr.co.lgcns.dotori.guide.engine
 
-import kr.co.lgcns.dotori.data.route.ConnectomeStep
 import kr.co.lgcns.dotori.data.route.UiText
 import kr.co.lgcns.dotori.guide.response.GuideAction
 import kr.co.lgcns.dotori.guide.response.InterpretedResponse
@@ -96,9 +95,12 @@ internal class StoppableGuide(
             }
         }
         protection = null
-        if (commands.any { it is ConfirmCommand.Guide && it.turn.isSensitive }) {
+        val sensitive = inner.sensitiveWait
+        if (sensitive != null) {
             protection = Protection(screen = null)
             dropAsking()
+            // 바꿀 값을 듣는 중이면 앞의 처리기가 기다리기 명령을 내지 않는다. 듣던 것을 버리고 여기서 낸다.
+            if (commands.none { it is ConfirmCommand.Guide }) return deliver(guide.discard() + ConfirmCommand.Guide(sensitive))
         }
         return deliver(commands)
     }
@@ -269,10 +271,6 @@ internal class StoppableGuide(
 
     private inline fun whenRunning(block: () -> List<ConfirmCommand>): List<RunCommand> =
         if (phase != Phase.RUNNING || isProtected) emptyList() else deliver(block())
-
-    /** 화면 정보를 보내면 안 되는 대기(민감 화면 · 결제). 로딩은 아니다. */
-    private val GuideTurn.isSensitive: Boolean
-        get() = this == GuideTurn.WaitLogin || this is GuideTurn.Wait && (!step.sendScreen || step.reason == ConnectomeStep.WaitReason.SENSITIVE)
 
     private companion object {
         const val SESSION_MS = 30 * 60 * 1000L
