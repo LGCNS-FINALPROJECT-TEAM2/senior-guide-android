@@ -45,3 +45,6 @@ local.properties
 keystore.properties
 signing.properties
 secrets.properties
+
+# 공통 하네스 추가 규칙
+!.env.*.example

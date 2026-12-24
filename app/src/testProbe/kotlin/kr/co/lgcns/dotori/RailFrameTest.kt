@@ -60,6 +60,28 @@ class RailFrameTest {
         assertThrows(IllegalArgumentException::class.java) { guide(3,"도착") }
     }
 
+    @Test fun sixPublicButtonsProduceOneDepartureMatchOnSameRequest() = runBlocking {
+        val frame = RailFrame(1, controls + mapOf(
+            RailControl.DATE to listOf(101,683,979,818),
+            RailControl.SEAT to listOf(551,830,979,965)))
+        val audit = RailAudit(frame, "7.1.5", 70100500) { true }
+        val flow = GuideFlow { _, request ->
+            assertEquals(0, forbiddenFields(request))
+            assertEquals(RailCounts(6, 6, 0), screenCounts(request))
+            val rows = request.getAsJsonObject("screen").getAsJsonArray("elements")
+            assertEquals(listOf(3, 4, 5, 6, 7, 8), rows.map { it.asJsonObject["idx"].asInt }.sorted())
+            JsonObject().apply {
+                for (key in listOf("requestId", "snapshotId", "sessionId")) add(key, request[key])
+                addProperty("status", "GUIDE")
+                add("target", JsonObject().apply { addProperty("idx", 3); addProperty("text", "출발") })
+            }
+        }
+        val reply = flow.run("next", flow.next("s", frame.payload("7.1.5", 70100500)), audit) {}
+        assertEquals(3, reply.highlight)
+        audit.evidence.onDrawn(RailControl.FROM)
+        assertTrue(audit.evidence.summary().contains("출발 단일 강조 일치"))
+    }
+
     @Test fun sharedExampleMatchesOutgoingRequest() = runBlocking {
         val input = checkNotNull(javaClass.getResourceAsStream("/korail-home-next.json"))
         val example = input.bufferedReader().use { com.google.gson.JsonParser.parseReader(it).asJsonObject }

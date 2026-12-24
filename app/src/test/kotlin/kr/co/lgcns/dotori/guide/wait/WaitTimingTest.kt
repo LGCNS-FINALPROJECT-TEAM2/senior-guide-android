@@ -98,8 +98,8 @@ class WaitTimingTest {
         private fun send(request: RetryRequest) {
             asked += clock.now to request
             // 통신 무응답: 연결은 됐는데 서버 답이 오지 않아 통신 쪽의 읽기 제한(11초)이 먼저 끝난다.
-            if (silentAfterFirst) clock.at(clock.now + 11_000) { retry.onSendFailed("응답 없음") }
-            else server.ask(request.requestId, request.stuck) { retry.onResponse(it) }
+            if (silentAfterFirst) clock.at(clock.now + 11_000) { retry.onSendFailed(request.requestId, "응답 없음") }
+            else server.ask(request.requestId, request.stuck) { retry.onResponse(request.requestId, it) }
         }
 
         fun finish() = apply { clock.runUntil(60_000) }
