@@ -45,7 +45,13 @@ internal class SafeRailReader(private val service: AccessibilityService, private
     private fun Rect.box() = PixelBox(left, top, right, bottom)
     private fun AccessibilityNodeInfo.box() = Rect().also(::getBoundsInScreen).box()
 
-    private fun collect(detectStation: Boolean = false): RailTargets? {
+    fun readPaymentNotice(map: kr.co.lgcns.dotori.data.route.Connectome): PaymentNotice? {
+        val notice = PaymentNotice.Collector()
+        val targets = try { collect(notice = notice) } catch (_: SecurityException) { null } ?: return null
+        return notice.finish(map, targets.window, targets.viewport, targets.covers)
+    }
+
+    private fun collect(detectStation: Boolean = false, notice: PaymentNotice.Collector? = null): RailTargets? {
         val root = activeRoot() ?: return null
         val hits = mutableListOf<ButtonHit>()
         val guard = StationGuard(detectStation)
@@ -85,8 +91,16 @@ internal class SafeRailReader(private val service: AccessibilityService, private
                 else -> button
             }
             if (node.isVisibleToUser || owner?.list != null) {
-                for (value in listOfNotNull(node.text, node.contentDescription)) {
+                val labels = PrivacyGuard.readLabels(sensitive(node)) {
+                    listOfNotNull(node.text, node.contentDescription)
+                } ?: return false
+                for (value in labels) {
                     val label = value.toString()
+                    if (notice != null) {
+                        val enabled = owner?.takeIf { it.visible && (it.list == null || it.list.bounds.contains(it.box)) }
+                        if (!notice.accept(label, enabled?.id, enabled?.box, node.isVisibleToUser)) return false
+                        continue
+                    }
                     if (!guard.acceptLabel(label, owner == null, node.isVisibleToUser)) return false
                     val control = RailControl.match(label) ?: continue
                     if (owner == null) continue

@@ -93,6 +93,64 @@ class GuideSessionTest {
     private var onRead: () -> Unit = {}
     private val highlights get() = commands.filterIsInstance<ConfirmCommand.Highlight>()
 
+    private fun paymentNotice(signal: String? = null, full: Boolean = false, reverse: Boolean = false,
+        covered: Boolean = false, window: Int = 43): PaymentNotice? {
+        val source = KorailV6.map
+        val map = if (full) source else source.copy(screens = source.screens.filter {
+            it.key in setOf("K6P_PAYMENT", "K0N_NOTICE")
+        })
+        val box = PixelBox(10, 300, 300, 380)
+        val labels = PaymentNotice.Collector()
+        val markers = listOf("결제할 티켓", "닫기")
+        for (value in (if (reverse) markers.reversed() else markers) + listOfNotNull("가상정보987654", signal)) {
+            val button = value == "닫기"
+            if (!labels.accept(value, if (button) 2 else null, if (button) box else null)) break
+        }
+        return labels.finish(map, window, PixelBox(0, 0, 1080, 2400), if (covered) listOf(box) else emptyList())
+    }
+
+    @Test fun paymentTieAllowsOnlyVisibleCloseAndNoPrivateText() {
+        open()
+        val guide = ContinuousGuide { KorailV6.map }
+        assertTrue(guide.start("book_ticket", emptyMap()))
+        val owner = requireNotNull(session.bindBooking(guide, { null }, { commands.add(it) }))
+        val notice = requireNotNull(paymentNotice())
+        assertFalse(session.askAboutClose(owner, env, notice, { paymentNotice(window = 44) }) { fail() })
+        assertTrue(session.askAboutClose(owner, env, notice, { paymentNotice(reverse = true) }) { fail() })
+        assertEquals(2, sent.size)
+        val body = sent.last().body
+        val screen = body.getValue("screen").jsonObject
+        assertEquals(1, screen.size)
+        val element = screen.getValue("elements").jsonArray.single().jsonObject
+        assertEquals("닫기", element.getValue("text").jsonPrimitive.content)
+        assertEquals(6, element.size)
+        assertFalse(listOf("987654", "결제할", "image", "confirmation", "input").any { it in body.toString() })
+        owner.onScreen(listOf(UiText("TEXT", "카드번호")))
+        assertTrue(sent.last().cancelled)
+        sent.last().reply("STOP") { put("reason", "SENSITIVE_SCREEN") }
+        assertFalse(session.askAboutClose(owner, env, notice, { notice }) { fail() })
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun confirmedPaymentOrObscuredCloseNeverCreatesNotice() {
+        assertNull(paymentNotice(full = true))
+        assertNull(paymentNotice(covered = true))
+        for (signal in listOf("보안 키패드", "결제수단", "비밀번호", "본인 인증", "예매"))
+            assertNull(paymentNotice(signal))
+        assertFalse(StationGuard(false).acceptLabel("결제할 티켓", true))
+    }
+
+    @Test fun protectedInputNeverEvaluatesText() {
+        var reads = 0
+        for (blocked in listOf(PrivacyGuard.sensitive(true, false, false),
+            PrivacyGuard.sensitive(false, true, false), PrivacyGuard.sensitive(false, false, true))) {
+            assertNull(PrivacyGuard.readLabels(blocked) { reads++; "가상 입력" })
+        }
+        assertEquals(0, reads)
+        assertEquals("닫기", PrivacyGuard.readLabels(false) { reads++; "닫기" })
+        assertEquals(1, reads)
+    }
+
     private fun startBooking() {
         open()
         val guide = ContinuousGuide(today = { LocalDate.of(2026, 12, 23) }) { KorailV6.map }

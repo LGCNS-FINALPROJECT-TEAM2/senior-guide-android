@@ -19,6 +19,9 @@ internal sealed interface ScreenMatch {
     /** 점수가 비슷한 화면이 여럿이고, 정상 경로로도 고를 수 없다. 서버에 넘긴다. */
     data class Ambiguous(val keys: List<String>) : ScreenMatch
 
+    /** 후보가 전부 보호 화면이다. 어느 화면인지 추정해 진척도를 바꾸지 않는다. */
+    data object Protected : ScreenMatch
+
     /** 맞는 등록 화면이 없다. */
     data object None : ScreenMatch
 }
@@ -50,7 +53,7 @@ internal object ScreenMatcher {
             val max = (match["max_elements"] as? JsonPrimitive)?.intOrNull
             if (max != null && elements.size > max) return@forEach
             val required = match.strings("required_text")
-            if (required.any { text -> elements.none { text in it.text } }) return@forEach
+            if (required.any { text -> elements.none { !it.editable && text in it.text } }) return@forEach
             val tokens = match.strings("tokens")
             when {
                 tokens.isNotEmpty() -> {
@@ -74,6 +77,10 @@ internal object ScreenMatcher {
         val best = scored.maxOf { it.second }
         val near = scored.filter { best - it.second < map.matchDefaults.minMargin - EPSILON }.map { it.first }
         if (near.size == 1) return ScreenMatch.Found(near.single())
+        // 예상 경로만으로 결제 화면과 일반 화면 사이의 동점을 깨지 않는다.
+        val blocked = near.filter { map.screen(it)?.protection()?.blocked == true }
+        if (blocked.size == near.size) return ScreenMatch.Protected
+        if (blocked.isNotEmpty()) return ScreenMatch.Ambiguous(near)
         near.firstOrNull { it in expected }?.let { return ScreenMatch.Found(it) }
         return ScreenMatch.Ambiguous(near)
     }
@@ -91,7 +98,7 @@ internal object ScreenMatcher {
     private fun has(elements: List<UiText>, token: String): Boolean {
         val role = token.substringBefore(':', "")
         val text = token.substringAfter(':')
-        return elements.any { (role.isEmpty() || it.role == role) && text in it.text }
+        return elements.any { !it.editable && (role.isEmpty() || it.role == role) && text in it.text }
     }
 }
 

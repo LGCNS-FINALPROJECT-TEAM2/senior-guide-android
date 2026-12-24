@@ -13,6 +13,7 @@ import kr.co.lgcns.dotori.data.route.ScreenMatcher
 import kr.co.lgcns.dotori.data.route.ScreenStatus
 import kr.co.lgcns.dotori.data.route.SensitiveScreen
 import kr.co.lgcns.dotori.data.route.UiText
+import kr.co.lgcns.dotori.data.route.protection
 import kr.co.lgcns.dotori.data.route.string
 import java.time.LocalDate
 import java.time.YearMonth
@@ -67,6 +68,28 @@ internal class ContinuousGuide(
     private var tappedHome: HomeField? = null
     private var shown = false
     private var last: Any? = null
+    var waiting = false
+        private set
+    private var entryPlayed = false
+
+    /** 표시 쪽에서 결제 진입 문구를 실제로 재생한 경우에만 알린다. */
+    fun paymentEntryPlayed() {
+        if (last == ("confirm" to "e10c-to-payment")) entryPlayed = true
+    }
+
+    enum class WaitAction { DONE, END }
+
+    /** 대기 중 토리 메뉴(315). 메뉴를 열어도 안내나 추가 설명 요청을 만들지 않는다. */
+    fun protectedMenu(): List<WaitAction>? = if (waiting) listOf(WaitAction.DONE, WaitAction.END) else null
+
+    /** 승인 카드 상태에 화면을 넘기기 전에도 같은 지도와 기기 단서를 확인한다. */
+    fun isProtected(elements: List<UiText>): Boolean {
+        if (SensitiveScreen.isSensitive(elements)) return true
+        val source = map ?: return false
+        val match = ScreenMatcher.identify(source, elements.filterNot { it.editable })
+        return match == ScreenMatch.Protected ||
+            match is ScreenMatch.Found && source.screen(match.key)?.protection()?.blocked == true
+    }
     private var returning = false
 
     /** 지금 화면에 앞 화면에서 커넥톰의 길로 이어서 왔는지. */
@@ -92,6 +115,8 @@ internal class ContinuousGuide(
 
     /** 끝내기 · 취소 · 닫기. 뒤에 들어온 화면이나 누름에는 아무 명령도 내지 않는다. */
     fun stop() {
+        waiting = false
+        entryPlayed = false
         session = null
         map = null
         progress = null
@@ -109,6 +134,7 @@ internal class ContinuousGuide(
      * 자리(seat)만 바꾸면 지금 화면에서 다시 고르고, 나머지는 홈의 그 칸부터 다시 안내한다.
      */
     fun changeGoal(changes: Map<String, String>): Boolean {
+        if (waiting) return false
         val session = session ?: return false
         val changed = changes.filter { (key, value) -> value.isNotBlank() && session.slots[key] != value }
         if (changed.isEmpty()) return false
@@ -129,11 +155,14 @@ internal class ContinuousGuide(
 
     /** 같은 명령이라도 다음 화면에서 한 번 더 낸다. */
     fun repeatLast() {
+        // 편집 중 보류된 로그인 대기는 다시 표시할 수 있다. 결제 문구는 반복하지 않는다.
+        if (entryPlayed || waiting && (last as? ConnectomeStep.Wait)?.edge != null) return
         last = null
     }
 
     /** 사용자가 누른 버튼. 출발역 · 도착역 구분과 날짜를 골랐는지 볼 때만 쓴다. 다음 화면은 [onScreen]으로 받는다. */
     fun onTap(button: UiText) {
+        if (waiting || button.editable) return
         val session = session ?: return
         val map = map ?: return
         val screen = current ?: return
@@ -158,7 +187,7 @@ internal class ContinuousGuide(
      * 무엇을 눌렀는지만으로는 알 수 없어(순방향 · 다음 호차 등) 화면을 읽는 쪽이 「예매」가 켜졌는지 등으로 정해 알린다.
      */
     fun onPicked(done: Boolean = true) {
-        if (current == null) return
+        if (waiting || current == null) return
         session = session?.copy(pickDone = done)
     }
 
@@ -166,13 +195,30 @@ internal class ContinuousGuide(
      * 화면을 읽었다. [snapshotId]는 새 화면마다 바뀌는 번호다.
      * 새로 할 일이 있으면 명령을, 이미 낸 명령과 같거나 안내 중이 아니면 null을 돌려준다.
      */
-    fun onScreen(snapshotId: String, elements: List<UiText>, login: LoginFacts = LoginFacts.UNKNOWN): GuideTurn? {
+    fun onScreen(
+        snapshotId: String, elements: List<UiText>, login: LoginFacts = LoginFacts.UNKNOWN,
+        soundEnabled: Boolean = true,
+    ): GuideTurn? {
         if (!isGuiding) return null
-        val turn = decide(snapshotId, elements, login)
+        val labels = elements.filterNot { it.editable }
+        val next = decide(snapshotId, labels, login, SensitiveScreen.isSensitive(elements))
+        val turn = if (next is GuideTurn.Wait && !next.step.sendScreen) {
+            val speak = soundEnabled && !waiting && !entryPlayed
+            waiting = true
+            entryPlayed = false
+            if (speak) next else GuideTurn.Wait(next.step.copy(say = null))
+        } else {
+            if (waiting && (next is GuideTurn.Wait || next is GuideTurn.AskServer &&
+                    next.reason == ConnectomeStep.Reason.UNREGISTERED)) return null
+            waiting = false
+            if (next !is GuideTurn.Confirm || next.step.edge.id != "e10c-to-payment") entryPlayed = false
+            next
+        }
         // 말이나 첫 단계 표시만 다른 것은 같은 명령이다. 화면을 떠났다 오면 사이에 다른 명령이 있어 다시 낸다.
         val key: Any = when (turn) {
             // 달을 넘기면 화면이 바뀐 것이다. 더 넘겨야 하면 같은 길이라도 다시 낸다.
-            is GuideTurn.Show -> Triple("show", turn.step.edge.id, KorailDate.shownMonth(elements).takeIf { turn.step.edge.repeatUntil != null })
+            is GuideTurn.Show -> Triple("show", turn.step.edge.id, KorailDate.shownMonth(labels).takeIf { turn.step.edge.repeatUntil != null })
+            is GuideTurn.Wait -> turn.step.copy(say = null)
             is GuideTurn.Confirm -> "confirm" to turn.step.edge.id
             else -> turn
         }
@@ -187,21 +233,37 @@ internal class ContinuousGuide(
         return turn
     }
 
-    private fun decide(snapshotId: String, elements: List<UiText>, login: LoginFacts): GuideTurn {
+    private fun decide(snapshotId: String, elements: List<UiText>, login: LoginFacts, blocked: Boolean): GuideTurn {
         val feature = requireNotNull(session).feature
-        if (SensitiveScreen.isSensitive(elements)) {
+        val match = map?.let { ScreenMatcher.identify(it, elements) }
+        val protectedKey = (match as? ScreenMatch.Found)?.key?.takeIf { map?.screen(it)?.protection()?.blocked == true }
+        if (blocked || protectedKey != null) {
             // 결제 화면에 비밀번호 칸이 있으면 여기서 걸린다. 결제를 거쳤다는 것만 기억하고 보내지 않는다.
-            map?.let { m ->
-                val found = ScreenMatcher.identify(m, elements) as? ScreenMatch.Found
-                if (found != null && m.screen(found.key)?.sensitiveKind != null) enter(m, found.key, elements)
+            if (protectedKey != null) {
+                val source = requireNotNull(map)
+                enter(source, protectedKey, elements)
+                val step = ConnectomeDecider.decideOn(source, requireNotNull(session), protectedKey, emptyList())
+                if (step is ConnectomeStep.Wait && !step.sendScreen) return GuideTurn.Wait(step)
             }
+            session = session?.copy(pickDone = false)
             return GuideTurn.Wait(ConnectomeStep.Wait(null, null, null, false, ConnectomeStep.WaitReason.SENSITIVE))
         }
-        if (LoginGate.mustWait(login)) return GuideTurn.WaitLogin
+        if (match != ScreenMatch.Protected && LoginGate.mustWait(login)) {
+            session = session?.copy(pickDone = false)
+            return GuideTurn.WaitLogin
+        }
         val map = map ?: return GuideTurn.AskServer(snapshotId, null)
-        val screen = when (val match = ScreenMatcher.identify(map, elements)) {
+        val screen = when (match) {
+            null -> return GuideTurn.AskServer(snapshotId, null)
+            ScreenMatch.Protected -> {
+                session = session?.copy(pickDone = false)
+                return GuideTurn.Wait(ConnectomeStep.Wait(null, null, null, false, ConnectomeStep.WaitReason.SENSITIVE))
+            }
             is ScreenMatch.Found -> match.key
             is ScreenMatch.Ambiguous -> nearby(map, match.keys) ?: run {
+                if (waiting && match.keys.any { map.screen(it)?.protection()?.blocked == true }) {
+                    return GuideTurn.Wait(ConnectomeStep.Wait(null, null, null, false, ConnectomeStep.WaitReason.SENSITIVE))
+                }
                 // 어느 화면인지는 몰라도 앞 화면은 떠난 것이다. 결제에서 이어 온 것이나 고른 상태를 남기지 않는다.
                 current = null
                 return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.AMBIGUOUS)
@@ -247,6 +309,7 @@ internal class ContinuousGuide(
      * 열차 시트처럼 위에 뜬 화면은 뒤의 목록 글자도 같이 읽혀 비기기 때문이다.
      */
     private fun nearby(map: Connectome, keys: List<String>): String? {
+        if (keys.any { map.screen(it)?.protection()?.blocked == true }) return null
         val session = requireNotNull(session)
         val next = current?.let { here -> map.usableEdges(here, session.feature).map { it.to }.toSet() - here }.orEmpty()
         val ahead = keys.filter { it in next }

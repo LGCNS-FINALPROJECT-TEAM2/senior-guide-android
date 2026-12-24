@@ -1,6 +1,11 @@
 package kr.co.lgcns.dotori.perception.privacy
 
 internal object PrivacyGuard {
+    const val TICKET = "결제할 티켓"
+
+    inline fun <T : Any> readLabels(blocked: Boolean, read: () -> T): T? =
+        if (blocked) null else read()
+
     const val RAIL = "com.korail.talk"
 
     fun allows(packageName: CharSequence?, connected: Boolean, locked: Boolean,
