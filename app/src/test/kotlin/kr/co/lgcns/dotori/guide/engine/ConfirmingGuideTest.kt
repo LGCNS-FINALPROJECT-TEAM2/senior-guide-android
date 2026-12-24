@@ -1,6 +1,7 @@
 package kr.co.lgcns.dotori.guide.engine
 
 import kr.co.lgcns.dotori.data.route.ConnectomeStep
+import kr.co.lgcns.dotori.data.route.HomeField
 import kr.co.lgcns.dotori.data.route.KorailV6
 import kr.co.lgcns.dotori.data.route.UiText
 import kr.co.lgcns.dotori.guide.response.GuideAction
@@ -166,7 +167,7 @@ class ConfirmingGuideTest {
 
     @Test
     fun unreadJourneyNeedsDirectCheck() {
-        for (missing in listOf(null, full.copy(seat = null), full.copy(date = " "))) {
+        for (missing in listOf(null, full.copy(seat = null), full.copy(time = " "))) {
             journey = missing
             val id = "d${++request}"
             val card = reply(if (snapshot == 0) toReserve() else sent(see(seats)), confirm(id))
@@ -181,6 +182,141 @@ class ConfirmingGuideTest {
         journey = full
         reply(sent(see(seats)), confirm("basic"))
         assertTrue(choose("basic", ConfirmChoice.CHECKED).isEmpty())
+    }
+
+    private fun say(id: String, text: String) = run(g.onVoice(id, text))
+    private fun answers(answer: String) = log.filterIsInstance<ConfirmCommand.Send>().count { it.request.answer == answer }
+
+    @Test
+    fun spokenYesApprovesOnceEvenWithTheButton() {
+        toCard()
+        assertEquals(listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen), say("c1", "네, 맞아요."))
+        // 뒤에 온 버튼과 같은 말, 반대말은 쓰지 않는다.
+        assertTrue(choose("c1", ConfirmChoice.APPROVE).isEmpty())
+        assertTrue(choose("c1", ConfirmChoice.EDIT).isEmpty())
+        assertTrue(say("c1", "네").isEmpty())
+        assertTrue(say("c1", "아니요").isEmpty())
+        assertTrue(highlights.isEmpty()) // 말한 것만으로는 짚지 않는다.
+        val yes = sent(see(seats))
+        assertEquals("c1" to "YES", yes.confirmId to yes.answer)
+        reply(yes, allow("c1"))
+        assertEquals(1, highlights.size)
+        assertEquals(1 to 0, answers("YES") to answers("NO"))
+    }
+
+    @Test
+    fun buttonFirstIgnoresTheLaterVoice() {
+        toCard()
+        choose("c1", ConfirmChoice.APPROVE)
+        assertTrue(say("c1", "아니요").isEmpty())
+        see(seats)
+        assertEquals(1 to 0, answers("YES") to answers("NO"))
+    }
+
+    @Test
+    fun spokenNoIsTheSameAsEdit() {
+        toCard()
+        assertEquals(
+            listOf(ConfirmCommand.Clear, ConfirmCommand.AskWhatToChange, ConfirmCommand.ReadScreen),
+            say("c1", "아니요"),
+        )
+        assertTrue(choose("c1", ConfirmChoice.APPROVE).isEmpty())
+        assertTrue(choose("c1", ConfirmChoice.EDIT).isEmpty())
+        see(seats)
+        assertEquals(0 to 1, answers("YES") to answers("NO"))
+    }
+
+    @Test
+    fun spokenNoIsDroppedAfterLeavingToo() {
+        toCard()
+        say("c1", "아니요")
+        see(home())
+        run(g.onEdited(mapOf("arrival" to "부산")))
+        listOf(home(arrival = "부산"), trains, sheet, seats).forEach { see(it) }
+        assertEquals(0, answers("NO"))
+    }
+
+    @Test
+    fun directCardTakesYesOnlyFromItsButton() {
+        journey = full.copy(seat = null)
+        toCard()
+        assertTrue(say("c1", "네").isEmpty())
+        choose("c1", ConfirmChoice.CHECKED)
+        assertEquals("YES", sent(see(seats)).answer)
+    }
+
+    @Test
+    fun unclearWordsLeaveTheCardOpen() {
+        toCard()
+        for (text in listOf("", "어", "네 아니요", "아니 맞아요", "네 시로 바꿔 줘", "예매해 줘", "네이버", "아니면")) {
+            assertTrue(text, say("c1", text).isEmpty())
+        }
+        assertEquals(listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen), choose("c1", ConfirmChoice.APPROVE))
+    }
+
+    @Test
+    fun voiceForAnOldOrClosedCardIsDropped() {
+        assertTrue(say("c1", "네").isEmpty()) // 카드가 없다.
+        toCard()
+        // 자리가 바뀌어 새 카드가 떴다. 앞 카드에서 듣던 말은 새 카드의 대답이 아니다.
+        journey = full.copy(seat = "3호차 1A")
+        reply(sent(see(seats)), confirm("c2"))
+        assertTrue(say("c1", "네").isEmpty())
+        see(home())
+        assertTrue(say("c2", "네").isEmpty())
+        assertEquals(0 to 0, answers("YES") to answers("NO"))
+    }
+
+    @Test
+    fun voiceIsNotUsedWhenTheJourneyChanged() {
+        for (text in listOf("네", "아니요")) {
+            val id = "c-$text"
+            journey = full
+            reply(if (snapshot == 0) toReserve() else sent(see(seats)), confirm(id))
+            journey = full.copy(seat = "3호차 1A")
+            assertEquals(listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen), say(id, text))
+        }
+        assertNull(sent(see(seats)).confirmId) // 새 카드부터 다시 받는다.
+        assertEquals(0 to 0, answers("YES") to answers("NO"))
+    }
+
+    @Test
+    fun homeValuesFillOnlyWhatTheScreenDidNotGive() {
+        // 화면에서는 시각과 자리만 읽었다.
+        journey = Journey(null, null, null, "15:45", "18호차 6C", null)
+        val card = toCard().single() as ConfirmCommand.ShowCard
+        assertFalse(card.direct)
+        assertEquals("서울 → 대전", card.journey.section)
+        assertEquals("12월 24일(목) 15:45", card.journey.dateTime)
+        assertEquals("18호차 6C, 어른 1명", card.journey.seatAndPassengers)
+        // 실제로 읽은 값이 홈 값보다 먼저다.
+        journey = full.copy(date = "12월 25일(금)", passengers = "어른 2명")
+        val again = reply(sent(see(seats)), confirm("c2")).single() as ConfirmCommand.ShowCard
+        assertEquals("12월 25일(금) 15:45", again.journey.dateTime)
+        assertEquals("18호차 6C, 어른 2명", again.journey.seatAndPassengers)
+        // 시각은 홈의 조회 시각으로 채우지 않는다. 직접 확인 카드가 된다.
+        journey = null
+        val direct = reply(sent(see(seats)), confirm("c3")).single() as ConfirmCommand.ShowCard
+        assertTrue(direct.direct)
+        assertEquals("서울 → 대전", direct.journey.section)
+        assertNull(direct.journey.dateTime)
+    }
+
+    @Test
+    fun changingOnlyTheDateKeepsRouteAndPassengers() {
+        toCard()
+        val before = inner.homeValues
+        choose("c1", ConfirmChoice.EDIT)
+        run(g.onEdited(mapOf("date" to "2026-12-25")))
+        assertEquals(before - HomeField.DATE, inner.homeValues)
+        see(home(date = "2026년 12월 25일 (금) 15:20"))
+        assertEquals(before + (HomeField.DATE to "2026년 12월 25일 (금) 15:20"), inner.homeValues)
+        // 새 날짜로 다시 온 카드에 구간과 인원이 그대로 있다.
+        listOf(trains, sheet, seats).forEach { see(it) }
+        inner.onPicked()
+        journey = Journey(null, null, null, "16:10", "5호차 2A", null)
+        val card = reply(sent(see(seats)), confirm("c2")).single() as ConfirmCommand.ShowCard
+        assertEquals(listOf("서울 → 대전", "12월 25일(금) 16:10", "5호차 2A, 어른 1명"), card.journey.run { listOf(section, dateTime, seatAndPassengers) })
     }
 
     @Test

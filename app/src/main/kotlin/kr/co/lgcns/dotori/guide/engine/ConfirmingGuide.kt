@@ -2,6 +2,8 @@ package kr.co.lgcns.dotori.guide.engine
 
 import kr.co.lgcns.dotori.data.route.Connectome
 import kr.co.lgcns.dotori.data.route.ConnectomeDecider
+import kr.co.lgcns.dotori.data.route.HomeField
+import kr.co.lgcns.dotori.data.route.KorailDate
 import kr.co.lgcns.dotori.data.route.UiText
 import kr.co.lgcns.dotori.guide.response.C1Confirm
 import kr.co.lgcns.dotori.guide.response.C1Target
@@ -30,6 +32,16 @@ internal data class Journey(
     /** 세 줄이 다 있어야 「네, 맞아요」 카드다. 카드와 처리기가 같은 기준을 쓴다. */
     val isComplete: Boolean get() = section != null && dateTime != null && seatAndPassengers != null
 
+    /** 못 읽은 구간 · 날짜 · 인원만 홈에서 본 값으로 채운다. 화면에서 읽은 실제 선택이 먼저다. 시각과 자리는 홈에 없어 채우지 않는다. */
+    fun withHome(home: Map<HomeField, String>): Journey = copy(
+        departure = departure.orHome(home[HomeField.DEPARTURE]),
+        arrival = arrival.orHome(home[HomeField.ARRIVAL]),
+        date = date.orHome(home[HomeField.DATE]?.let(KorailDate::cardDay)),
+        passengers = passengers.orHome(home[HomeField.PASSENGERS]),
+    )
+
+    private fun String?.orHome(value: String?): String? = if (isNullOrBlank()) value else this
+
     private fun line(first: String?, second: String?, between: String): String? =
         if (first.isNullOrBlank() || second.isNullOrBlank()) null else first + between + second
 }
@@ -44,6 +56,27 @@ internal enum class ConfirmChoice {
 
     /** 「수정하기」. 말로 한 「아니요」도 여기로 온다. */
     EDIT,
+}
+
+/** 313에서 말로 한 답. 문장 전체가 네 · 아니요일 때만 정한다. 「네 아니요」나 다른 말이 섞이면 null이고 카드를 그대로 둔다. */
+internal enum class SpokenAnswer {
+    YES,
+    NO;
+
+    companion object {
+        // 서버의 204 확인과 같은 말이다. 「어」는 머뭇거리는 소리일 수 있어 되돌릴 수 없는 버튼 앞에서는 받지 않는다.
+        private val YES_WORDS = setOf(
+            "네", "예", "응", "그래", "그래요", "맞아", "맞아요", "네맞아요", "맞습니다", "좋아", "좋아요", "네네", "네좋아요",
+        )
+        private val NO_WORDS = setOf("아니", "아니요", "아니오", "아뇨", "아니에요", "틀려", "틀려요", "틀렸어요")
+        private val MARKS = Regex("[\\s.,!?~…]")
+
+        fun of(text: String): SpokenAnswer? = when (text.replace(MARKS, "")) {
+            in YES_WORDS -> YES
+            in NO_WORDS -> NO
+            else -> null
+        }
+    }
 }
 
 /** 확인 때문에 서버에 보낼 `guideNext`의 값. 화면과 목표는 보내는 쪽이 [snapshotId]의 것을 붙인다. */
@@ -98,7 +131,7 @@ internal sealed interface ConfirmCommand {
  * - 요청 번호와 화면 번호가 지금 기다리는 것과 다른 응답은 버린다.
  * - 통신 · 표시 · 음성은 하지 않는다. 같은 스레드(메인)에서 부른다고 가정한다.
  *
- * @param journey 지금 화면의 여정. 모르면 null. [onScreen]을 부르기 전에 그 화면의 값으로 바꿔 둔다.
+ * @param journey 지금 화면에서 읽은 실제 여정. 모르면 null. 못 읽은 구간 · 날짜 · 인원은 [ContinuousGuide.homeValues]로 채운다. [onScreen]을 부르기 전에 그 화면의 값으로 바꿔 둔다.
  * @param newRequestId 부를 때마다 새 번호를 준다.
  */
 internal class ConfirmingGuide(
@@ -203,7 +236,7 @@ internal class ConfirmingGuide(
         if (response.requestId != request.requestId || response.key != request.snapshotId) return emptyList()
         return when (val action = response.action) {
             is GuideAction.ConfirmBeforeTap -> {
-                val read = journey() ?: NOTHING_READ
+                val read = readJourney()
                 state = State.Card(action.confirm.confirmId, request.snapshotId, Basis(read, texts))
                 listOf(ConfirmCommand.ShowCard(action.confirm, read, direct = !read.isComplete))
             }
@@ -260,6 +293,23 @@ internal class ConfirmingGuide(
         }
         state = State.Rereading(confirmId, card.snapshotId, card.basis)
         return listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen)
+    }
+
+    /**
+     * 카드가 떠 있을 때 알아들은 문장. [confirmId]는 듣기 시작할 때 떠 있던 카드의 번호다.
+     * 기본 카드의 「네」는 「네, 맞아요」, 「아니요」는 「수정하기」와 같다. 버튼과 겹치면 먼저 온 하나만 쓴다.
+     * 직접 확인 카드의 「네」는 승인이 아니다. 「확인했어요」 버튼으로만 승인한다.
+     */
+    fun onVoice(confirmId: String, text: String): List<ConfirmCommand> {
+        val card = state as? State.Card ?: return emptyList()
+        if (card.confirmId != confirmId) return emptyList()
+        val answer = SpokenAnswer.of(text) ?: return emptyList()
+        // 카드에 적힌 여정이 지금과 다르면 그 대답을 쓰지 않고 새 카드로 다시 묻는다.
+        if (isChanged(card.basis)) return readForNewCard(card.snapshotId)
+        return when (answer) {
+            SpokenAnswer.YES -> onChoice(confirmId, ConfirmChoice.APPROVE)
+            SpokenAnswer.NO -> onChoice(confirmId, ConfirmChoice.EDIT)
+        }
     }
 
     /** 306 메뉴의 「수정하기」. 짚고 있던 것과 기다리던 응답을 모두 버린다. */
@@ -327,8 +377,10 @@ internal class ConfirmingGuide(
         return if (state == State.Editing) listOf(send) else listOf(send, ConfirmCommand.ReadScreen)
     }
 
+    private fun readJourney(): Journey = (journey() ?: NOTHING_READ).withHome(guide.homeValues)
+
     private fun isChanged(basis: Basis): Boolean {
-        val now = journey() ?: NOTHING_READ
+        val now = readJourney()
         return now != basis.journey || !now.isComplete && texts != basis.texts
     }
 
