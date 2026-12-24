@@ -28,6 +28,15 @@ internal sealed interface ScrollOutcome {
     data object Unavailable : ScrollOutcome
 }
 
+/** Only these two decisions may trigger next. The caller owns requestId and transport retries. */
+internal data class ScrollReport(val snapshotId: String, val stuck: String)
+
+internal fun ScrollOutcome.report(previousId: String): ScrollReport? = when (this) {
+    is ScrollOutcome.ListChanged -> ScrollReport(snapshotId, "NONE")
+    ScrollOutcome.NoMovement -> ScrollReport(previousId, "NO_MOVE")
+    ScrollOutcome.LocalOnly, is ScrollOutcome.ScreenChanged, ScrollOutcome.Unavailable -> null
+}
+
 /** T는 한 번 읽은 좌표 판정 결과다. 필수 버튼이 없으면 null로 두고 표시를 복원하지 않는다. */
 internal data class ScrollRead<T : Any>(val frame: ScrollFrame, val position: T?)
 
@@ -97,6 +106,8 @@ internal class ScrollTracker<T : Any>(
             }
             initial.source == ScrollSource.LOCAL ->
                 onSettled(initial.id, result.position, ScrollOutcome.LocalOnly)
+            before.keys.isEmpty() || after.keys.isEmpty() ->
+                onSettled(null, null, ScrollOutcome.Unavailable)
             before.keys == after.keys ->
                 onSettled(initial.id, result.position, ScrollOutcome.NoMovement)
             else -> {

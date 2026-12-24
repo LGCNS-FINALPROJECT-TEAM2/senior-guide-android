@@ -33,6 +33,7 @@ internal class RailScreenTracker(
     private var normalRead: Cancelable? = null
     private var serverResult: ((ScrollOutcome) -> Unit)? = null
     private var lastScreen = RailScreen.NONE
+    private var visibleList: ScrollFrame? = null
     // Keep the validated screen marker even if ScrollTracker rejects the previous position.
     private var settledScreen: RailTargets? = null
     private val scroll = ScrollTracker<Unit>(
@@ -70,6 +71,7 @@ internal class RailScreenTracker(
         restore = null
         serverResult = null
         lastScreen = RailScreen.NONE
+        visibleList = null
         generation++
         current = null
         invalidateDisplay()
@@ -94,7 +96,7 @@ internal class RailScreenTracker(
         if (trackedWindow != window) clear()
         railWindow = window
         // Local gestures never issue a request or replace the engine's snapshot ID.
-        scroll.begin(ScrollSource.LOCAL, "local", frame(window, lastScreen, current))
+        scroll.begin(ScrollSource.LOCAL, "local", visibleList ?: frame(window, lastScreen, current))
         return true
     }
 
@@ -106,6 +108,21 @@ internal class RailScreenTracker(
         return true
     }
 
+    // Capture before the gesture. Only the still-current token may start a comparison.
+    fun readScrollList(): ScrollFrame? {
+        if (scroll.scrolling || !active()) return null
+        refresh()
+        return visibleList
+    }
+
+    fun observeServerScroll(expected: ScrollFrame, snapshotId: String, result: (ScrollOutcome) -> Unit): Boolean {
+        if (!active() || visibleList !== expected || snapshotId.isBlank() || scroll.scrolling) return false
+        railWindow = expected.windowId
+        serverResult = result
+        scroll.begin(ScrollSource.SERVER, snapshotId, expected)
+        return true
+    }
+
     private fun frame(window: Int, screen: RailScreen, home: RailFrame?) =
         ScrollFrame(window, screen.name, home?.buttons?.keys.orEmpty().map { it.idx.toLong() })
 
@@ -114,6 +131,7 @@ internal class RailScreenTracker(
         normalRead?.cancel()
         normalRead = null
         restore = binding
+        visibleList = null
         current = null
         invalidateDisplay()
     }
@@ -123,6 +141,11 @@ internal class RailScreenTracker(
         val ticket = generation
         val targets = read()?.takeIf { it.window >= 0 } ?: return null
         if (ticket != generation || !active()) return null
+        targets.visibleList?.let {
+            if (targets.scrolling || it.windowId != targets.window || it.keys.isEmpty()) return null
+            settledScreen = targets
+            return ScrollRead(it, null)
+        }
         val home = targets.homeFrame()
         val screen = when {
             home != null -> RailScreen.HOME
@@ -198,7 +221,10 @@ internal class RailScreenTracker(
     }
 
     private fun accept(targets: RailTargets?) {
-        val home = targets?.takeUnless { it.station }?.homeFrame()
+        visibleList = targets?.visibleList?.takeIf {
+            !targets.scrolling && it.windowId == targets.window && it.keys.isNotEmpty()
+        }
+        val home = targets?.takeUnless { it.station || it.visibleList != null }?.homeFrame()
         if (current != home) {
             current = home
             invalidateDisplay()

@@ -13,6 +13,8 @@ import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import kr.co.lgcns.dotori.perception.resolver.ButtonHit
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
+import kr.co.lgcns.dotori.perception.scroll.RailItemKeys
+import kr.co.lgcns.dotori.perception.scroll.VisibleRailList
 
 internal fun coversRailWindow(
     layer: Int, activeLayer: Int, type: Int, windowId: Int, toriWindowId: Int?,
@@ -59,10 +61,14 @@ internal class SafeRailReader(
     private fun Rect.box() = PixelBox(left, top, right, bottom)
     private fun AccessibilityNodeInfo.box() = Rect().also(::getBoundsInScreen).box()
 
+    private val itemKeys by lazy { RailItemKeys() }
+
     private fun collect(detectStation: Boolean = false): RailTargets? {
         val root = activeRoot() ?: return null
         val hits = mutableListOf<ButtonHit>()
         val guard = StationGuard(detectStation)
+        val entries = if (detectStation) VisibleRailList(itemKeys) else null
+        val lists = java.util.IdentityHashMap<ScrollArea, Int>()
         var remaining = 600
         fun visit(node: AccessibilityNodeInfo, button: Owner?, area: ScrollArea?, depth: Int): Boolean {
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return false
@@ -93,6 +99,13 @@ internal class SafeRailReader(
                     AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP in actions,
                     AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN in actions)
             } else area
+            if (entries != null && list != null && node.isVisibleToUser) {
+                node.collectionItemInfo?.let { index ->
+                    val box = node.box()
+                    if (list.bounds.contains(box))
+                        entries.index(lists.getOrPut(list) { lists.size }, box, index.rowIndex, index.columnIndex)
+                }
+            }
             val owner = when {
                 !node.isEnabled -> null
                 node.isClickable -> Owner(remaining, node.box(), node.isVisibleToUser, list)
@@ -102,6 +115,12 @@ internal class SafeRailReader(
                 for (value in listOfNotNull(node.text, node.contentDescription)) {
                     val label = value.toString()
                     if (!guard.acceptLabel(label, owner == null, node.isVisibleToUser)) return false
+                    if (entries != null && node.isVisibleToUser) {
+                        entries.label(label)
+                        if (list != null && owner != null && owner.visible && list.bounds.contains(owner.box)) {
+                            entries.entry(lists.getOrPut(list) { lists.size }, owner.box, label)
+                        }
+                    }
                     val control = RailControl.match(label) ?: continue
                     if (owner == null) continue
                     val visible = owner.visible && node.isVisibleToUser &&
@@ -125,7 +144,8 @@ internal class SafeRailReader(
         val ownButton = toriWindowId()
         val covers = windows.filter { coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton) }
             .map { Rect().also(it::getBoundsInScreen).box() }
-        return RailTargets(root.windowId, viewport, if (station) emptyList() else hits, covers, station = station)
+        return RailTargets(root.windowId, viewport, if (station) emptyList() else hits, covers, station = station,
+            visibleList = entries?.finish(root.windowId, viewport, covers, station))
     }
 }
 

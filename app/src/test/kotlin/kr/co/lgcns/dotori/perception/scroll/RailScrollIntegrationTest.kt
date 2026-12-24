@@ -263,6 +263,100 @@ class RailScrollIntegrationTest {
         assertEquals(1, bubbles)
     }
 
+    private val keys = RailItemKeys()
+    private val viewport = PixelBox(0, 0, 1080, 2400)
+    private fun listPage(vararg labels: String, row: Int? = null, box: PixelBox = moved,
+                         window: Int = 7, covers: List<PixelBox> = emptyList()): RailTargets {
+        val entries = VisibleRailList(keys)
+        labels.forEach { entries.label(it); entries.entry(1, box, it) }
+        if (row != null) entries.index(1, box, row, 0)
+        val station = labels.any { it.endsWith("역 선택") }
+        return RailTargets(window, viewport, emptyList(), station = station,
+            visibleList = entries.finish(window, viewport, covers, station))
+    }
+
+    private fun beginList() {
+        val before = checkNotNull(tracker.readScrollList())
+        assertTrue(tracker.observeServerScroll(before, "old", outcomes::add))
+        assertFalse(tracker.observeServerScroll(before, "old", outcomes::add))
+        reads = 0
+    }
+
+    @Test fun changedTrainWithSameLayoutReportsOneNewSnapshotAfterLastEvent() {
+        screen = listPage("조회옵션", "새로고침", "KTX 101", "KTX 103")
+        beginList()
+        advance(170)
+        scroll()
+        screen = listPage("조회옵션", "새로고침", "KTX 103", "KTX 105")
+        advance(199)
+        assertEquals(0, reads)
+        advance(1)
+        jobs.forEach { it.run() }
+        assertEquals(1, reads)
+        val report = checkNotNull(outcomes.single().report("old"))
+        assertEquals("NONE", report.stuck)
+        assertNotEquals("old", report.snapshotId)
+    }
+
+    @Test fun blankTrainLabelsUseCollectionRows() {
+        screen = listPage("조회옵션", "새로고침", row = 4)
+        beginList()
+        screen = listPage("조회옵션", "새로고침", row = 5)
+        advance(200)
+        assertTrue(outcomes.single() is ScrollOutcome.ListChanged)
+    }
+
+    @Test fun unchangedSeatWithoutEventReportsOriginalSnapshotOnce() {
+        screen = listPage("좌석 선택", "예매", "1호차 3A")
+        beginList()
+        screen = listPage("좌석 선택", "예매", "1호차 3A", box = PixelBox(5, 20, 50, 60))
+        advance(400)
+        assertEquals(ScrollReport("old", "NO_MOVE"), outcomes.single().report("old"))
+    }
+
+    @Test fun reorderedStationsPreserveMultiplicityAndDirection() {
+        screen = listPage("도착역 선택", "서울", "대전", "서울")
+        beginList()
+        screen = listPage("도착역 선택", "서울", "서울", "대전")
+        advance(200)
+        assertTrue(outcomes.single() is ScrollOutcome.ListChanged)
+        beginList()
+        screen = listPage("출발역 선택", "서울", "서울", "대전")
+        advance(200)
+        assertTrue(outcomes.last() is ScrollOutcome.ScreenChanged)
+        assertNull(outcomes.last().report("old"))
+    }
+
+    @Test fun unreadableCoveredOrDifferentScreenNeverReportsEndOfList() {
+        for (after in listOf(null, listPage("조회옵션", "새로고침"),
+            listPage("조회옵션", "새로고침", "KTX 101", covers = listOf(moved)),
+            listPage("조회옵션", "새로고침", "KTX 101", window = 9),
+            listPage("좌석 선택", "예매", "3B"))) {
+            screen = listPage("조회옵션", "새로고침", "KTX 101")
+            beginList()
+            screen = after
+            advance(200)
+            assertNull(outcomes.single().report("old"))
+            outcomes.clear()
+        }
+    }
+
+    @Test fun interruptedListOrLocalGestureCannotSendAReport() {
+        screen = listPage("좌석 선택", "예매", "3A")
+        val stale = checkNotNull(tracker.readScrollList())
+        beginList()
+        tracker.clear()
+        jobs.single().run()
+        assertEquals(0, reads)
+        assertFalse(tracker.observeServerScroll(stale, "old", outcomes::add))
+        tracker.readScrollList()
+        scroll()
+        screen = listPage("좌석 선택", "예매", "4B")
+        advance(200)
+        assertTrue(outcomes.isEmpty())
+        assertNull(ScrollOutcome.LocalOnly.report("old"))
+    }
+
     @Test fun serverMovementUsesVisibleKeysAndNeverReplaysOldDisplay() {
         val old = highlight()
         assertTrue(tracker.observeServerScroll(old, "s1", outcomes::add))

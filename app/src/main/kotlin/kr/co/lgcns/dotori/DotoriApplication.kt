@@ -9,6 +9,9 @@ import kr.co.lgcns.dotori.perception.parser.RailScreen
 import kr.co.lgcns.dotori.perception.parser.RailScreenTracker
 import kr.co.lgcns.dotori.guide.wait.RetryTimer
 import kr.co.lgcns.dotori.perception.scroll.ScrollOutcome
+import kr.co.lgcns.dotori.perception.scroll.ScrollFrame
+import kr.co.lgcns.dotori.perception.scroll.ScrollReport
+import kr.co.lgcns.dotori.perception.scroll.report
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -68,6 +71,12 @@ internal open class DotoriApplication : Application() {
     // 3.5.1.3 calls this once after the server-directed gesture. No network work here.
     fun observeServerScroll(expected: RailFrame, snapshotId: String, result: (ScrollOutcome) -> Unit) =
         tracker?.observeServerScroll(expected, snapshotId, result) == true
+
+    fun readScrollList(): ScrollFrame? = tracker?.readScrollList()
+
+    // Capture with readScrollList before the gesture, then register once. Null means no next.
+    fun observeServerScroll(expected: ScrollFrame, snapshotId: String, result: (ScrollReport?) -> Unit) =
+        tracker?.observeServerScroll(expected, snapshotId) { result(it.report(snapshotId)) } == true
 
     fun windowChanged(id: Int, boundsChanged: Boolean, removed: Boolean, activeWindow: () -> Int?) =
         tracker?.windowChanged(id, boundsChanged, removed, activeWindow)
