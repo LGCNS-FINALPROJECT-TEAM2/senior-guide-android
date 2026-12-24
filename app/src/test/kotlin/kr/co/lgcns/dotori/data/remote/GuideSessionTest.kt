@@ -72,6 +72,36 @@ class GuideSessionTest {
         RailControl.SEARCH to listOf(10, 300, 300, 380),
     ), mapOf(RailControl.TO to listOf(220, 25, 280, 65)))
 
+    @Test fun openAppGoalIsLocalAndNeverCopiedIntoNext() {
+        assertTrue(session.guideIntent("기차표 예매", GuideInput.VOICE, setOf(PrivacyGuard.RAIL)))
+        sent.single().reply("OPEN_APP") {
+            putJsonObject("app") { put("package", PrivacyGuard.RAIL) }
+            putJsonObject("goal") {
+                put("package", PrivacyGuard.RAIL)
+                put("task", "book_ticket")
+                putJsonObject("slots") { put("arrival", "대전") }
+            }
+        }
+        assertEquals(JsonPrimitive("대전"), session.currentGoal?.get("slots")?.jsonObject?.get("arrival"))
+        assertTrue(session.guideNext(frame, env))
+        assertFalse(sent.last().body.containsKey("goal"))
+        assertFalse("대전" in sent.last().body.toString())
+        session.guideEnd()
+        assertNull(session.currentGoal)
+    }
+
+    @Test fun mismatchedOpenAppGoalCannotStartEitherRoute() {
+        assertTrue(session.guideIntent("기차표 예매", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
+        sent.single().reply("OPEN_APP") {
+            putJsonObject("app") { put("package", PrivacyGuard.RAIL) }
+            putJsonObject("goal") { put("package", "another.app"); put("task", "book_ticket") }
+        }
+        assertNull(session.currentGoal)
+        assertEquals(1, errors.size)
+        assertTrue(results.isEmpty())
+        assertFalse(session.guideNext(frame, env))
+    }
+
     private fun open(type: GuideInput = GuideInput.TEXT) {
         assertTrue(session.guideIntent("기차표 예매", type, setOf(PrivacyGuard.RAIL, "other.package")))
         sent.last().reply("OPEN_APP") { putJsonObject("app") { put("package", PrivacyGuard.RAIL) } }

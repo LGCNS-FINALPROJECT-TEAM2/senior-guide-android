@@ -6,6 +6,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StationGuardTest {
+    @Test fun paymentEvidenceIsCombinedOnlyWithinOneScreen() {
+        for (pair in listOf("12000원" to "결제 동의", "결제 동의" to "12000원")) {
+            val guard = StationGuard(true)
+            assertTrue(guard.acceptLabel(pair.first, true))
+            assertFalse(guard.acceptLabel(pair.second, true))
+            assertTrue(StationGuard(true).acceptLabel(pair.second, true))
+        }
+        assertFalse(StationGuard(true).acceptLabel("보안 키패드", true))
+    }
+
     private val guard = StationGuard(true)
     private val placeholder = "역 이름 또는 초성 입력"
 

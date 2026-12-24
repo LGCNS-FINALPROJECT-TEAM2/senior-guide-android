@@ -48,14 +48,21 @@ internal open class DotoriApplication : Application() {
     protected var guideService: android.accessibilityservice.AccessibilityService? = null
         private set
 
+    protected var railReader: SafeRailReader? = null
+        private set
+    protected open fun stable(targets: kr.co.lgcns.dotori.perception.resolver.RailTargets?) {}
+    open val receivesGuideTaps = false
+    open fun tap(bounds: android.graphics.Rect) {}
+
     fun serviceChanged(reader: SafeRailReader?, service: android.accessibilityservice.AccessibilityService? = null) {
         closeGuide()
+        railReader = reader
         guideService = service
         connected = reader != null
         tracker = reader?.let {
             RailScreenTracker({ connected && activeSource != null }, it::readScreen) { screen ->
                 railScreen = screen
-            }
+            }.also { tracker -> tracker.onStable = ::stable }
         }
     }
 
@@ -75,8 +82,6 @@ internal open class DotoriApplication : Application() {
     protected open fun samePendingHome(window: Int) = false
     protected open fun onScreenInvalidated() {}
     protected open fun onHomeReady(frame: RailFrame) {}
-    // The Debug server panel handles its own input, including when launched from Tori.
-    open val hasGuideInputPanel: Boolean get() = false
     @androidx.compose.runtime.Composable
     open fun GuideControls() {}
 
@@ -94,7 +99,7 @@ internal open class DotoriApplication : Application() {
     var menuRequests by mutableStateOf(0)
         private set
 
-    fun requestMenu(): Boolean {
+    open fun requestMenu(): Boolean {
         if (!GuideMenu.accepts(connected, activeSource)) return false
         menuRequests += 1
         return true
@@ -102,7 +107,7 @@ internal open class DotoriApplication : Application() {
 
     /**
      * 말하기 · 글자 입력으로 받은 목표 문장이 여기로 온다(3.2.1.2). 안내가 시작된 뒤 요청마다 한 번만 받는다.
-     * 서버 intent 전송은 아직 잇지 않았다(일반 앱에는 연결 설정 [connection]이 없다). 안내를 닫으면 문장을 지운다.
+     * Debug에서만 사용자가 연결을 설정하고 전송한다. 안내를 닫으면 문장을 지운다.
      */
     var goal by mutableStateOf<Goal?>(null)
         private set

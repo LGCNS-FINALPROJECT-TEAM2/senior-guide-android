@@ -1,6 +1,11 @@
 package kr.co.lgcns.dotori
 
 import android.content.pm.PackageManager
+import kr.co.lgcns.dotori.guide.start.*
+import kr.co.lgcns.dotori.guide.engine.GuideTurn
+import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
+import kr.co.lgcns.dotori.perception.resolver.RailTargets
+import kr.co.lgcns.dotori.interaction.overlay.Box
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
@@ -31,8 +36,19 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
     private val speech = DebugGuideSpeech(this, handler)
     private var session: GuideSession? = null
-    private val launchCheck = Runnable { firstHome.checkCurrent() }
+    private var cards = StartCardFlow()
+    private var display: RailDisplay? = null
+    private fun renderer(): RailDisplay? {
+        val service = guideService as? DotoriAccessibilityService ?: return null
+        return display ?: RailDisplay(service, speech).also { display = it }
+    }
+    private var useMap by mutableStateOf(false)
+    private val launchCheck = Runnable {
+        if (useMap) stable(railReader?.readScreen()) else firstHome.checkCurrent()
+    }
     private val firstHome: FirstHomeRequest = FirstHomeRequest(::readCurrentHome, ::railEnvironment, timer) { frame, env ->
+        cards.targetAppShown()
+        if (!cards.isConfirmed) return@FirstHomeRequest false
         val sent = session?.guideNext(frame, env) == true
         if (sent) openRail = false
         message = if (sent) "첫 화면 응답 대기 중" else "화면 정보 확인 실패"
@@ -58,6 +74,10 @@ internal class DebugGuideConfig : DotoriApplication() {
             requireNotNull(connection()), httpSender { handler.post(it) },
             timer,
             ::receive,
+            onWait = {
+                display?.presenter?.waiting()
+                message = "서버 응답을 기다리고 있습니다."
+            },
             failed = { error ->
                 resetHome()
                 message = when {
@@ -90,6 +110,8 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     private fun receive(action: GuideAction, frame: RailFrame?) {
         resetHome()
+        railReader?.localGuide = false
+        display?.hide()
         if (action is GuideAction.Notify) {
             openRail = false
             val owner = session ?: return
@@ -97,7 +119,10 @@ internal class DebugGuideConfig : DotoriApplication() {
             speech.read(message) {
                 if (owner !== session || activeSource == null) return@read
                 // Never launch the app again or send the frame from before the user's answer.
-                firstHome.start()
+                if (cards.isConfirmed && !useMap) {
+                    message = "코레일톡으로 돌아가면 안내를 계속합니다."
+                    firstHome.start()
+                } else offerStart()
             }
             return
         }
@@ -107,33 +132,100 @@ internal class DebugGuideConfig : DotoriApplication() {
             return
         }
         if (action is GuideAction.OpenApp && action.packageName == PrivacyGuard.RAIL) {
-            openRail = true
-            message = "코레일톡을 열어 첫 화면을 확인하세요."
-            firstHome.start()
+            offerStart()
             return
         }
         message = when {
             action is GuideAction.Ask -> {
-                options = action.ask.options
+                if (frame != null) guideService?.let { MainActivity.openFromTori(it) }
+                val prompt = kr.co.lgcns.dotori.guide.input.AnswerPrompt.from(action, null) ?: return
+                options = prompt.options
                 accepting = true
-                action.ask.text
+                prompt.question.also { speech.read(it) {} }
             }
             action is GuideAction.Highlight && action.tapPolicy == TapPolicy.GUIDE && frame != null -> {
-                val service = guideService ?: return
-                val border = DebugBorder(service)
+                val view = renderer() ?: return
+                val presenter = view.presenter
+                val line = action.say ?: action.sub ?: "표시된 버튼을 눌러 주세요."
+                railReader?.localGuide = true
+                val screen = try { railReader?.readScreen() } finally { railReader?.localGuide = false }
+                if (screen == null || screen.window != frame.window) return
+                val swap = screen.labels.filter { "바꾸기" in it.text || "교환" in it.text }.mapNotNull { it.button?.area() }
                 var visible = false
                 showCurrentHighlight(action.target, frame, {
-                    visible = border.show(it.bounds)
-                }, border::hide)
+                    val boxes = frame.buttons.values.map { (l, t, r, b) ->
+                        Box(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
+                    }
+                    val area = it.bounds.area()
+                    visible = presenter.show("home-" + action.target.idx, area, line, (boxes - area) + swap, boxes + swap)
+                }, presenter::hide)
                 if (visible) "첫 안내 위치를 확인했습니다." else "현재 화면에서 위치를 확인할 수 없습니다."
             }
+            action is GuideAction.PickByUser && frame != null -> {
+                val line = action.say ?: "직접 골라 주세요."
+                val presenter = renderer()?.presenter ?: return
+                val boxes = frame.buttons.values.map { (l, t, r, b) ->
+                    Box(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
+                }
+                showCurrentBubble(frame, { presenter.showBubble("direct", line, boxes) }, presenter::hide)
+                line
+            }
+            action is GuideAction.Scroll && frame != null -> {
+                val line = action.say ?: if (action.forward) "아래로 스크롤해 주세요." else "위로 스크롤해 주세요."
+                val presenter = renderer()?.presenter ?: return
+                showCurrentBubble(frame, { presenter.showBubble("scroll", line) }, presenter::hide)
+                line
+            }
+            action is GuideAction.Stop -> (action.say ?: "안내를 멈췄습니다.").also { speech.read(it) {} }
             action is GuideAction.Done -> {
                 session?.guideEnd(!action.userCancelled)
-                "안내가 끝났습니다."
+                (action.say ?: "안내가 끝났습니다.").also { speech.read(it) {} }
             }
             else -> "이 응답에서는 강조하지 않습니다. 안내를 종료하세요."
         }
     }
+
+    private fun offerStart() {
+        val inRail = railReader?.currentWindow() != null
+        cards.begin(inRail, false, if (installed(PrivacyGuard.RAIL) == null)
+            AppInstall.NOT_INSTALLED else AppInstall.INSTALLED)
+        openRail = true
+        message = "요청 내용을 확인해 주세요."
+    }
+
+    // Until the menu is connected, Tori returns to the current Debug controls, including Close.
+    override fun requestMenu(): Boolean {
+        if (!super.requestMenu()) return false
+        guideService?.let { MainActivity.openFromTori(it) }
+        return true
+    }
+
+    override val receivesGuideTaps = true
+    override fun tap(bounds: android.graphics.Rect) { display?.tap(bounds) }
+
+    override fun stable(targets: RailTargets?) {
+        if (railReader?.localGuide != true) return
+        if (targets == null) {
+            display?.hide()
+            speech.cancel()
+            return
+        }
+        cards.targetAppShown()
+        if (!cards.isConfirmed) return
+        when (display?.render(targets)) {
+            GuideTurn.ReadAgain -> {
+                handler.removeCallbacks(reread)
+                handler.postDelayed(reread, 250)
+            }
+            is GuideTurn.Done -> {
+                session?.guideEnd(completed = true)
+                closeGuide()
+            }
+            else -> Unit
+        }
+    }
+
+    private val reread = Runnable { stable(railReader?.readScreen()) }
 
     private fun resetHome() {
         handler.removeCallbacks(launchCheck)
@@ -143,6 +235,8 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun samePendingHome(window: Int) = firstHome.unchanged(window)
 
     override fun onScreenInvalidated() {
+        handler.removeCallbacks(reread)
+        display?.hide()
         firstHome.invalidate()
         session?.screenChanged()
     }
@@ -157,11 +251,17 @@ internal class DebugGuideConfig : DotoriApplication() {
             service.resources.configuration.fontScale, bounds.width(), bounds.height())
     }
 
-    override val hasGuideInputPanel: Boolean get() = true
-
     @Composable
     override fun GuideControls() {
-        GuidePanel(message, accepting, options, openRail, ::closeGuide,
+        val request = goal ?: return
+        GuidePanel(useMap, { useMap = it },
+            message, accepting, options, cards.card.takeIf { openRail }, request, session == null,
+            edit = {
+                cards.edit()
+                openRail = false
+                accepting = true
+                message = "수정할 내용을 입력하세요."
+            }, close = ::closeGuide,
             retry = if (canRetry) ({
                 if (session?.retryBusy() == true) message = "응답을 기다리고 있습니다."
             }) else null,
@@ -169,19 +269,34 @@ internal class DebugGuideConfig : DotoriApplication() {
                 if (session != null || begin(base, token)) submitGoal(text, type)
             },
             launch = launch@{
-                if (!openRail || firstHome.checkCurrent()) return@launch
+                if (!openRail) return@launch
+                val confirm = cards.card == StartCard.CONFIRM
                 val intent = packageManager.getLaunchIntentForPackage(PrivacyGuard.RAIL)
-                if (intent == null) message = "코레일톡 설치 상태를 확인하세요."
-                else {
-                    openRail = false
-                    startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                    // Some launches bring an existing task forward without a new window event.
-                    handler.postDelayed(launchCheck, 300L)
+                if (!confirm && intent == null) {
+                    message = "코레일톡 설치 상태를 확인하세요."
+                    return@launch
                 }
+                if (useMap && renderer()?.start(session?.currentGoal) != true) {
+                    message = "내장 v6 또는 예매 목표와 도착역을 확인할 수 없습니다. 종료 후 다시 요청하세요."
+                    return@launch
+                }
+                if (confirm) {
+                    if (cards.confirm() != StartStep.FirstGuide) return@launch
+                } else if (cards.openApp() != StartStep.Opening) return@launch
+                openRail = false
+                if (useMap) railReader?.localGuide = true else firstHome.start()
+                if (!confirm) startActivity(requireNotNull(intent).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                handler.postDelayed(launchCheck, 300L)
             })
     }
 
     override fun closeGuide() {
+        cards = StartCardFlow()
+        handler.removeCallbacks(reread)
+        railReader?.localGuide = false
+        display?.presenter?.close()
+        display = null
+        useMap = false
         speech.cancel()
         resetHome()
         canRetry = false

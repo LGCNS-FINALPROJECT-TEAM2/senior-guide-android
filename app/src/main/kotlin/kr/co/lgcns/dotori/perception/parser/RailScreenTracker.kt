@@ -16,6 +16,7 @@ internal class RailScreenTracker(
     private val read: () -> RailTargets?,
     private val publish: (RailScreen) -> Unit,
 ) {
+    var onStable: (RailTargets?) -> Unit = {}
     private var current: RailFrame? = null
     private var railWindow: Int? = null
     private var generation = 0L
@@ -68,8 +69,9 @@ internal class RailScreenTracker(
         val expected = generation
         return {
             if (expected == generation && active() && allowed()) {
-                refresh()
-                current?.let(onHome)
+                val targets = refresh()
+                if (expected == generation && active()) current?.let(onHome)
+                if (expected == generation && active()) onStable(targets)
             }
         }
     }

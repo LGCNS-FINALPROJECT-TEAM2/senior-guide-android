@@ -94,7 +94,10 @@ object GuideResponseInterpreter {
         OPEN_APP -> if (r.app == null) {
             mismatch("OPEN_APP에는 app이 필요")
         } else {
-            GuideAction.OpenApp(r.app.packageName, r.app.deeplink, r.say)
+            val goal = r.goal
+            if (goal != null && (!validGoal(goal) || goal["package"] != JsonPrimitive(r.app.packageName)))
+                mismatch("OPEN_APP 목표와 앱 정보 불일치")
+            else GuideAction.OpenApp(r.app.packageName, r.app.deeplink, r.say, goal)
         }
         PICK_BY_USER -> pickByUser(r.reason, r.say)
         WAIT -> waitAction(r.reason, r.retryAfterMs, r.say)
@@ -103,16 +106,15 @@ object GuideResponseInterpreter {
         else -> unknown("status", r.status)
     }
 
+    private fun validGoal(goal: JsonObject): Boolean =
+        listOf("package", "task").all { field ->
+            val value = goal[field] as? JsonPrimitive
+            value != null && value.isString && value.content.isNotBlank()
+        } && ("slots" !in goal || goal["slots"] is JsonObject)
+
     private fun continueIntent(r: C1IntentResponse): GuideAction {
         val goal = r.goal
-        if (goal != null) {
-            for (field in listOf("package", "task")) {
-                val value = goal[field] as? JsonPrimitive
-                if (value == null || !value.isString || value.content.isBlank())
-                    return mismatch("GUIDE 목표의 앱과 작업이 필요")
-            }
-            if ("slots" in goal && goal["slots"] !is JsonObject) return mismatch("GUIDE 목표 조건 형식 오류")
-        }
+        if (goal != null && !validGoal(goal)) return mismatch("GUIDE 목표 형식 오류")
         if (r.notices.size > 5 || r.notices.any { it.text.isBlank() || it.text.length > 200 })
             return mismatch("GUIDE 알림 개수 또는 문구 오류")
         if (r.notices.isEmpty() && (goal == null || r.say.isNullOrBlank()))

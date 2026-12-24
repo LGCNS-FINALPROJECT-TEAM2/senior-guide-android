@@ -66,6 +66,7 @@ internal class GuideSession(
     private val retryAvailable: (Boolean) -> Unit,
     // Enable only for the injected test sender until the C1/C4 server rollout.
     private val scrollReportsEnabled: Boolean = false,
+    private val onWait: () -> Unit = {},
 ) {
     private data class Pending(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
@@ -86,7 +87,7 @@ internal class GuideSession(
         // Keep the utterance id but invalidate callbacks from every previous poll.
         pending?.let { send(it.copy(requestId = request.requestId), waiting = true) }
     }, object : RetryListener {
-        override fun onWaiting(say: String?) = Unit
+        override fun onWaiting(say: String?) = onWait()
         override fun onResult(action: GuideAction) = finish(action)
         override fun onProblem(detail: String) = fail(null)
         override fun onAskAgainOnNewScreen() = Unit
@@ -254,6 +255,9 @@ internal class GuideSession(
         if (scrollReportsEnabled && action is GuideAction.Scroll && frame != null && frame.window >= 0)
             scrollTurn = ScrollTurn(item.key, item.requestId, frame.window)
         pending = null
+        if (action is GuideAction.OpenApp && item.kind == RetryKind.INTENT) {
+            currentGoal = action.goal
+        }
         if (action is GuideAction.Notify && action.goal != null) {
             val previous = currentGoal
             if (previous != null && (previous["package"] != action.goal["package"] ||
