@@ -1,6 +1,7 @@
 package kr.co.lgcns.dotori.guide.state
 
 import kr.co.lgcns.dotori.guide.response.C1IntentResponse
+import kr.co.lgcns.dotori.guide.response.C1Notice
 import kr.co.lgcns.dotori.guide.response.GuideAction
 import kr.co.lgcns.dotori.guide.response.GuideResponseInterpreter
 import kr.co.lgcns.dotori.guide.session.GoalJudgement
@@ -17,11 +18,16 @@ import kr.co.lgcns.dotori.guide.session.GuideGoal
 
 /** 일반 앱이 다음에 할 일 하나. */
 sealed interface GoalStep {
-    /** 되묻기(07 앱 · 08 할 일 · 조건). 후보가 없으면 말하기 · 글자로 답한다. */
-    data class Question(val key: String, val text: String, val options: List<String>) : GoalStep
+    /**
+     * 되묻기(07 앱 · 08 할 일 · 조건). 후보가 없으면 말하기 · 글자로 답한다.
+     * [notices]는 질문과 같이 온 알림이다. 질문보다 먼저 한 번 읽는다.
+     */
+    data class Question(
+        val key: String, val text: String, val options: List<String>, val notices: List<C1Notice> = emptyList(),
+    ) : GoalStep
 
-    /** 단순 확인(네 · 아니요). 되묻기와 다르게 그린다. */
-    data class Confirm(val key: String, val text: String) : GoalStep
+    /** 단순 확인(네 · 아니요). 되묻기와 다르게 그린다. [notices]는 [Question]과 같다. */
+    data class Confirm(val key: String, val text: String, val notices: List<C1Notice> = emptyList()) : GoalStep
 
     /** 확인이 끝나 목표 앱을 연다. */
     data class OpenApp(val packageName: String) : GoalStep
@@ -38,8 +44,11 @@ sealed interface GoalStep {
     /** 같은 응답을 다시 받았거나 다른 세션 · 모르는 명령이다. 아무것도 하지 않는다. */
     data class Ignore(val verdict: GoalVerdict) : GoalStep
 
-    /** 이 단계에서 다루지 않는 응답(안내 밖 말 알림 · DONE 등). 다음 단계(안내 엔진)로 넘긴다. */
-    data class PassOn(val action: GuideAction) : GoalStep
+    /**
+     * 이 단계에서 다루지 않는 응답(안내 밖 말 알림 · DONE 등). 다음 단계(안내 엔진)로 넘긴다.
+     * [notices]는 DONE · STOP과 같이 온 알림이다. [GuideAction.Notify]는 알림을 이미 갖고 있어 비워 둔다.
+     */
+    data class PassOn(val action: GuideAction, val notices: List<C1Notice> = emptyList()) : GoalStep
 }
 
 /** 사용자의 답 하나를 서버로 보낼 내용. 같은 세션에서 새 발화로 보낸다. */
@@ -114,7 +123,8 @@ class GoalConversation {
         // 원래 동작과 사유를 그대로 다음 처리기로 넘긴다. 취소는 종료, 확인 거절은 세션을 두고 진행만 멈춘다.
         else -> when (val action = GuideResponseInterpreter.intent(r)) {
             // 안내를 이어 가라는 GUIDE도 넘긴다. 받을 목표인지는 GoalKeeper가 이미 정했다.
-            is GuideAction.Done, is GuideAction.Stop, is GuideAction.Notify -> GoalStep.PassOn(action)
+            is GuideAction.Notify -> GoalStep.PassOn(action)
+            is GuideAction.Done, is GuideAction.Stop -> GoalStep.PassOn(action, r.notices)
             else -> when (j.verdict) {
                 // 첫 응답에 goal이 없으면 비교할 목표도 없다. 질문은 그대로 보여 준다(07 빈 목표).
                 // 목표가 있어도 goal 없는 되묻기(QUESTION)는 보여 준다. 확인에 「아니요」 뒤 「어떻게 바꿀까요?」가 이 경우다.
@@ -134,9 +144,9 @@ class GoalConversation {
 
     private fun forward(r: C1IntentResponse): GoalStep = when (val action = GuideResponseInterpreter.intent(r)) {
         is GuideAction.Ask -> if (action.ask.type == CONFIRM) {
-            GoalStep.Confirm(r.utteranceId, action.ask.text)
+            GoalStep.Confirm(r.utteranceId, action.ask.text, r.notices)
         } else {
-            GoalStep.Question(r.utteranceId, action.ask.text, action.ask.options)
+            GoalStep.Question(r.utteranceId, action.ask.text, action.ask.options, r.notices)
         }
         is GuideAction.OpenApp -> GoalStep.OpenApp(action.packageName)
         else -> GoalStep.PassOn(action)

@@ -279,6 +279,30 @@ class GoalConversationTest {
     }
 
     @Test
+    fun noticesThatComeWithAQuestionAreKept() {
+        val text = "글자 크기는 휴대폰 설정에서 바꿔 주세요"
+        // 되묻는 중 안내 밖 말을 하면 서버가 알림과 질문을 같이 보낸다.
+        val asking = GoalConversation()
+        val question = asking.receive(intent("utt-1", extra = ""","ask":{"type":"QUESTION","text":"아까 여쭌 것에 답해 주세요"}$notices"""))
+        assertEquals("아까 여쭌 것에 답해 주세요", (question as GoalStep.Question).text)
+        assertEquals(listOf(text), question.notices.map { it.text })
+        assertNotNull(asking.answer("대전"))
+
+        val asked = GoalConversation().receive(intent("utt-1", extra = "$confirm$notices")) as GoalStep.Confirm
+        assertEquals(listOf(text), asked.notices.map { it.text })
+
+        for ((status, reason) in listOf("DONE" to "USER_CANCELLED", "STOP" to "OUT_OF_SCOPE")) {
+            val step = confirming().receive(intent("utt-2", status = status, extra = ""","reason":"$reason"$notices""")) as GoalStep.PassOn
+            assertEquals(status, listOf(text), step.notices.map { it.text })
+        }
+        // 알림이 없으면 비어 있고, 안내 중 알림은 Notify 안에만 있어 두 번 읽지 않는다.
+        assertTrue((confirming().prompt as GoalStep.Confirm).notices.isEmpty())
+        val passed = guidingToBusan().receive(intent("utt-4", status = "GUIDE", extra = notices)) as GoalStep.PassOn
+        assertEquals(1, (passed.action as GuideAction.Notify).notices.size)
+        assertTrue(passed.notices.isEmpty())
+    }
+
+    @Test
     fun noticeFromOtherSessionOrWithoutNoticesIsIgnored() {
         val chat = guidingToBusan()
         val other: C1IntentResponse = json.decodeFromString(
