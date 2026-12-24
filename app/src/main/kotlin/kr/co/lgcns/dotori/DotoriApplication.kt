@@ -23,6 +23,8 @@ internal open class DotoriApplication : Application() {
     var activeSource by mutableStateOf<GuideSource?>(null)
         private set
     private var complete: (() -> Unit)? = null
+    // Identity changes even when a new request uses the same entry point.
+    val guideIdentity: Any? get() = complete.takeIf { connected && activeSource != null }
 
     private var tracker: RailScreenTracker? = null
     var railScreen by mutableStateOf(RailScreen.NONE)
@@ -56,15 +58,19 @@ internal open class DotoriApplication : Application() {
     }
 
     fun screenChanged(packageName: CharSequence?, windowId: Int): (() -> Unit)? {
+        if (packageName?.toString() == kr.co.lgcns.dotori.perception.privacy.PrivacyGuard.RAIL &&
+            samePendingHome(windowId)) return null
         onScreenInvalidated()
         return tracker?.changed(packageName, windowId, ::onHomeReady)
     }
 
     fun windowChanged(id: Int, boundsChanged: Boolean, removed: Boolean, activeWindow: () -> Int?): (() -> Unit)? {
+        if (boundsChanged && !removed && id == trackedRailWindow && samePendingHome(id)) return null
         onScreenInvalidated()
         return tracker?.windowChanged(id, boundsChanged, removed, ::onHomeReady, activeWindow)
     }
 
+    protected open fun samePendingHome(window: Int) = false
     protected open fun onScreenInvalidated() {}
     protected open fun onHomeReady(frame: RailFrame) {}
     @androidx.compose.runtime.Composable
@@ -76,6 +82,19 @@ internal open class DotoriApplication : Application() {
             complete = finish
             activeSource = event
         }
+
+    /**
+     * 안내 중 토리 버튼을 누르면 306 열기 요청이 여기로 온다(3.2.1.1).
+     * 306 화면(3.2.1.3)은 이 값이 늘어나는 것을 보고 메뉴를 연다. 안내 중이 아니면 받지 않는다.
+     */
+    var menuRequests by mutableStateOf(0)
+        private set
+
+    fun requestMenu(): Boolean {
+        if (!GuideMenu.accepts(connected, activeSource)) return false
+        menuRequests += 1
+        return true
+    }
 
     open fun closeGuide() {
         tracker?.clear()

@@ -78,7 +78,7 @@ internal class RailEvidence {
             target = "GUIDE 대상 없음"
             return
         }
-        val idx = item.str("idx")?.toIntOrNull()
+        val idx = item.targetIndex()
         val control = RailControl.entries.firstOrNull { it.idx == idx }
         val text = item.str("text")
         val label = when {

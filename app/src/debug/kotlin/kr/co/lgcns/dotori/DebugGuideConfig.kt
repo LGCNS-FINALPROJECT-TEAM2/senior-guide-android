@@ -26,8 +26,20 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun connection() = current
 
     private val handler = Handler(Looper.getMainLooper())
+    private val timer = RetryTimer { ms, callback ->
+        val task = Runnable { callback() }
+        handler.postDelayed(task, ms)
+        Cancelable { handler.removeCallbacks(task) }
+    }
+    private val speech = DebugGuideSpeech(this, handler)
     private var session: GuideSession? = null
-    private var awaitingHome = false
+    private val launchCheck = Runnable { firstHome.checkCurrent() }
+    private val firstHome: FirstHomeRequest = FirstHomeRequest(::readCurrentHome, ::railEnvironment, timer) { frame, env ->
+        val sent = session?.guideNext(frame, env) == true
+        if (sent) openRail = false
+        message = if (sent) "첫 화면 응답 대기 중" else "화면 정보 확인 실패"
+        sent
+    }
     private var message by mutableStateOf("")
     private var options by mutableStateOf(emptyList<String>())
     private var accepting by mutableStateOf(true)
@@ -37,7 +49,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     fun bindBooking(
         guide: ContinuousGuide, read: () -> BookingScreen?, emit: (ConfirmCommand) -> Unit,
     ): BookingFlow? {
-        if (activeSource == null || awaitingHome || connection() == null) return null
+        if (activeSource == null || firstHome.isActive || connection() == null) return null
         return session?.bindBooking(guide, read, emit)
     }
 
@@ -53,14 +65,10 @@ internal class DebugGuideConfig : DotoriApplication() {
         }
         session = GuideSession(
             requireNotNull(connection()), httpSender { handler.post(it) },
-            RetryTimer { ms, callback ->
-                val task = Runnable { callback() }
-                handler.postDelayed(task, ms)
-                Cancelable { handler.removeCallbacks(task) }
-            },
+            timer,
             ::receive,
             failed = { error ->
-                awaitingHome = false
+                resetHome()
                 message = when {
                     error?.serverBusy == true ->
                         "서버가 바쁩니다. ${error.retryAfterSeconds ?: 10}초 뒤 다시 시도해 주세요."
@@ -90,10 +98,27 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     private fun receive(action: GuideAction, frame: RailFrame?) {
-        awaitingHome = false
+        resetHome()
+        if (action is GuideAction.Notify) {
+            openRail = false
+            val owner = session ?: return
+            message = action.messages.joinToString("\n")
+            speech.read(message) {
+                if (owner !== session || activeSource == null) return@read
+                // Never launch the app again or send the frame from before the user's answer.
+                firstHome.start()
+            }
+            return
+        }
         if (GuideResponseInterpreter.consentRevoked(action)) {
             closeGuide()
             android.widget.Toast.makeText(this, "외부 AI 동의가 철회되어 안내를 종료했습니다.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (action is GuideAction.OpenApp && action.packageName == PrivacyGuard.RAIL) {
+            openRail = true
+            message = "코레일톡을 열어 첫 화면을 확인하세요."
+            firstHome.start()
             return
         }
         message = when {
@@ -101,10 +126,6 @@ internal class DebugGuideConfig : DotoriApplication() {
                 options = action.ask.options
                 accepting = true
                 action.ask.text
-            }
-            action is GuideAction.OpenApp && action.packageName == PrivacyGuard.RAIL -> {
-                openRail = true
-                "코레일톡을 열어 첫 화면을 확인하세요."
             }
             action is GuideAction.Highlight && action.tapPolicy == TapPolicy.GUIDE && frame != null -> {
                 val service = guideService ?: return
@@ -123,18 +144,26 @@ internal class DebugGuideConfig : DotoriApplication() {
         }
     }
 
+    private fun resetHome() {
+        handler.removeCallbacks(launchCheck)
+        firstHome.reset()
+    }
+
+    override fun samePendingHome(window: Int) = firstHome.unchanged(window)
+
     override fun onScreenInvalidated() {
+        firstHome.invalidate()
         session?.screenChanged()
     }
 
-    override fun onHomeReady(frame: RailFrame) {
-        if (!awaitingHome) return
-        val service = guideService ?: return
-        val info = installed(PrivacyGuard.RAIL) ?: return
+    override fun onHomeReady(frame: RailFrame) = firstHome.ready(frame)
+
+    private fun railEnvironment(): RailEnvironment? {
+        val service = guideService ?: return null
+        val info = installed(PrivacyGuard.RAIL) ?: return null
         val bounds = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
-        val env = RailEnvironment(info.versionName.orEmpty(), info.longVersionCode,
+        return RailEnvironment(info.versionName.orEmpty(), info.longVersionCode,
             service.resources.configuration.fontScale, bounds.width(), bounds.height())
-        message = if (session?.guideNext(frame, env) == true) "첫 화면 응답 대기 중" else "화면 정보 확인 실패"
     }
 
     @Composable
@@ -146,19 +175,22 @@ internal class DebugGuideConfig : DotoriApplication() {
             send = { base, token, text, type ->
                 if (session != null || begin(base, token)) submitGoal(text, type)
             },
-            launch = {
+            launch = launch@{
+                if (!openRail || firstHome.checkCurrent()) return@launch
                 val intent = packageManager.getLaunchIntentForPackage(PrivacyGuard.RAIL)
                 if (intent == null) message = "코레일톡 설치 상태를 확인하세요."
                 else {
                     openRail = false
-                    awaitingHome = true
                     startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    // Some launches bring an existing task forward without a new window event.
+                    handler.postDelayed(launchCheck, 300L)
                 }
             })
     }
 
     override fun closeGuide() {
-        awaitingHome = false
+        speech.cancel()
+        resetHome()
         canRetry = false
         session?.guideEnd()
         session = null

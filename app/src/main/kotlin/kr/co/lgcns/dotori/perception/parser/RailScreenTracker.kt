@@ -91,6 +91,8 @@ internal class RailScreenTracker(
 
     fun readHome(): RailFrame? {
         refresh()
+        // A direct first read may precede the first window event.
+        current?.let { railWindow = it.window }
         return current
     }
 
