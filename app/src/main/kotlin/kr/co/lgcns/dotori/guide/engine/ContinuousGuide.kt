@@ -16,6 +16,7 @@ import kr.co.lgcns.dotori.data.route.UiText
 import kr.co.lgcns.dotori.data.route.string
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.UUID
 
 /**
  * 연속 안내가 다음에 할 일. 새 명령이 나오면 앞 명령의 테두리 · 말풍선 · 음성은 버린다.
@@ -58,6 +59,7 @@ internal sealed interface GuideTurn {
  */
 internal class ContinuousGuide(
     private val today: () -> LocalDate = { LocalDate.now() },
+    newRequestId: () -> String = { UUID.randomUUID().toString() },
     private val loadMap: () -> Connectome?,
 ) {
 
@@ -67,6 +69,13 @@ internal class ContinuousGuide(
     private var tappedHome: HomeField? = null
     private var shown = false
     private var last: Any? = null
+    private val scroll = ServerScroll(newRequestId)
+
+    /** 스크롤 지시를 받았을 때의 화면. */
+    private var scrollScreen: String? = null
+
+    /** 스크롤 뒤 `next`를 이미 만든 새 화면. 같은 화면의 [GuideTurn.AskServer]를 한 번 뺀다. */
+    private var scrolledTo: String? = null
 
     /** 지금 화면에 앞 화면에서 커넥톰의 길로 이어서 왔는지. */
     private var followed = false
@@ -112,7 +121,37 @@ internal class ContinuousGuide(
         month = null
         onCurrent = false
         homeValues = emptyMap()
+        scroll.clear()
+        scrollScreen = null
+        scrolledTo = null
     }
+
+    /**
+     * 서버가 화면을 넘기라고 했다(GuideAction.Scroll). 번호는 그 응답의 것이다. true일 때만 넘긴다.
+     * false면 이미 받은 지시거나, 목록 끝이라고 알린 화면이거나, 안내 중이 아니다.
+     */
+    fun onScrollOrder(snapshotId: String, requestId: String): Boolean {
+        if (!isGuiding || !scroll.order(snapshotId, requestId)) return false
+        scrollScreen = current
+        return true
+    }
+
+    /**
+     * 넘긴 결과. [orderedSnapshotId]는 지시받은 화면 번호다. 돌려준 요청을 한 번 보낸다. null이면 보내지 않는다.
+     * 앱 자체 스크롤은 지시가 없으므로 늘 null이다.
+     */
+    fun onScrolled(orderedSnapshotId: String, result: ScrollResult): ScrollRequest? {
+        if (!isGuiding) return null
+        val request = scroll.result(orderedSnapshotId, result) ?: return null
+        if (request.snapshotId == orderedSnapshotId) return request
+        // 새 화면을 먼저 읽어 이미 서버에 묻기로 했으면 같은 화면을 두 번 묻지 않는다.
+        if ((last as? GuideTurn.AskServer)?.snapshotId == request.snapshotId) return null
+        scrolledTo = request.snapshotId
+        return request
+    }
+
+    /** 넘기는 중에 사용자가 멈췄다. 안내는 이어지지만 이 스크롤의 결과로는 보내지 않는다. */
+    fun cancelScroll() = scroll.cancel()
 
     /** 사용자가 누른 버튼. 출발역 · 도착역 구분과 날짜를 골랐는지 볼 때만 쓴다. 다음 화면은 [onScreen]으로 받는다. */
     fun onTap(button: UiText) {
@@ -153,6 +192,8 @@ internal class ContinuousGuide(
     fun onScreen(snapshotId: String, elements: List<UiText>, login: LoginFacts = LoginFacts.UNKNOWN): GuideTurn? {
         if (!isGuiding) return null
         val turn = decide(snapshotId, elements, login)
+        // 넘기는 사이 다른 화면 · 로그인 · 결제로 갔다. 앞 화면의 스크롤 결과는 쓰지 않는다.
+        if (scroll.isWaiting && (current != scrollScreen || turn is GuideTurn.Wait || turn == GuideTurn.WaitLogin)) scroll.cancel()
         // 말이나 첫 단계 표시만 다른 것은 같은 명령이다. 화면을 떠났다 오면 사이에 다른 명령이 있어 다시 낸다.
         val key: Any = when (turn) {
             // 달을 넘기면 화면이 바뀐 것이다. 더 넘겨야 하면 같은 길이라도 다시 낸다.
@@ -162,6 +203,10 @@ internal class ContinuousGuide(
         }
         if (key == last) return null
         last = key
+        if (turn is GuideTurn.AskServer && turn.snapshotId == scrolledTo) {
+            scrolledTo = null
+            return null
+        }
         when (turn) {
             is GuideTurn.Show, is GuideTurn.Confirm -> shown = true
             GuideTurn.ReadAgain -> session = session?.copy(homeReread = true)
