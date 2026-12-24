@@ -23,6 +23,8 @@ internal open class DotoriApplication : Application() {
     var activeSource by mutableStateOf<GuideSource?>(null)
         private set
     private var complete: (() -> Unit)? = null
+    // Identity changes even when a new request uses the same entry point.
+    val guideIdentity: Any? get() = complete.takeIf { connected && activeSource != null }
 
     private var tracker: RailScreenTracker? = null
     var railScreen by mutableStateOf(RailScreen.NONE)
