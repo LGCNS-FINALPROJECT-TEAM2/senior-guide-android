@@ -74,6 +74,9 @@ internal class ContinuousGuide(
     /** 지금 달력 머리의 연 · 월. 달력이 아니거나 못 읽으면 null이다. */
     private var month: YearMonth? = null
 
+    /** 방금 읽은 화면이 [current]인지. 모르는 화면 · 로딩 · 민감 화면이 떠 있으면 false이고, 그때 누른 것은 [current]에서 누른 것이 아니다. */
+    private var onCurrent = false
+
     val isGuiding: Boolean get() = session != null
 
     /** 전체 단계를 모르거나 안내 중이 아니면 null이다. null이면 바를 숨긴다. */
@@ -100,13 +103,14 @@ internal class ContinuousGuide(
         last = null
         followed = false
         month = null
+        onCurrent = false
     }
 
     /** 사용자가 누른 버튼. 출발역 · 도착역 구분과 날짜를 골랐는지 볼 때만 쓴다. 다음 화면은 [onScreen]으로 받는다. */
     fun onTap(button: UiText) {
         val session = session ?: return
         val map = map ?: return
-        val screen = current ?: return
+        val screen = current?.takeIf { onCurrent } ?: return
         val edges = map.usableEdges(screen, session.feature)
         if (map.packageName == KorailHome.PACKAGE && screen == homeOf(map, session)) {
             tappedHome = KorailHome.fieldEdges(edges).entries.singleOrNull { (field, edge) ->
@@ -128,7 +132,7 @@ internal class ContinuousGuide(
      * 무엇을 눌렀는지만으로는 알 수 없어(순방향 · 다음 호차 등) 화면을 읽는 쪽이 「예매」가 켜졌는지 등으로 정해 알린다.
      */
     fun onPicked(done: Boolean = true) {
-        if (current == null) return
+        if (current == null || !onCurrent) return
         session = session?.copy(pickDone = done)
     }
 
@@ -159,15 +163,20 @@ internal class ContinuousGuide(
 
     private fun decide(snapshotId: String, elements: List<UiText>, login: LoginFacts): GuideTurn {
         val feature = requireNotNull(session).feature
+        onCurrent = false
         if (SensitiveScreen.isSensitive(elements)) {
             // 결제 화면에 비밀번호 칸이 있으면 여기서 걸린다. 결제를 거쳤다는 것만 기억하고 보내지 않는다.
             map?.let { m ->
                 val found = ScreenMatcher.identify(m, elements) as? ScreenMatch.Found
                 if (found != null && m.screen(found.key)?.sensitiveKind != null) enter(m, found.key, elements)
             }
+            if (!onCurrent) forgetPick()
             return GuideTurn.Wait(ConnectomeStep.Wait(null, null, null, false, ConnectomeStep.WaitReason.SENSITIVE))
         }
-        if (LoginGate.mustWait(login)) return GuideTurn.WaitLogin
+        if (LoginGate.mustWait(login)) {
+            forgetPick()
+            return GuideTurn.WaitLogin
+        }
         val map = map ?: return GuideTurn.AskServer(snapshotId, null)
         val screen = when (val match = ScreenMatcher.identify(map, elements)) {
             is ScreenMatch.Found -> match.key
@@ -176,7 +185,11 @@ internal class ContinuousGuide(
                 current = null
                 return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.AMBIGUOUS)
             }
-            ScreenMatch.None -> return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.UNREGISTERED)
+            ScreenMatch.None -> {
+                // 결제 중 카드사 화면일 수 있어 지금 위치는 남기고, 고른 상태만 지운다.
+                forgetPick()
+                return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.UNREGISTERED)
+            }
         }
         // 로딩은 지나가는 화면이다. 지금 위치와 고른 상태를 바꾸지 않는다.
         if (!isLoading(map, feature, screen)) enter(map, screen, elements)
@@ -188,6 +201,11 @@ internal class ContinuousGuide(
                 if (followed) GuideTurn.Done(step.screen, progress?.copy(done = true)) else GuideTurn.Hold(step.screen, ConnectomeStep.Reason.NO_NEXT)
             is ConnectomeStep.Unresolved -> unresolved(snapshotId, step)
         }
+    }
+
+    /** 고르던 화면을 떠났다. 돌아왔을 때 선택이 남아 있는지 알 수 없어 다시 고르게 한다. 로딩은 떠난 것으로 보지 않는다. */
+    private fun forgetPick() {
+        session = session?.copy(pickDone = false)
     }
 
     /**
@@ -223,6 +241,7 @@ internal class ContinuousGuide(
             map.usableEdges(screen, feature).let { edges -> edges.isNotEmpty() && edges.all { it.action == "WAIT" } }
 
     private fun enter(map: Connectome, screen: String, elements: List<UiText>) {
+        onCurrent = true
         var next = requireNotNull(session)
         val home = homeOf(map, next)
         if (screen != current) {

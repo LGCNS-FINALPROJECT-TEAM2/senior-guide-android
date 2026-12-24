@@ -3,7 +3,7 @@ package kr.co.lgcns.dotori.data.route
 /**
  * 코레일톡 홈의 칸. 순서가 정해져 있다(석주님 12/22 홈 칸 표).
  * [label]은 커넥톰 길의 selector.text_has와 같다. 길 번호로 찾지 않고 이 글자로 찾는다.
- * [slot]이 있는 칸(도착역 · 가는날)만 목표와 비교한다. 나머지는 사용자가 직접 고른다.
+ * [slot]이 있는 칸(도착역 · 가는날)은 늘 목표와 비교한다. 출발역은 사용자가 말했을 때만 비교한다. 나머지는 사용자가 직접 고른다.
  */
 internal enum class HomeField(val label: String, val slot: String?, val sayKey: String?) {
     DEPARTURE("출발역", null, "home_departure"),
@@ -27,9 +27,9 @@ internal enum class HomeField(val label: String, val slot: String?, val sayKey: 
  * 코레일톡에만 쓰는 홈 규칙. 공통 엔진과 나눠 둔다.
  *
  * - 홈에 올 때마다 칸 값을 새로 읽는다(상태를 갖지 않는다).
- * - 도착역 → 가는날 순서로 목표와 비교하고, 이미 맞는 칸은 건너뛰어 처음 틀린 칸부터 짚는다.
+ * - (말한) 출발역 → 도착역 → 가는날 순서로 목표와 비교하고, 이미 맞는 칸은 건너뛰어 처음 틀린 칸부터 짚는다.
  * - 못 읽으면 한 번 더 읽고, 그래도 모르면 서버나 사용자에게 넘긴다. 그 전에는 열차 조회를 짚지 않는다.
- * - 둘 다 맞으면 열차 조회를 짚고, 말하지 않은 출발역 · 인원 · 좌석을 한 번 읽어 드린다. 못 읽은 값은 건너뛴다.
+ * - 다 맞으면 열차 조회를 짚고, 말하지 않은 출발역 · 인원 · 좌석을 한 번 읽어 드린다. 못 읽은 값은 건너뛴다.
  * - 역 고르기 화면은 출발역과 도착역이 같이 쓰므로 세션의 [GuideSession.homeItem]으로 나눈다.
  * - 가는날과 달력은 [KorailDate]로 연 · 월 · 일을 비교한다.
  */
@@ -105,7 +105,10 @@ internal object KorailHome {
         val values = read(fields, elements)
         val unread = if (session.homeReread) ConnectomeStep.Reason.ASK_HOME else ConnectomeStep.Reason.REREAD_HOME
         for (field in HomeField.entries) {
-            val slot = field.slot ?: continue
+            // 출발역을 말하지 않았으면 비교하지 않고 조회 전에 읽어만 드린다.
+            val slot = field.slot
+                ?: field.spokenSlot.takeIf { field == HomeField.DEPARTURE && !session.slots[it].isNullOrBlank() }
+                ?: continue
             val goal = session.slots[slot] ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NEED_SLOT)
             // 비교할 칸을 짚을 길이 없으면 값과 상관없이 넘어가지 않는다.
             val edge = fields[field] ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NO_EDGE)
