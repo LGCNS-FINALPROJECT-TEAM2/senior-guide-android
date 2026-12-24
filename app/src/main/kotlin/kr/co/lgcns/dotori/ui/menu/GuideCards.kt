@@ -5,10 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,6 +30,8 @@ import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.menu.GuideCard
 import kr.co.lgcns.dotori.guide.menu.GuideChoice
 import kr.co.lgcns.dotori.guide.menu.GuideLine
+import kr.co.lgcns.dotori.ui.component.Choice
+import kr.co.lgcns.dotori.ui.component.ChoiceButtons
 import kr.co.lgcns.dotori.ui.component.DotoriCard
 import kr.co.lgcns.dotori.ui.component.SingleFire
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
@@ -93,24 +96,25 @@ fun GuideCardView(
         else -> null
     }
     DotoriCard(title = heading, body = body, modifier = modifier, maxHeight = startCardMaxHeight()) {
-        val choices = card.choices
-        val big = choices.filter { it != GuideChoice.END && it != GuideChoice.CLOSE || card.usesBigEnd }
-        val small = choices - big.toSet()
-        // 두 개씩 한 줄. 306은 윗줄 「다시 듣기」 · 「수정하기」, 둘째 줄 「모르겠어요」 하나(확정본 306).
-        big.chunked(2).forEach { line ->
-            Row(horizontalArrangement = Arrangement.spacedBy(DotoriTokens.BUTTON_GAP_DP.dp)) {
-                line.forEach { choice ->
-                    val primary = choice == card.primaryChoice
-                    val label = choiceLabel(choice, card)
-                    val sized = Modifier.weight(1f).heightIn(min = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp)
-                    if (primary) {
-                        Button(onClick = { choose(choice) }, modifier = sized, shape = shape) { Label(label) }
-                    } else {
-                        OutlinedButton(onClick = { choose(choice) }, modifier = sized, shape = shape) { Label(label) }
-                    }
-                }
-            }
+        // 두 버튼 줄은 공통 ChoiceButtons를 쓴다. 긴 글은 앱이 단어 사이에서 두 줄로 나누고, 안 되면 위아래로 놓는다
+        // (미리보기 200%에서 「다 썼 / 어요」처럼 글자 단위로 끊기던 것, 12/24).
+        val (secondary, primary) = card.pair
+        ChoiceButtons(
+            secondaryLabel = choiceLabel(secondary, card),
+            primaryLabel = choiceLabel(primary, card),
+            onChoice = { choose(if (it == Choice.Primary) primary else secondary) },
+            resetKey = resetKey,
+            emphasizePrimary = card != GuideCard.MENU,
+        )
+        if (card == GuideCard.MENU) {
+            OutlinedButton(
+                onClick = { choose(GuideChoice.DONT_KNOW) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp),
+                shape = shape,
+            ) { Label(choiceLabel(GuideChoice.DONT_KNOW, card)) }
         }
+        val big = if (card == GuideCard.MENU) setOf(secondary, primary, GuideChoice.DONT_KNOW) else setOf(secondary, primary)
+        val small = card.choices.filter { it !in big }
         if (small.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(DotoriTokens.BUTTON_GAP_DP.dp)) {
                 small.forEach { choice ->
@@ -124,17 +128,17 @@ fun GuideCardView(
     }
 }
 
-/** 315 대기 · 503 · 310 두 번째는 모든 버튼을 큰 버튼으로, 306은 「끝내기」 · 「닫기」를 맨 아래 글자 버튼으로 둔다. */
-private val GuideCard.usesBigEnd: Boolean
-    get() = this == GuideCard.WAITING || this == GuideCard.OFF_TRACK || this == GuideCard.ENDED
-
-private val GuideCard.primaryChoice: GuideChoice?
+/**
+ * 큰 버튼 두 개(왼쪽 보조, 오른쪽 주요). 나머지는 맨 아래 글자 버튼이다.
+ * 306은 윗줄 「다시 듣기」 · 「수정하기」(같은 무게), 둘째 줄 「모르겠어요」, 맨 아래 「끝내기」 · 「닫기」(확정본 306).
+ */
+private val GuideCard.pair: Pair<GuideChoice, GuideChoice>
     get() = when (this) {
-        GuideCard.MENU -> null
-        GuideCard.MENU_WRITING -> GuideChoice.DONE_WRITING
-        GuideCard.WAITING -> GuideChoice.DONE
-        GuideCard.OFF_TRACK -> GuideChoice.CONTINUE
-        GuideCard.ENDED -> GuideChoice.RESUME
+        GuideCard.MENU -> GuideChoice.REPLAY to GuideChoice.EDIT
+        GuideCard.MENU_WRITING -> GuideChoice.DONT_KNOW to GuideChoice.DONE_WRITING
+        GuideCard.WAITING -> GuideChoice.END to GuideChoice.DONE
+        GuideCard.OFF_TRACK -> GuideChoice.END to GuideChoice.CONTINUE
+        GuideCard.ENDED -> GuideChoice.CLOSE to GuideChoice.RESUME
     }
 
 private val shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp)
@@ -151,16 +155,25 @@ private fun Label(text: String) {
 /** 카드 없이 보이는 한 줄(310 처음, 보호 화면 직접 처리 안내). TalkBack도 읽는다. */
 @Composable
 fun GuideNotice(line: GuideLine, modifier: Modifier = Modifier) {
-    Text(
-        text = guideLineText(line),
-        modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-        color = MaterialTheme.colorScheme.onSurface,
-        style = TextStyle(
-            fontSize = DotoriTokens.BODY_SP.sp,
-            lineHeight = DotoriTokens.BODY_LINE_SP.sp,
-            lineBreak = LineBreak.Paragraph,
-        ),
-    )
+    // 다른 앱 화면 위에 뜨므로 카드와 같은 바탕을 깐다(바탕 없이 글자만 두면 앱 화면 색에 따라 안 보인다).
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(DotoriTokens.CARD_CORNER_DP.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 4.dp,
+    ) {
+        Text(
+            text = guideLineText(line),
+            modifier = Modifier.padding(DotoriTokens.CARD_PADDING_DP.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.onSurface,
+            // 어절 단위 줄바꿈(Android 13 이상). 「기 / 다리고」처럼 단어 가운데에서 끊지 않게.
+            style = TextStyle(
+                fontSize = DotoriTokens.BODY_SP.sp,
+                lineHeight = DotoriTokens.BODY_LINE_SP.sp,
+                lineBreak = LineBreak.Heading,
+            ),
+        )
+    }
 }
 
 @Preview(name = "306 기본", widthDp = 360, heightDp = 780)
