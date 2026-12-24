@@ -83,7 +83,11 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         val window = shade.takeWindow(guide, app.railScreen, unlocked) {
             active?.takeIf { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }?.id
         } ?: return@Runnable
-        if (reader.currentWindow() == window) app.screenChanged(PrivacyGuard.RAIL, window)?.invoke()
+        if (reader.currentWindow() != window) return@Runnable
+        app.screenChanged(PrivacyGuard.RAIL, window)?.invoke()
+        if (guide === app.guideIdentity && window == app.trackedRailWindow) {
+            shade.afterRead(guide, window, app.railScreen)
+        }
     }
 
     private fun activeWindow() = try {

@@ -8,12 +8,14 @@ internal class ShadeRefresh {
     private var home: Int? = null
     private var expanded = false
     private var returning = false
+    private var waitingForChange = false
 
     fun clear() {
         owner = null
         home = null
         expanded = false
         returning = false
+        waitingForChange = false
     }
 
     fun systemUi(guide: Any?, homeWindow: Int?, activePanel: Boolean) {
@@ -29,7 +31,20 @@ internal class ShadeRefresh {
         if (owner != null && activePanel) {
             expanded = true
             returning = false
+            waitingForChange = false
+        } else if (waitingForChange) {
+            waitingForChange = false
+            returning = true
         }
+    }
+
+    // A non-focusable volume window can still cover the home when the first timer fires.
+    // Keep no frame and post no timer. Only a later window event can trigger a fresh check.
+    fun afterRead(guide: Any?, window: Int, screen: RailScreen) {
+        if (guide == null || screen != RailScreen.NONE) return
+        owner = guide
+        home = window
+        waitingForChange = true
     }
 
     fun windowChanged(

@@ -175,4 +175,49 @@ class ShadeRefreshTest {
         shade.windowChanged(guide, null, 9, boundsChanged = true)
         assertFalse(shade.pending(guide))
     }
+
+    @Test fun volumeWindowOutlastsFirstTimerThenRemovalRestoresFreshHome() {
+        var state = none
+        var reads = 0
+        val tracker = RailScreenTracker({ true }, {
+            if (++reads == 2) null else PositionSamples.screen
+        }) { state = it }
+        val id = checkNotNull(tracker.readHome()).window
+        shade.systemUi(guide, id, false)
+        tracker.changed("com.android.systemui")
+        fun settle() {
+            val window = checkNotNull(shade.takeWindow(guide, state, true) { id })
+            checkNotNull(tracker.changed(PrivacyGuard.RAIL, window)).invoke()
+            shade.afterRead(guide, window, state)
+        }
+        settle()
+        assertEquals(none, state)
+        assertFalse(shade.pending(guide))
+        assertEquals(2, reads)
+        shade.windowChanged(guide, null, id + 1, removed = true)
+        settle()
+        assertEquals(RailScreen.HOME, state)
+        assertEquals(3, reads)
+        assertFalse(shade.pending(guide))
+    }
+
+    @Test fun earlyEmptyReadDoesNotSurviveSessionOrHomeRemoval() {
+        shade.afterRead(guide, 7, none)
+        shade.windowChanged(Any(), null, 9, removed = true)
+        assertFalse(shade.pending(guide))
+        shade.afterRead(guide, 7, none)
+        shade.windowChanged(guide, null, 7, removed = true)
+        shade.windowChanged(guide, null, 9, removed = true)
+        assertFalse(shade.pending(guide))
+    }
+
+    @Test fun laterSystemUiEventCanRetryButLockAndAppSwitchStillBlock() {
+        for (unlocked in listOf(false, true)) {
+            shade.afterRead(guide, 7, none)
+            shade.systemUi(guide, null, false)
+            assertTrue(shade.pending(guide))
+            assertNull(shade.takeWindow(guide, none, unlocked) { 8 })
+            assertFalse(shade.pending(guide))
+        }
+    }
 }
