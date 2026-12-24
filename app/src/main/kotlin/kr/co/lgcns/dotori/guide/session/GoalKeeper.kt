@@ -90,6 +90,9 @@ class GoalKeeper {
     var goal: GuideGoal? = null
         private set
 
+    /** 안내 중인 목표. 안내 중 고친 값을 「아니요」로 물리면 서버가 이 목표를 돌려보낸다(C1 0.18.0) */
+    private var running: GuideGoal? = null
+
     private val history = mutableListOf<GoalJudgement>()
 
     /** 받은 응답마다 한 줄씩 쌓인 상태 기록 */
@@ -143,8 +146,12 @@ class GoalKeeper {
         // 여러 조건이 함께 바뀌었다는 이유만으로 막지 않는다(#38 리뷰 ③).
         val verdict = when {
             after == null -> GoalVerdict.UNVERIFIED
-            // 안내 밖 말 알림은 목표를 바꾸지 않는다. 다른 목표가 섞여 와도 이전 목표를 둔다.
-            isNotice && now != before -> GoalVerdict.BROKEN
+            // 안내를 이어 가라는 응답은 새 목표를 만들지 않는다. 지금 목표이거나 안내하던 목표로 돌아갈 때만 받는다.
+            isNotice -> when (after) {
+                goal -> GoalVerdict.KEPT
+                running -> GoalVerdict.CHANGED
+                else -> GoalVerdict.BROKEN
+            }
             lost.isNotEmpty() -> GoalVerdict.BROKEN
             changed.any { !allowed(asked, it) } -> GoalVerdict.BROKEN
             appMismatch -> GoalVerdict.BROKEN
@@ -155,7 +162,10 @@ class GoalKeeper {
         session = r.sessionId
         handled += r.utteranceId
         if (verdict == GoalVerdict.KEPT || verdict == GoalVerdict.CHANGED) goal = after
-        if (!isNotice) pending = (action as? GuideAction.Ask)?.let { kindOf(it.ask, goal) }
+        // 알림이 없는 GUIDE는 안내 중 수정에 「네」 · 「아니요」로 답한 결과다. 그때부터 그 목표로 안내한다.
+        val accepted = verdict == GoalVerdict.KEPT || verdict == GoalVerdict.CHANGED
+        if (accepted && (action is GuideAction.OpenApp || isNotice && r.notices.isEmpty())) running = goal
+        if (!keepsQuestion(r, action, verdict)) pending = (action as? GuideAction.Ask)?.let { kindOf(it.ask, goal) }
 
         return GoalJudgement(
             utteranceId = r.utteranceId,
@@ -171,6 +181,10 @@ class GoalKeeper {
             appMismatch = appMismatch,
         )
     }
+
+    /** 안내 밖 말 알림은 기다리던 질문을 그대로 둔다. 목표가 되돌아갔으면 그 질문은 끝난 것이다. */
+    internal fun keepsQuestion(r: C1IntentResponse, action: GuideAction, verdict: GoalVerdict) =
+        action is GuideAction.Notify && r.notices.isNotEmpty() && verdict != GoalVerdict.CHANGED
 
     /** 질문 종류마다 바뀌어도 되는 값. 비어 있던 값을 채우는 것은 언제나 된다. */
     private fun allowed(asked: AskKind?, key: String): Boolean = when (asked) {

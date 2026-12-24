@@ -2,7 +2,7 @@
 
 되묻기에 답하거나 조건을 고친 뒤에도 같은 세션에서 기존 목표와 고치지 않은 조건이 유지되는지 판정합니다. 앱은 목표를 새로 만들지 않고 서버 intent 응답의 `goal`만 비교합니다. 기준 계약은 C1 0.11.0입니다.
 
-코드: `guide/session/GoalKeeper.kt` · `guide/state/GoalConversation.kt` · 시험: `GoalKeeperTest` 18개 · `GoalConversationTest` 16개 · `GoalReplayTest` 9개
+코드: `guide/session/GoalKeeper.kt` · `guide/state/GoalConversation.kt` · 시험: `GoalKeeperTest` 18개 · `GoalConversationTest` 17개 · `GoalReplayTest` 9개
 
 ## 판정 방법
 
@@ -47,7 +47,9 @@ CHANGED는 값이 바뀌었다는 뜻이고, 사용자 요청과 일치하는지
 
 취소(DONE + USER_CANCELLED)와 중단(STOP + USER_DECLINED)은 goal이 없어도 세션 · 중복 · 유효성 검사를 통과하면 원래 동작과 사유를 PassOn으로 다음 처리기에 넘깁니다. 취소는 종료, 확인 거절은 세션을 두고 진행만 멈춥니다.
 
-안내 밖 말 알림(GUIDE + notices)도 PassOn으로 넘깁니다. 목표는 늘 그대로 둡니다. 알림에 다른 목표가 섞여 오면 BROKEN으로 기록하고 알림만 넘깁니다. 기다리던 질문이 있으면 그대로 두고 다시 답할 수 있게 합니다.
+안내 밖 말 알림(GUIDE + notices)도 PassOn으로 넘깁니다. 지금 목표와 같으면 그대로 두고, 다른 목표가 섞여 오면 BROKEN으로 기록하고 알림만 넘깁니다. 기다리던 질문이 있으면 그대로 두고 다시 답할 수 있게 합니다.
+
+안내 중에 고친 값을 「아니요」로 물리면 서버는 안내하던 목표를 GUIDE로 돌려보냅니다(C1 0.18.0). 이때만 안내하던 목표로 되돌리고 확인 질문을 닫습니다. 「네」 · 「아니요」 뒤의 GUIDE에는 notices가 없습니다. 이 모양은 #36의 응답 해석기가 받고, #38만으로는 REJECTED입니다.
 
 OPEN_APP의 `app.package`가 확인한 목표 앱(`goal.package`)과 다르면 BROKEN으로 막고 앱 열기를 보류합니다.
 
@@ -116,6 +118,7 @@ OPEN_APP의 `app.package`가 확인한 목표 앱(`goal.package`)과 다르면 B
 | 모르는 질문 유형 | 첫 응답(goal 없음 · 있음), 기존 목표가 있을 때 바뀐 goal과 함께 | Ignore(REJECTED). 질문 없음, 답 0건, 목표 그대로 |
 | 수정 뒤 알림 | 도착지를 부산으로 고치고 앱을 연 뒤 「글자 크게 해 줘」 → GUIDE + notices | PassOn(Notify). 부산 목표 유지, 같은 알림은 한 번만 |
 | 확인 중 알림 | 확인 질문에 「글자 크게 해 줘」 → GUIDE + notices → 네 | 알림을 넘기고 확인 질문을 그대로 둠. 「네」는 1건 |
+| 안내 중 수정 취소 | 부산으로 안내 중 → 대전으로 수정 → 확인에 「아니요」 → 부산 목표가 실린 GUIDE | 부산 목표로 되돌리고 확인 질문을 닫음 |
 | 앱 불일치 | 코레일톡 확인 뒤 OPEN_APP의 app.package가 다른 앱 | Hold(BROKEN). 앱 열기 보류 |
 
 늦게 도착한 응답(현재 기다리는 발화 번호와 다른 응답)은 호출부가 `receive()` 전에 버리는지 석주님이 서버 연결 때 확인합니다. 같은 발화 번호의 WAIT 재시도는 허용합니다.

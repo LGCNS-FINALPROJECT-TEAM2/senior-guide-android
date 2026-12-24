@@ -78,11 +78,11 @@ class GoalConversation {
         if (step is GoalStep.Question || step is GoalStep.Confirm) {
             if (step != shown) answeredKey = null
             shown = step
-        } else if (step is GoalStep.PassOn && step.action is GuideAction.Notify) {
+        } else if (step is GoalStep.PassOn && keeper.keepsQuestion(r, step.action, judgement.verdict)) {
             // 알림은 하던 것을 그대로 둔다. 기다리던 질문이 있으면 방금 한 말은 답이 아니었으므로 다시 답할 수 있다.
             answeredKey = null
         } else if (step is GoalStep.OpenApp || step is GoalStep.PassOn) {
-            // 앱을 열거나 취소 · 중단으로 넘긴 뒤에는 이전 질문에 답하지 않는다.
+            // 앱을 열거나 취소 · 중단 · 수정 결과로 넘긴 뒤에는 이전 질문에 답하지 않는다.
             shown = null
         }
         lines += GoalLogLine.Received(judgement, step)
@@ -113,7 +113,7 @@ class GoalConversation {
         // 세션 · 중복 · 유효성 검사를 통과한 취소(DONE)와 중단(STOP)은 goal이 없어도 목표 비교에 막히지 않는다.
         // 원래 동작과 사유를 그대로 다음 처리기로 넘긴다. 취소는 종료, 확인 거절은 세션을 두고 진행만 멈춘다.
         else -> when (val action = GuideResponseInterpreter.intent(r)) {
-            // 안내 밖 말 알림(GUIDE + notices)도 넘긴다. 목표는 GoalKeeper가 그대로 둔다.
+            // 안내를 이어 가라는 GUIDE도 넘긴다. 받을 목표인지는 GoalKeeper가 이미 정했다.
             is GuideAction.Done, is GuideAction.Stop, is GuideAction.Notify -> GoalStep.PassOn(action)
             else -> when (j.verdict) {
                 // 첫 응답에 goal이 없으면 비교할 목표도 없다. 질문은 그대로 보여 준다(07 빈 목표).

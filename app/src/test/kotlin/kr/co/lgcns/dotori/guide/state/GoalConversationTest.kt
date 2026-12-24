@@ -256,6 +256,29 @@ class GoalConversationTest {
     }
 
     @Test
+    fun decliningAnEditWhileGuidingRestoresTheRunningGoal() {
+        val chat = guidingToBusan()
+        val running = chat.goal
+        val add = railWith("대전").replace("\"passengers\":2", "\"passengers\":2,\"time\":\"15:00\"")
+        val edited = ""","ask":{"type":"CONFIRM","text":"맞으세요?","options":["YES","NO"]},"goal":$add"""
+        assertTrue(chat.receive(intent("utt-4", extra = edited)) is GoalStep.Confirm)
+        assertEquals("대전", value(chat, "slots.arrival"))
+
+        // 확인을 기다리는 중 온 알림은 고친 목표와 질문을 그대로 둔다.
+        chat.answer("글자 크게 해 줘")
+        notified(chat.receive(intent("utt-5", status = "GUIDE", extra = """$notices,"goal":$add""")))
+        assertEquals("대전", value(chat, "slots.arrival"))
+        assertTrue(chat.prompt is GoalStep.Confirm)
+
+        // 「아니요」 뒤 서버가 안내하던 목표를 돌려보내면 그 목표로 돌아가고 확인 질문을 닫는다.
+        chat.answer("아니요")
+        notified(chat.receive(intent("utt-6", status = "GUIDE", extra = """$notices,"goal":${railWith("부산")}""")))
+        assertEquals(running, chat.goal)
+        assertNull(chat.prompt)
+        assertNull(chat.answer("네"))
+    }
+
+    @Test
     fun noticeFromOtherSessionOrWithoutNoticesIsIgnored() {
         val chat = guidingToBusan()
         val other: C1IntentResponse = json.decodeFromString(
