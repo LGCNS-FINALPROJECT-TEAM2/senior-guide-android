@@ -24,10 +24,15 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun connection() = current
 
     private val handler = Handler(Looper.getMainLooper())
+    private val timer = RetryTimer { ms, callback ->
+        val task = Runnable { callback() }
+        handler.postDelayed(task, ms)
+        Cancelable { handler.removeCallbacks(task) }
+    }
     private val speech = DebugGuideSpeech(this, handler)
     private var session: GuideSession? = null
     private val launchCheck = Runnable { firstHome.checkCurrent() }
-    private val firstHome: FirstHomeRequest = FirstHomeRequest(::readCurrentHome, ::railEnvironment) { frame, env ->
+    private val firstHome: FirstHomeRequest = FirstHomeRequest(::readCurrentHome, ::railEnvironment, timer) { frame, env ->
         val sent = session?.guideNext(frame, env) == true
         if (sent) openRail = false
         message = if (sent) "첫 화면 응답 대기 중" else "화면 정보 확인 실패"
@@ -51,11 +56,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         }
         session = GuideSession(
             requireNotNull(connection()), httpSender { handler.post(it) },
-            RetryTimer { ms, callback ->
-                val task = Runnable { callback() }
-                handler.postDelayed(task, ms)
-                Cancelable { handler.removeCallbacks(task) }
-            },
+            timer,
             ::receive,
             failed = { error ->
                 resetHome()
@@ -166,9 +167,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                 if (session != null || begin(base, token)) submitGoal(text, type)
             },
             launch = launch@{
-                if (!openRail) return@launch
-                firstHome.checkCurrent()
-                if (!openRail) return@launch
+                if (!openRail || firstHome.checkCurrent()) return@launch
                 val intent = packageManager.getLaunchIntentForPackage(PrivacyGuard.RAIL)
                 if (intent == null) message = "코레일톡 설치 상태를 확인하세요."
                 else {
