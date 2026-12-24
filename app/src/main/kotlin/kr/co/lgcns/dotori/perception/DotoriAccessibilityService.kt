@@ -72,8 +72,16 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     private val afterShade = Runnable {
         val unlocked = getSystemService(PowerManager::class.java).isInteractive &&
             !getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        val window = shade.takeWindow(app.guideIdentity, app.railScreen, unlocked) {
-            activeWindow()?.takeIf { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }?.id
+        val guide = app.guideIdentity
+        if (!unlocked || !shade.pending(guide) || app.railScreen != RailScreen.NONE) {
+            shade.clear()
+            return@Runnable
+        }
+        val active = activeWindow()
+        // A volume panel may outlast the timer. Wait for its next event, without polling.
+        if (active?.type == AccessibilityWindowInfo.TYPE_SYSTEM) return@Runnable
+        val window = shade.takeWindow(guide, app.railScreen, unlocked) {
+            active?.takeIf { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }?.id
         } ?: return@Runnable
         if (reader.currentWindow() == window) app.screenChanged(PrivacyGuard.RAIL, window)?.invoke()
     }
@@ -88,10 +96,17 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         refresh.removeCallbacks(afterShade)
         val guide = app.guideIdentity
         val stateChange = event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val home = app.trackedRailWindow.takeIf { app.railScreen == RailScreen.HOME }
         when {
             event == null || unlock.awaiting(guide) -> shade.clear()
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && event.packageName == null -> {
+                val changes = event.windowChanges
+                shade.windowChanged(guide, home, event.windowId,
+                    added = changes and AccessibilityEvent.WINDOWS_CHANGE_ADDED != 0,
+                    boundsChanged = changes and AccessibilityEvent.WINDOWS_CHANGE_BOUNDS != 0,
+                    removed = changes and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0)
+            }
             event.packageName?.toString() == "com.android.systemui" -> {
-                val home = app.trackedRailWindow.takeIf { app.railScreen == RailScreen.HOME }
                 val panel = stateChange && activeWindow()?.let {
                     it.id == event.windowId && it.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
                         Rect().also(it::getBoundsInScreen).height() > resources.displayMetrics.heightPixels / 2

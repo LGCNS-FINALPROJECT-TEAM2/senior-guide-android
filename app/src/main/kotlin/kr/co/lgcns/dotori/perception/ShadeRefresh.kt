@@ -23,11 +23,26 @@ internal class ShadeRefresh {
             clear()
             owner = guide
             home = homeWindow
+            // A floating window may disappear without a rail state-change event.
+            returning = true
         }
         if (owner != null && activePanel) {
             expanded = true
             returning = false
         }
+    }
+
+    fun windowChanged(
+        guide: Any?, homeWindow: Int?, id: Int,
+        added: Boolean = false, boundsChanged: Boolean = false, removed: Boolean = false,
+    ) {
+        if (guide == null || owner !== guide) clear()
+        if (id < 0) return
+        if (id == (homeWindow ?: home)) {
+            if (removed) clear()
+            return
+        }
+        if (added || boundsChanged || removed) systemUi(guide, homeWindow, activePanel = false)
     }
 
     fun railResumed(guide: Any?, window: Int) {

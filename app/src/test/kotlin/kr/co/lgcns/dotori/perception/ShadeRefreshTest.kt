@@ -4,6 +4,8 @@ import kr.co.lgcns.dotori.perception.parser.RailScreen
 import kr.co.lgcns.dotori.perception.parser.RailScreenTracker
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.perception.resolver.PositionSamples
+import kr.co.lgcns.dotori.guide.response.C1Target
+import kr.co.lgcns.dotori.perception.bounds.Position
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -29,7 +31,7 @@ class ShadeRefreshTest {
         assertNull(shade.takeWindow(guide, none, true) { error("panel") })
     }
 
-    @Test fun collapsedBarOrUnknownHomeCannotArmRecovery() {
+    @Test fun ordinaryRailResumeAfterSmallWindowOrUnknownHomeNeedsNoFallback() {
         shade.systemUi(guide, 7, false)
         shade.railResumed(guide, 7)
         assertFalse(shade.pending(guide))
@@ -99,5 +101,78 @@ class ShadeRefreshTest {
         assertEquals(RailScreen.HOME, state)
         assertEquals(3, reads)
         assertNull(shade.takeWindow(guide, none, true) { error("duplicate") })
+    }
+
+    @Test fun systemUiThenRemovalRestoresOnlyTheHomeCandidates() = checkTransient(true)
+
+    @Test fun anonymousForeignBoundsAloneRestoresOnlyTheHomeCandidates() = checkTransient(false)
+
+    private fun checkTransient(systemUi: Boolean) {
+        var state = none
+        var reads = 0
+        var shows = 0
+        var hides = 0
+        val tracker = RailScreenTracker({ true }, { reads++; PositionSamples.screen }) { state = it }
+        val old = checkNotNull(tracker.readHome())
+        val id = old.window
+        val other = id + 1
+        val target = C1Target(3)
+        assertTrue(tracker.showHighlight(target, old, { shows++ }, { hides++ }) is Position.Highlight)
+        val before = reads
+        if (systemUi) {
+            shade.systemUi(guide, id, false)
+            assertNull(tracker.changed("com.android.systemui", other))
+            shade.windowChanged(guide, null, other, removed = true)
+            assertNull(tracker.windowChanged(other, false, true) { id })
+        } else {
+            shade.windowChanged(guide, id, other, boundsChanged = true)
+            assertNull(tracker.windowChanged(other, true, false) { id })
+        }
+        assertEquals(none, state)
+        assertEquals(1, hides)
+        assertEquals(before, reads)
+        val home = checkNotNull(shade.takeWindow(guide, state, true) { id })
+        checkNotNull(tracker.changed(PrivacyGuard.RAIL, home)).invoke()
+        assertEquals(RailScreen.HOME, state)
+        assertEquals(Position.Hold.STALE, tracker.resolve(target, old))
+        assertEquals(before + 1, reads)
+        assertEquals(1, shows)
+        assertNull(shade.takeWindow(guide, none, true) { error("duplicate") })
+    }
+
+    @Test fun repeatedAnonymousChangesDoNotReplaceHomeOrScheduleTwice() {
+        shade.windowChanged(guide, 7, 9, added = true)
+        repeat(5) { shade.windowChanged(guide, null, 9, boundsChanged = true) }
+        shade.windowChanged(guide, null, 9, removed = true)
+        assertEquals(7, shade.takeWindow(guide, none, true) { 7 })
+        assertFalse(shade.pending(guide))
+    }
+
+    @Test fun removedHomeCannotReturnEvenIfItsIdIsReused() {
+        shade.systemUi(guide, 7, false)
+        shade.windowChanged(guide, null, 7, removed = true)
+        shade.windowChanged(guide, null, 9, removed = true)
+        assertNull(shade.takeWindow(guide, none, true) { error("removed") })
+    }
+
+    @Test fun transientWindowCannotRestoreAfterGuideLockOrWindowChange() {
+        for (owner in listOf(null, Any())) {
+            shade.systemUi(guide, 7, false)
+            assertNull(shade.takeWindow(owner, none, true) { error("stale guide") })
+        }
+        shade.systemUi(guide, 7, false)
+        assertNull(shade.takeWindow(guide, none, false) { error("locked") })
+        shade.systemUi(guide, 7, false)
+        assertNull(shade.takeWindow(guide, none, true) { 8 })
+        shade.systemUi(guide, 7, false)
+        assertNull(shade.takeWindow(guide, RailScreen.STATION, true) { error("station") })
+    }
+
+    @Test fun foreignChangesDoNotBypassExpandedPanelOrCreateAnOwner() {
+        shade.windowChanged(guide, null, 9, removed = true)
+        assertFalse(shade.pending(guide))
+        open()
+        shade.windowChanged(guide, null, 9, boundsChanged = true)
+        assertFalse(shade.pending(guide))
     }
 }
