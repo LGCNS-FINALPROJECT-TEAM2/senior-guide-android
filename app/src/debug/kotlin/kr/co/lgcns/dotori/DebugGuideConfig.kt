@@ -157,6 +157,8 @@ internal class DebugGuideConfig : DotoriApplication() {
             service.resources.configuration.fontScale, bounds.width(), bounds.height())
     }
 
+    override val hasGuideInputPanel: Boolean get() = true
+
     @Composable
     override fun GuideControls() {
         GuidePanel(message, accepting, options, openRail, ::closeGuide,
