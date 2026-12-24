@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -25,7 +26,7 @@ import kr.co.lgcns.dotori.perception.privacy.SafeRailReader
 
 // SM-S948N reported another window change 1.37 s after the initial unlock burst.
 // Only the fallback waits for quiet. Normal rail events still refresh after 80 ms.
-private const val UNLOCK_SETTLE_MS = 1_800L
+private const val WINDOW_SETTLE_MS = 1_800L
 
 /** No screen reads outside an explicit guide session. */
 internal class DotoriAccessibilityService : AccessibilityService() {
@@ -56,7 +57,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     private fun scheduleUnlockCheck() {
         if (!unlock.awaiting(app.guideIdentity)) return
         refresh.removeCallbacks(afterUnlock)
-        refresh.postDelayed(afterUnlock, UNLOCK_SETTLE_MS)
+        refresh.postDelayed(afterUnlock, WINDOW_SETTLE_MS)
     }
 
     private val afterUnlock = Runnable {
@@ -67,6 +68,45 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         refresh.removeCallbacksAndMessages(eventToken)
         app.screenChanged(PrivacyGuard.RAIL, window)?.invoke()
     }
+    private val shade = ShadeRefresh()
+    private val afterShade = Runnable {
+        val unlocked = getSystemService(PowerManager::class.java).isInteractive &&
+            !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val window = shade.takeWindow(app.guideIdentity, app.railScreen, unlocked) {
+            activeWindow()?.takeIf { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }?.id
+        } ?: return@Runnable
+        if (reader.currentWindow() == window) app.screenChanged(PrivacyGuard.RAIL, window)?.invoke()
+    }
+
+    private fun activeWindow() = try {
+        windows.singleOrNull { it.isActive }
+    } catch (_: SecurityException) {
+        null
+    }
+
+    private fun trackShade(event: AccessibilityEvent?) {
+        refresh.removeCallbacks(afterShade)
+        val guide = app.guideIdentity
+        val stateChange = event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        when {
+            event == null || unlock.awaiting(guide) -> shade.clear()
+            event.packageName?.toString() == "com.android.systemui" -> {
+                val home = app.trackedRailWindow.takeIf { app.railScreen == RailScreen.HOME }
+                val panel = stateChange && activeWindow()?.let {
+                    it.id == event.windowId && it.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                        Rect().also(it::getBoundsInScreen).height() > resources.displayMetrics.heightPixels / 2
+                } == true
+                shade.systemUi(guide, home, panel)
+            }
+            stateChange && event.packageName?.toString() == PrivacyGuard.RAIL ->
+                shade.railResumed(guide, event.windowId)
+            stateChange && activeWindow()?.let {
+                it.id == event.windowId && it.type == AccessibilityWindowInfo.TYPE_APPLICATION
+            } == true -> shade.clear()
+        }
+        if (shade.pending(guide)) refresh.postDelayed(afterShade, WINDOW_SETTLE_MS)
+    }
+
     private val displayEvents = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -74,6 +114,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
                     refresh.removeCallbacksAndMessages(null)
                     overlays.clear()
                     statusBar.clear()
+                    shade.clear()
                     unlock.screenOff(app.guideIdentity)
                     app.screenChanged(null, -1)
                 }
@@ -98,6 +139,8 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (app.activeSource == null) {
+            shade.clear()
+            refresh.removeCallbacks(afterShade)
             overlays.clear()
             statusBar.clear()
             return
@@ -106,6 +149,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         if (statusBar.ignore(this, event, app.trackedRailWindow)) return
         // An overlay redraw must not cancel a pending read of the underlying screen.
         if (event != null && isGuideOverlayEvent(event)) return
+        trackShade(event)
         // Some phones only deliver system window events when the keyguard disappears.
         scheduleUnlockCheck()
         refresh.removeCallbacksAndMessages(eventToken)
@@ -156,6 +200,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
             listening = false
         }
         unlock.screenOff(null)
+        shade.clear()
         statusBar.clear()
         toriButton.hide()
         overlays.clear()
