@@ -25,6 +25,8 @@ internal data class RailTargets(
             return Position.Hold.AMBIGUOUS
         if (matches.any { it.child != null && (!it.child.valid || !it.bounds.contains(it.child)) })
             return Position.Hold.INVALID
+        if (matches.filter { it.visible }.mapNotNull { it.child }.distinct().size > 1)
+            return Position.Hold.AMBIGUOUS
         if (hits.any { it.control != control && it.visible && it.bounds.overlaps(first.bounds) })
             return Position.Hold.AMBIGUOUS
         return locate(first.bounds, matches.any { it.visible }, viewport, first.list, covers)
@@ -35,7 +37,7 @@ internal data class RailTargets(
 internal fun RailTargets.guidePosition(target: C1Target, expectedWindow: Int): Position {
     val control = RailControl.entries.singleOrNull { button ->
         button.idx == target.idx ||
-            (button.idx + 100 == target.idx && hits.any { it.control == button && it.child != null })
+            (button.idx + 100 == target.idx && hits.any { it.control == button && it.visible && it.child != null })
     } ?: return Position.Hold.MISSING
     if (!target.text.isNullOrBlank() && target.text != control.label) return Position.Hold.STALE
     return resolve(control, expectedWindow)
