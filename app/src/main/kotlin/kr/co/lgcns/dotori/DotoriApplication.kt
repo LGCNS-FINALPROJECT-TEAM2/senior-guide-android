@@ -16,6 +16,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kr.co.lgcns.dotori.data.remote.GuideTransport
+import kr.co.lgcns.dotori.guide.input.InputMode
+import kr.co.lgcns.dotori.guide.input.InputSession
 
 /** Process scope: a recreated Activity and the service share a single entry point. */
 internal open class DotoriApplication : Application() {
@@ -28,6 +30,8 @@ internal open class DotoriApplication : Application() {
     var activeSource by mutableStateOf<GuideSource?>(null)
         private set
     private var complete: (() -> Unit)? = null
+    // Identity changes even when a new request uses the same entry point.
+    val guideIdentity: Any? get() = complete.takeIf { connected && activeSource != null }
 
     private var tracker: RailScreenTracker? = null
     var railScreen by mutableStateOf(RailScreen.NONE)
@@ -101,11 +105,31 @@ internal open class DotoriApplication : Application() {
         return true
     }
 
+    /**
+     * 말하기 · 글자 입력으로 받은 목표 문장이 여기로 온다(3.2.1.2). 안내가 시작된 뒤 요청마다 한 번만 받는다.
+     * 서버 intent 전송은 아직 잇지 않았다(일반 앱에는 연결 설정 [connection]이 없다). 안내를 닫으면 문장을 지운다.
+     */
+    var goal by mutableStateOf<Goal?>(null)
+        private set
+
+    /** 202 · 203 입력 단계. Activity가 다시 만들어져도 남도록 여기에 둔다. */
+    val input = InputSession()
+
+    fun submitGoal(text: String, mode: InputMode): Boolean {
+        if (!connected || activeSource == null || goal != null) return false
+        goal = Goal(text, mode)
+        return true
+    }
+
     fun closeGuide() {
         tracker?.clear()
         tracker?.setGuideWaiting(false)
         complete?.invoke()
         complete = null
         activeSource = null
+        goal = null
+        input.clear()
     }
+
+    data class Goal(val text: String, val mode: InputMode)
 }
