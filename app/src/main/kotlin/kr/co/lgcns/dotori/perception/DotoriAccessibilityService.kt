@@ -1,19 +1,31 @@
 package kr.co.lgcns.dotori.perception
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.core.content.ContextCompat
 import kr.co.lgcns.dotori.DotoriApplication
 import kr.co.lgcns.dotori.GuideSource
 import kr.co.lgcns.dotori.interaction.overlay.OverlayEvent
 import kr.co.lgcns.dotori.interaction.overlay.TapGate
 import kr.co.lgcns.dotori.interaction.overlay.ToriButtonOverlay
 import kr.co.lgcns.dotori.interaction.overlay.ToriTapRouter
+import kr.co.lgcns.dotori.perception.parser.RailScreen
+import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.perception.privacy.SafeRailReader
+
+// SM-S948N reported another window change 1.37 s after the initial unlock burst.
+// Only the fallback waits for quiet. Normal rail events still refresh after 80 ms.
+private const val UNLOCK_SETTLE_MS = 1_800L
 
 /** No screen reads outside an explicit guide session. */
 internal class DotoriAccessibilityService : AccessibilityService() {
@@ -35,22 +47,68 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     private val toriButton by lazy { ToriButtonOverlay(this) { toriRouter.onEvent(OverlayEvent.ToriTapped) } }
 
     private val refresh = Handler(Looper.getMainLooper())
+    private val eventToken = Any()
     private val overlays = GuideOverlayEvents()
+    private val statusBar = StatusBarEvents()
+    // Window changes during unlock cancel ordinary reads. Keep one independent fallback.
+    private val unlock = UnlockRefresh()
+    private var listening = false
+    private fun scheduleUnlockCheck() {
+        if (!unlock.awaiting(app.guideIdentity)) return
+        refresh.removeCallbacks(afterUnlock)
+        refresh.postDelayed(afterUnlock, UNLOCK_SETTLE_MS)
+    }
+
+    private val afterUnlock = Runnable {
+        val unlocked = getSystemService(PowerManager::class.java).isInteractive &&
+            !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val window = unlock.takeWindow(app.guideIdentity, app.railScreen, unlocked, reader::currentWindow)
+            ?: return@Runnable
+        refresh.removeCallbacksAndMessages(eventToken)
+        app.screenChanged(PrivacyGuard.RAIL, window)?.invoke()
+    }
+    private val displayEvents = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    refresh.removeCallbacksAndMessages(null)
+                    overlays.clear()
+                    statusBar.clear()
+                    unlock.screenOff(app.guideIdentity)
+                    app.screenChanged(null, -1)
+                }
+                Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> scheduleUnlockCheck()
+            }
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         app.serviceChanged(reader, this)
+        if (!listening) {
+            val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            ContextCompat.registerReceiver(this, displayEvents, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            listening = true
+        }
         toriButton.show()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (app.activeSource == null) {
             overlays.clear()
+            statusBar.clear()
             return
         }
+        // Check before cancelling a queued rail read or dismissing the current guide.
+        if (statusBar.ignore(this, event, app.trackedRailWindow)) return
         // An overlay redraw must not cancel a pending read of the underlying screen.
         if (event != null && isGuideOverlayEvent(event)) return
-        refresh.removeCallbacksAndMessages(null)
+        // Some phones only deliver system window events when the keyguard disappears.
+        scheduleUnlockCheck()
+        refresh.removeCallbacksAndMessages(eventToken)
         // Never retain the event or inspect its text/source. Other packages only invalidate.
         val update = if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && event.packageName == null) {
             val changes = event.windowChanges
@@ -64,7 +122,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
             app.screenChanged(event?.packageName, event?.windowId ?: -1)
         }
         if (update == null) return
-        refresh.postDelayed({ update() }, 80L)
+        refresh.postDelayed({ update() }, eventToken, 80L)
     }
 
     private fun isGuideOverlayEvent(event: AccessibilityEvent): Boolean {
@@ -93,6 +151,12 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     private fun disconnect() {
+        if (listening) {
+            unregisterReceiver(displayEvents)
+            listening = false
+        }
+        unlock.screenOff(null)
+        statusBar.clear()
         toriButton.hide()
         overlays.clear()
         refresh.removeCallbacksAndMessages(null)

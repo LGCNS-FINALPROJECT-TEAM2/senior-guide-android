@@ -23,6 +23,8 @@ internal open class DotoriApplication : Application() {
     var activeSource by mutableStateOf<GuideSource?>(null)
         private set
     private var complete: (() -> Unit)? = null
+    // Identity changes even when a new request uses the same entry point.
+    val guideIdentity: Any? get() = complete.takeIf { connected && activeSource != null }
 
     private var tracker: RailScreenTracker? = null
     var railScreen by mutableStateOf(RailScreen.NONE)
@@ -56,15 +58,19 @@ internal open class DotoriApplication : Application() {
     }
 
     fun screenChanged(packageName: CharSequence?, windowId: Int): (() -> Unit)? {
+        if (packageName?.toString() == kr.co.lgcns.dotori.perception.privacy.PrivacyGuard.RAIL &&
+            samePendingHome(windowId)) return null
         onScreenInvalidated()
         return tracker?.changed(packageName, windowId, ::onHomeReady)
     }
 
     fun windowChanged(id: Int, boundsChanged: Boolean, removed: Boolean, activeWindow: () -> Int?): (() -> Unit)? {
+        if (boundsChanged && !removed && id == trackedRailWindow && samePendingHome(id)) return null
         onScreenInvalidated()
         return tracker?.windowChanged(id, boundsChanged, removed, ::onHomeReady, activeWindow)
     }
 
+    protected open fun samePendingHome(window: Int) = false
     protected open fun onScreenInvalidated() {}
     protected open fun onHomeReady(frame: RailFrame) {}
     @androidx.compose.runtime.Composable

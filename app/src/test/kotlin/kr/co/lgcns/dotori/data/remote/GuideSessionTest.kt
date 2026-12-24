@@ -4,6 +4,8 @@ import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.BuildConfig
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
+import kr.co.lgcns.dotori.perception.UnlockRefresh
+import kr.co.lgcns.dotori.perception.parser.RailScreen
 import kr.co.lgcns.dotori.perception.parser.RailScreenTracker
 import kr.co.lgcns.dotori.perception.privacy.*
 import kr.co.lgcns.dotori.perception.resolver.PositionSamples
@@ -293,6 +295,163 @@ class GuideSessionTest {
         assertEquals(listOf(true), ended)
         assertEquals(listOf("intent","next","end"), sent.map { it.request.url.pathSegments.last() })
         sent.forEach { assertEquals(BuildConfig.VERSION_CODE.toString(), it.request.header("X-App-Version")) }
+    }
+
+    @Test fun confirmedGoalReadsAlreadyOpenHomeOnceAndKeepsTheResponse() {
+        val screen = PositionSamples.screen
+        var reads = 0
+        val tracker = RailScreenTracker({ true }, { reads++; screen }) {}
+        val home = FirstHomeRequest(tracker::readHome, { env }, session::guideNext)
+        home.checkCurrent()
+        home.ready(frame)
+        assertEquals(0, reads)
+        assertTrue(sent.isEmpty())
+        open(GuideInput.VOICE)
+        home.start()
+        assertEquals(1, reads)
+        assertEquals(screen.window, tracker.trackedWindow)
+        val request = sent.last()
+        assertTrue(home.unchanged(screen.window))
+        home.ready(tracker.readHome()!!)
+        home.checkCurrent()
+        assertFalse(request.cancelled)
+        request.guide()
+        home.reset()
+        home.ready(tracker.readHome()!!)
+        assertEquals(listOf("intent", "next"), sent.map { it.request.url.pathSegments.last() })
+        assertSame(tracker.readHome(), results.last().second)
+    }
+
+    @Test fun delayedLaunchCheckAndWindowEventSendOnceInEitherOrder() {
+        open()
+        var visible = false
+        val tracker = RailScreenTracker({ visible }, { PositionSamples.screen }) {}
+        val home = FirstHomeRequest(tracker::readHome, { env }, session::guideNext)
+        for (eventFirst in listOf(true, false)) {
+            visible = false
+            home.start()
+            val before = sent.size
+            visible = true
+            val event = tracker.changed(PrivacyGuard.RAIL, 7, home::ready)!!
+            if (eventFirst) event()
+            home.checkCurrent()
+            if (!eventFirst) event()
+            assertEquals(before + 1, sent.size)
+            sent.last().guide()
+            home.reset()
+            assertSame(tracker.readHome(), results.last().second)
+        }
+    }
+
+    @Test fun protectedStationAndClosedGuideDoNotSendALateFirstScreen() {
+        open()
+        var screen = PositionSamples.screen.copy(station = true)
+        var active = true
+        val tracker = RailScreenTracker({ active }, { screen }) {}
+        val home = FirstHomeRequest(tracker::readHome, { env }, session::guideNext)
+        home.start()
+        screen = PositionSamples.screen.copy(scrolling = true)
+        home.checkCurrent()
+        active = false
+        screen = PositionSamples.screen
+        home.checkCurrent()
+        active = true
+        val late = tracker.changed(PrivacyGuard.RAIL, 7, home::ready)!!
+        home.reset()
+        session.guideEnd()
+        late()
+        home.checkCurrent()
+        assertEquals(listOf("intent", "end"), sent.map { it.request.url.pathSegments.last() })
+    }
+
+    @Test fun unlockOnSameWindowSendsOneFreshSnapshotAndDropsPreLockAnswer() {
+        open()
+        val owner = Any()
+        val unlock = UnlockRefresh()
+        val screen = PositionSamples.screen
+        var state = RailScreen.NONE
+        val tracker = RailScreenTracker({ true }, { screen }) { state = it }
+        val home = FirstHomeRequest(tracker::readHome, { env }, session::guideNext)
+        home.start()
+        val old = sent.last()
+        old.waiting()
+        val latePoll = requireNotNull(tick)
+        unlock.screenOff(owner)
+        home.invalidate()
+        session.screenChanged()
+        tracker.changed(null, -1, home::ready)
+        latePoll()
+        assertNull(unlock.takeWindow(owner, state, false) { error("locked") })
+        assertEquals(2, sent.size)
+        val window = requireNotNull(unlock.takeWindow(owner, state, true) { screen.window })
+        tracker.changed(PrivacyGuard.RAIL, window, home::ready)!!.invoke()
+        val fresh = sent.last()
+        assertNotEquals(old.body["snapshotId"], fresh.body["snapshotId"])
+        assertNull(unlock.takeWindow(owner, state, true) { error("duplicate unlock") })
+        assertTrue(home.unchanged(window))
+        old.guide()
+        assertEquals(1, results.size)
+        fresh.guide()
+        assertSame(tracker.readHome(), results.last().second)
+        assertEquals(3, sent.size)
+    }
+
+    @Test fun duplicateHomeDuringWaitPreservesSnapshotAndOnlyTimerPolls() {
+        open()
+        val tracker = RailScreenTracker({ true }, { PositionSamples.screen }) {}
+        val home = FirstHomeRequest(tracker::readHome, { env }, session::guideNext)
+        home.start()
+        val first = sent.last()
+        first.waiting()
+        assertTrue(home.unchanged(7))
+        home.ready(tracker.readHome()!!)
+        assertEquals(2, sent.size)
+        tick!!()
+        assertEquals(3, sent.size)
+        assertEquals(first.body["snapshotId"], sent.last().body["snapshotId"])
+        assertNotEquals(first.body["requestId"], sent.last().body["requestId"])
+    }
+
+    @Test fun changedDeviceOrLostHomeCancelsOldRequestAndRejectsItsLateAnswer() {
+        open()
+        var currentEnv = env
+        var screen = PositionSamples.screen
+        val tracker = RailScreenTracker({ true }, { screen }) {}
+        val home = FirstHomeRequest(tracker::readHome, { currentEnv }, session::guideNext)
+        home.start()
+        val first = sent.last()
+        assertFalse(home.unchanged(-1))
+        assertFalse(home.unchanged(8))
+        currentEnv = env.copy(fontScale = 2f)
+        assertFalse(home.unchanged(7))
+        home.invalidate()
+        session.screenChanged()
+        tracker.windowChanged(7, true, false, home::ready) { 7 }!!.invoke()
+        val second = sent.last()
+        assertTrue(first.cancelled)
+        assertNotEquals(first.body["snapshotId"], second.body["snapshotId"])
+        screen = screen.copy(station = true)
+        assertFalse(home.unchanged(7))
+        home.invalidate()
+        session.screenChanged()
+        home.checkCurrent()
+        first.guide()
+        second.guide()
+        assertTrue(second.cancelled)
+        assertEquals(3, sent.size)
+        assertEquals(1, results.size)
+    }
+
+    @Test fun failedFrameValidationAllowsAValidHomeToFollow() {
+        open()
+        var device = env.copy(screenW = 0)
+        val home = FirstHomeRequest({ frame }, { device }, session::guideNext)
+        home.start()
+        assertEquals(1, sent.size)
+        device = env
+        home.ready(frame)
+        home.ready(frame)
+        assertEquals(2, sent.size)
     }
 
     @Test fun boundsRecoverySendsFreshDeviceAndStationCancelsThePendingPoll() {
