@@ -2,6 +2,7 @@ package kr.co.lgcns.dotori.interaction.overlay
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -60,6 +61,18 @@ internal class ToriButtonOverlay(
     )
 
     val isShowing: Boolean get() = single.isShowing
+
+    // Read the live view each time. Reattaching the overlay can change its window ID.
+    fun currentWindowId(): Int? {
+        val view = single.current?.takeIf { it.isAttachedToWindow } ?: return null
+        val node = view.createAccessibilityNodeInfo() ?: return null
+        return try {
+            node.windowId.takeIf { it >= 0 }
+        } finally {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) node.recycle()
+        }
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private val retry = Runnable { attempt() }

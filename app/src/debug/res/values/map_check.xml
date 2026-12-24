@@ -1,0 +1,8 @@
+<resources>
+    <string name="map_check_title">도토리 지도 검사</string>
+    <string name="map_check_intro">코레일톡 지도 대조\n목록과 파일을 한 번만 조회합니다. 내장 지도는 바꾸지 않습니다.</string>
+    <string name="map_check_origin">HTTPS 서버 주소</string>
+    <string name="map_check_auth">시험용 인증값</string>
+    <string name="map_check_run">지도 한 번 확인</string>
+    <string name="map_check_running">확인 중…</string>
+</resources>

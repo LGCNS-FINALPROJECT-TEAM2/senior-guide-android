@@ -17,7 +17,7 @@ internal class RailWatch(private val expected: RailFrame, private val read: () -
     }
 }
 
-private val nextFields = setOf("app", "screen", "requestId", "snapshotId", "sessionId", "stuck", "goal")
+internal val nextFields = setOf("app", "screen", "requestId", "snapshotId", "sessionId", "stuck", "goal")
 internal fun fixedRailGoal() = JsonObject().apply {
     addProperty("task", "book_ticket")
     add("slots", JsonObject().apply { addProperty("arrival", "부산") })
@@ -66,6 +66,8 @@ internal class RailAudit(
     private val code: Long,
     private val current: () -> Boolean,
 ) {
+
+    val evidence = RailEvidence()
 
     fun verify(body: JsonObject) {
         if (!matches(body)) {
