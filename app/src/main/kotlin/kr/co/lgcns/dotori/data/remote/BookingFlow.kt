@@ -56,6 +56,7 @@ internal class BookingFlow(
     private var expiry: Cancelable? = null
     private var expiring: C1Confirm? = null
     private var poll: Cancelable? = null
+    val waitingForInput get() = stopped || continuous.waiting
     private var stopped = false
     private var generation = 0L
 

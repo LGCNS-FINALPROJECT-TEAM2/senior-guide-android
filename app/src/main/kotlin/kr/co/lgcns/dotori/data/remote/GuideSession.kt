@@ -9,6 +9,7 @@ import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.session.GuideCloseGate
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.privacy.*
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -66,6 +67,7 @@ internal class GuideSession(
     private data class Pending(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
         val booking: BookingFlow? = null,
+        val onAmbiguous: ((GuideAction) -> Unit)? = null,
     )
     private var flow: BookingFlow? = null
     private var session: String? = null
@@ -122,6 +124,37 @@ internal class GuideSession(
 
     private fun canSend(env: RailEnvironment) = !closed && session != null && pending == null &&
         env.versionName.isNotBlank() && env.versionCode > 0
+
+    // Mixed payment/notice match. Rebuild the screen from one known control, never raw labels.
+    fun askAboutClose(
+        owner: BookingFlow, env: RailEnvironment, notice: PaymentNotice,
+        read: () -> PaymentNotice?, answer: (GuideAction) -> Unit,
+    ): Boolean {
+        fun current() = read()?.let { it.window == notice.window && it.bounds == notice.bounds } == true
+        val box = notice.bounds
+        if (owner.waitingForInput || flow !== owner || !canSend(env) || !box.valid ||
+            !PixelBox(0, 0, env.screenW, env.screenH).contains(box)) return false
+        val screen = buildJsonObject {
+            putJsonArray("elements") {
+                addJsonObject {
+                    put("idx", 0)
+                    put("role", "BUTTON")
+                    put("text", "닫기")
+                    put("src", "A11Y")
+                    put("clickable", true)
+                    putJsonArray("bounds") { box.pixels().forEach { add(it) } }
+                }
+            }
+        }
+        val request = ConfirmRequest(id(), id())
+        val fields = nextFields(env, screen, request) ?: return false
+        owner.invalidate()
+        if (!current() || flow !== owner || owner.waitingForInput || !canSend(env)) return false
+        send(Pending(RetryKind.NEXT, request.snapshotId, fields, null, owner) { action ->
+            if (flow === owner && !owner.waitingForInput && current()) answer(action)
+        }, request.requestId)
+        return true
+    }
 
     private fun sendBooking(owner: BookingFlow, request: ConfirmRequest, screen: BookingScreen): Boolean {
         if (owner !== flow || !canSend(screen.env)) return false
@@ -201,7 +234,12 @@ internal class GuideSession(
             if (session == null) session = returned
             if (item.booking != null) {
                 pending = null
-                if (GuideResponseInterpreter.consentRevoked(action) || action is GuideAction.Done) {
+                if (item.onAmbiguous != null && !GuideResponseInterpreter.consentRevoked(action)) {
+                    when (action) {
+                        is GuideAction.Stop, is GuideAction.Ask, is GuideAction.PickByUser -> item.onAmbiguous.invoke(action)
+                        else -> Unit
+                    }
+                } else if (GuideResponseInterpreter.consentRevoked(action) || action is GuideAction.Done) {
                     closed = true
                     session = null
                     detachBooking()

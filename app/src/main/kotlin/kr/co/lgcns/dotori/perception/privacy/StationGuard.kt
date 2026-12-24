@@ -36,7 +36,10 @@ internal class StationGuard(private val enabled: Boolean) {
         return true
     }
 
-    fun acceptLabel(label: String, standalone: Boolean, visible: Boolean = true): Boolean {
+    fun acceptLabel(
+        label: String, standalone: Boolean, visible: Boolean = true, booking: Boolean = false,
+    ): Boolean {
+        if (booking && visible && label.trim() == PrivacyGuard.TICKET) return true
         evidence.observe(label)
         if (protectedLabel(label) || evidence.classify().blocked) return false
         if (!enabled || !visible) return true
