@@ -5,6 +5,7 @@ import kr.co.lgcns.dotori.data.route.ConnectomeLoader
 import kr.co.lgcns.dotori.data.route.ConnectomeStep
 import kr.co.lgcns.dotori.data.route.KorailV6
 import kr.co.lgcns.dotori.data.route.UiText
+import kr.co.lgcns.dotori.data.route.string
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -235,8 +236,8 @@ class ContinuousGuideTest {
         val same = (guide(slots = spoken).see(home()) as GuideTurn.Show).step.say
         assertFalse("출발역" in same)
         assertTrue("인원 어른 1명" in same && "좌석 일반석" in same)
-        // 말한 출발역과 화면이 다르면 조용히 지나가지 않는다.
-        assertTrue("출발역 용산" in (guide(slots = spoken).see(home(departure = "용산")) as GuideTurn.Show).step.say)
+        // 말한 출발역과 화면이 다르면 조회로 넘어가지 않고 출발역부터 바꾸게 한다.
+        assertEquals("e02-departure", edge(guide(slots = spoken).see(home(departure = "용산"))))
     }
 
     @Test
@@ -370,6 +371,159 @@ class ContinuousGuideTest {
         assertEquals("e05-pick-date", edge(g.see(date)))
         g.onTap(b("12월 24일 (목)"))
         assertEquals("e05b-date-done", edge(g.see(date)))
+    }
+
+    @Test
+    fun dateTappedOnAnotherScreenIsNotPicked() {
+        // 달력에서 등록되지 않은 화면으로 갔다. 그 화면의 날짜 글자를 눌러도 달력에서 고른 것이 아니다(석주님 #64 리뷰 4).
+        val g = guide()
+        g.see(home(date = other))
+        assertEquals("e05-pick-date", edge(g.see(date)))
+        val day = b("12월 24일 (목)")
+        assertTrue(g.see(unknown + day) is GuideTurn.AskServer)
+        g.onTap(day)
+        assertEquals("e05-pick-date", edge(g.see(date)))
+        // 로그인 화면에서 누른 것도 같다.
+        val login = listOf(t("로그인"), UiText("TEXT", "회원번호", editable = true), day)
+        assertTrue(g.see(login) is GuideTurn.Wait)
+        g.onTap(day)
+        assertEquals("e05-pick-date", edge(g.see(date)))
+    }
+
+    @Test
+    fun pickedDateIsPickedAgainAfterLeavingTheCalendar() {
+        // 고른 뒤 다른 화면에 다녀오면 선택이 남아 있는지 알 수 없다. 다시 고르게 한다(석주님 #64 리뷰 5).
+        val login = listOf(t("로그인"), UiText("TEXT", "회원번호", editable = true))
+        for (away in listOf(unknown, login)) {
+            val g = guide()
+            g.see(home(date = other))
+            g.see(date)
+            g.onTap(b("12월 24일 (목)"))
+            assertEquals("e05b-date-done", edge(g.see(date)))
+            g.see(away)
+            assertEquals("e05-pick-date", edge(g.see(date)))
+            g.onTap(b("12월 24일 (목)"))
+            assertEquals("e05b-date-done", edge(g.see(date)))
+        }
+    }
+
+    @Test
+    fun loadingKeepsThePickedDate() {
+        val g = guide()
+        g.see(home(date = other))
+        g.see(date)
+        g.onTap(b("12월 24일 (목)"))
+        assertEquals("e05b-date-done", edge(g.see(date)))
+        assertTrue(g.see(loading) is GuideTurn.Wait)
+        assertEquals("e05b-date-done", edge(g.see(date)))
+    }
+
+    @Test
+    fun spokenDepartureIsChangedFirstWhenHomeDiffers() {
+        val g = guide(slots = slots + ("departure" to "서울"))
+        val first = g.see(home("부산", other, departure = "용산")) as GuideTurn.Show
+        assertEquals("e02-departure", first.step.edge.id)
+        assertTrue(first.step.highlight)
+        assertEquals("e03-pick-departure", edge(g.see(station("출발역", "서울", "용산"))))
+        // 다른 역을 골랐으면 출발역부터 다시 안내한다.
+        assertEquals("e02-departure", edge(g.see(home("부산", other, departure = "수원"))))
+        assertEquals("e03-pick-departure", edge(g.see(station("출발역", "서울", "용산"))))
+        assertEquals("e03b-arrival", edge(g.see(home("부산", other))))
+    }
+
+    @Test
+    fun stationNameWithSuffixIsTheSameStation() {
+        // 사용자가 「서울역」이라고 답하면 목표도 「서울역」으로 온다(AI-02 시나리오 S22). 화면에는 「서울」로 나온다.
+        val spoken = mapOf("departure" to "서울역", "arrival" to "대전역 ", "date" to "2026-12-24")
+        assertEquals("e08-search", edge(guide(slots = spoken).see(home())))
+        val g = guide(slots = spoken)
+        assertEquals("e02-departure", edge(g.see(home("부산", departure = "용산"))))
+        assertEquals("e03-pick-departure", edge(g.see(station("출발역", "서울", "용산"))))
+        assertEquals("e03b-arrival", edge(g.see(home("부산"))))
+        val pick = g.see(station("도착역", "대전", "서대전")) as GuideTurn.Show
+        assertEquals("e03c-pick-arrival", pick.step.edge.id)
+        assertEquals("'대전'을 누르세요", pick.step.say)
+        // 짚을 글자도 화면에 있는 이름이어야 버튼을 찾는다.
+        assertEquals("대전", pick.step.edge.selector?.string("text"))
+        assertEquals("e08-search", edge(g.see(home())))
+        // 반대로 화면에만 「역」이 붙어도 같은 역이다.
+        assertEquals("e08-search", edge(guide(slots = slots + ("departure" to "서울")).see(home("대전역", departure = "서울역"))))
+        val back = guide()
+        back.see(home("부산"))
+        assertEquals("'대전역'을 누르세요", (back.see(station("도착역", "대전역", "서대전역")) as GuideTurn.Show).step.say)
+        // 다른 역은 여전히 다르다. 목록에 없으면 짚지 않고 넘기게 한다.
+        val away = guide(slots = spoken)
+        assertEquals("e03b-arrival", edge(away.see(home("서대전"))))
+        assertEquals("e03d-scroll-station", edge(away.see(station("도착역", "서대전", "동대구"))))
+    }
+
+    @Test
+    fun exactStationNameComesFirstAndTheGoalStaysAsGiven() {
+        val spoken = slots + ("arrival" to "대전역")
+        // 두 이름이 다 보이면 목표와 똑같은 글자를 고른다.
+        fun say(vararg names: String): String {
+            val g = guide(slots = spoken)
+            g.see(home("부산"))
+            return (g.see(station("도착역", *names)) as GuideTurn.Show).step.say
+        }
+        assertEquals("'대전역'을 누르세요", say("대전", "대전역"))
+        assertEquals("'대전'을 누르세요", say("대전", "서대전"))
+        // 비교할 때만 맞춰 본다. 서버가 준 목표는 바꾸지 않는다.
+        val g = guide(slots = spoken)
+        listOf(home("부산"), station("도착역", "대전"), home(), trains, sheet, seats).forEach { g.see(it) }
+        g.onPicked()
+        assertTrue("대전역 가는 열차" in (g.see(seats) as GuideTurn.Confirm).step.say)
+    }
+
+    @Test
+    fun unreadSpokenDepartureIsReadAgainThenAsked() {
+        val g = guide(slots = slots + ("departure" to "서울"))
+        assertEquals(GuideTurn.ReadAgain, g.see(home(departure = "선택")))
+        assertEquals(ConnectomeStep.Reason.ASK_HOME, (g.see(home(departure = "선택")) as GuideTurn.AskServer).reason)
+        assertEquals("e08-search", edge(g.see(home())))
+        // 말하지 않은 출발역은 화면 값을 그대로 둔다.
+        assertEquals("e08-search", edge(guide().see(home(departure = "용산"))))
+        assertEquals("e08-search", edge(guide(slots = slots + ("departure" to " ")).see(home(departure = "용산"))))
+    }
+
+    @Test
+    fun bothDepartureRoutesReachTheSeatWithTheSameGoal() {
+        // 12/24 통합 시험의 두 경로: 서울 출발 유지, 다른 역에서 서울로 변경.
+        for (from in listOf("서울", "용산")) {
+            val g = guide(slots = slots + ("departure" to "서울"))
+            val got = mutableListOf<String>()
+            fun step(elements: List<UiText>) {
+                got += edge(g.see(elements))
+                assertNull(g.see(elements)) // 다음 단계는 한 번만 나온다.
+                // 사이에 로딩과 모르는 화면이 끼어도 같은 목표로 이어 간다.
+                assertTrue(g.see(loading) is GuideTurn.Wait)
+                assertTrue(g.see(unknown) is GuideTurn.AskServer)
+            }
+            if (from != "서울") {
+                step(home("부산", other, from))
+                step(station("출발역", "서울", "용산"))
+            }
+            step(home("부산", other))
+            step(station("도착역", "대전", "서대전"))
+            step(home(date = other))
+            step(date)
+            assertEquals("e05-pick-date", edge(g.see(date)))
+            g.onTap(b("12월 24일 (목)"))
+            step(date)
+            step(home())
+            step(trains)
+            step(sheet)
+            step(seats)
+            val change = if (from == "서울") emptyList() else listOf("e02-departure", "e03-pick-departure")
+            assertEquals(
+                change + listOf(
+                    "e03b-arrival", "e03c-pick-arrival", "e04-date", "e05-pick-date", "e05b-date-done",
+                    "e08-search", "e09-pick-train", "e09b-seat-select", "e10a-pick-seat",
+                ),
+                got,
+            )
+            assertEquals(4, g.progress?.reached)
+        }
     }
 
     @Test

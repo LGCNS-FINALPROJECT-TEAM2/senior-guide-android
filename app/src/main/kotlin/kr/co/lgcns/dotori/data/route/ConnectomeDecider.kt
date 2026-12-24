@@ -9,7 +9,7 @@ package kr.co.lgcns.dotori.data.route
  * @param pickDone 지금 화면에서 사용자가 고르기를 마쳤는지(인원 · 날짜 · 자리).
  * @param homeReread 홈 값을 이미 한 번 다시 읽었는지.
  * @param homeReadOutDone 열차 조회 전에 출발역 · 인원 · 좌석을 이미 읽어 드렸는지.
- * @param toPick 사용자가 바꾸겠다고 한 홈 칸 중 화면 값과 비교하지 않는 칸(출발역 · 인원 · 좌석). 그 칸을 열면 빠진다.
+ * @param toPick 사용자가 바꾸겠다고 한 홈 칸 중 화면 값과 비교하지 않는 칸(인원 · 좌석). 그 칸을 열면 빠진다.
  */
 internal data class GuideSession(
     val feature: String,
@@ -86,7 +86,7 @@ internal sealed interface ConnectomeStep {
         /** 역 고르기 화면인데 출발역인지 도착역인지 모른다. */
         NEED_HOME_ITEM,
 
-        /** 홈의 도착역이나 가는날을 읽지 못했다. 한 번 더 읽는다. */
+        /** 홈의 도착역이나 가는날(말했으면 출발역도)을 읽지 못했다. 한 번 더 읽는다. */
         REREAD_HOME,
 
         /** 다시 읽어도 모른다. 서버에 넘기거나 사용자에게 묻는다. 열차 조회는 짚지 않는다. */
