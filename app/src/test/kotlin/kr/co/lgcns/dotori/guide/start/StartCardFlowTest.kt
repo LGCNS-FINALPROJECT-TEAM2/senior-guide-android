@@ -85,4 +85,65 @@ class StartCardFlowTest {
         assertEquals(StartStep.Card(StartCard.CONFIRM, learningNotice = true), flow.begin(true, learning = true))
         assertFalse(flow.isConfirmed)
     }
+
+    // ── 12/23 석주님 리뷰 ① 404 미설치 안내 ──
+
+    @Test fun notInstalledShows404Instead() {
+        assertEquals(StartStep.Card(StartCard.NOT_INSTALLED, false), flow.begin(true, learning = true, install = AppInstall.NOT_INSTALLED))
+        assertEquals(StartStep.Card(StartCard.NOT_INSTALLED, false), flow.begin(false, learning = false, install = AppInstall.NOT_INSTALLED))
+    }
+
+    @Test fun unknownInstallKeeps204And206() {
+        assertEquals(StartStep.Card(StartCard.CONFIRM, false), flow.begin(true, false, AppInstall.UNKNOWN))
+        assertEquals(StartStep.Card(StartCard.OPEN_APP, false), flow.begin(false, false, AppInstall.UNKNOWN))
+    }
+
+    @Test fun closing404LeavesOnlyTheToriButtonAndStartsNothing() {
+        flow.begin(false, false, AppInstall.NOT_INSTALLED)
+        // 닫기 전에도 열기 · 확인 · 수정은 받지 않는다
+        assertEquals(StartStep.Ignored, flow.openApp())
+        assertEquals(StartStep.Ignored, flow.confirm())
+        assertEquals(StartStep.Ignored, flow.edit())
+        assertEquals(StartStep.Closed, flow.close())
+        assertEquals(null, flow.card)
+        // 닫은 뒤: 앱 · 스토어 열기 0, 첫 안내 0, 강조 0
+        assertEquals(StartStep.Ignored, flow.openApp())
+        assertEquals(StartStep.Ignored, flow.targetAppShown())
+        assertEquals(StartStep.Ignored, flow.confirm())
+        assertEquals(StartStep.Ignored, flow.close())
+        assertFalse(flow.isConfirmed)
+    }
+
+    @Test fun closeIsOnlyFor404() {
+        flow.begin(true, false)
+        assertEquals(StartStep.Ignored, flow.close())
+        assertEquals(StartCard.CONFIRM, flow.card)
+    }
+
+    // ── 12/23 석주님 리뷰 ③ 열기를 쓸 수 없을 때 ──
+
+    @Test fun blockedOpenShowsTheReasonAndOpensNothing() {
+        flow.begin(false, false)
+        flow.blockOpen("코레일+를 열 수 없어요")
+        assertEquals("코레일+를 열 수 없어요", flow.openBlockedReason)
+        assertEquals(StartStep.Ignored, flow.openApp())
+        assertEquals(StartStep.Ignored, flow.openApp())
+        assertFalse(flow.isConfirmed)
+    }
+
+    @Test fun unblockingClearsTheReasonAndOpensOnce() {
+        flow.begin(false, false)
+        flow.blockOpen("코레일+를 열 수 없어요")
+        flow.unblockOpen()
+        assertEquals(null, flow.openBlockedReason)
+        assertEquals(StartStep.Opening, flow.openApp())
+        assertEquals("한 번 누르면 한 번만 연다", StartStep.Ignored, flow.openApp())
+    }
+
+    @Test fun aNewGoalClearsTheBlockedReason() {
+        flow.begin(false, false)
+        flow.blockOpen("코레일+를 열 수 없어요")
+        flow.begin(false, false)
+        assertEquals(null, flow.openBlockedReason)
+    }
 }

@@ -22,12 +22,15 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.LocalDate
 import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.start.CardHeightCap
 import kr.co.lgcns.dotori.guide.start.StartCard
+import kr.co.lgcns.dotori.guide.start.StartDate
 import kr.co.lgcns.dotori.ui.component.Choice
 import kr.co.lgcns.dotori.ui.component.ChoiceButtons
 import kr.co.lgcns.dotori.ui.component.DotoriCard
+import kr.co.lgcns.dotori.ui.component.SingleButton
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 
@@ -40,14 +43,17 @@ internal fun startCardMaxHeight(): Dp {
 }
 
 /**
- * 204 · 206 시작 카드(3.4.1.2). 목표 확인은 한 번만 받는다. 흐름은 [kr.co.lgcns.dotori.guide.start.StartCardFlow]가 정한다.
+ * 204 · 206 · 404 시작 카드(3.4.1.2). 목표 확인은 한 번만 받는다. 흐름은 [kr.co.lgcns.dotori.guide.start.StartCardFlow]가 정한다.
  *
  * - [StartCard.CONFIRM] 204: 「기차표 예매, 맞으세요?」와 들은 값, 「수정하기」 · 「네, 맞아요」.
  * - [StartCard.EDIT] 204: 「무엇을 바꿀까요?」. 말한 값만 바뀐다. 버튼 없이 다시 말하기 · 글자 입력으로 받는다.
  * - [StartCard.OPEN_APP] 206: 「코레일+를 열까요?」와 들은 값, 앱 아이콘 56dp, 「수정하기」 · 「코레일+ 열기」.
+ *   열기를 쓸 수 없으면 [openBlockedReason]을 열기 버튼 바로 위에 보이고 버튼은 눌리지 않는다.
+ * - [StartCard.NOT_INSTALLED] 404: 「코레일+가 폰에 없어요」 · 「설치하고 다시 불러 주세요」, 「닫기」 하나(56dp).
+ *   [onClose]만 부른다. 앱 · 스토어를 열지 않는다. 설치 여부를 확인하지 못했을 때는 이 카드가 아니라 204 · 206이다.
  * - [learningNotice]면 카드 위에 「이건 아직 익히는 중이에요. 같이 찾아볼게요」를 한 번 보인다(TalkBack도 읽음).
  *
- * [goal]은 「기차표 예매」처럼 알아들은 일, [values]는 「대전 · 내일 17일(목)」처럼 사용자가 말한 값만 담는다.
+ * [goal]은 「기차표 예매」처럼 알아들은 일, [values]는 「대전 · 내일 17일(목)」처럼 사용자가 말한 값만 담는다([StartDate.values]).
  * 말하지 않은 값은 묻지 않으므로 [values]가 비면 본문을 두지 않는다.
  */
 @Composable
@@ -61,6 +67,8 @@ internal fun StartCardView(
     modifier: Modifier = Modifier,
     appIcon: Painter? = null,
     resetKey: Any? = null,
+    openBlockedReason: String? = null,
+    onClose: () -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DotoriTokens.CARD_ITEM_GAP_DP.dp)) {
         if (learningNotice) LearningNotice()
@@ -99,7 +107,16 @@ internal fun StartCardView(
                     primaryLabel = stringResource(R.string.start_open, appName),
                     onChoice = onChoice,
                     resetKey = resetKey,
+                    primaryEnabled = openBlockedReason == null,
+                    disabledReason = openBlockedReason,
                 )
+            }
+            StartCard.NOT_INSTALLED -> DotoriCard(
+                title = stringResource(R.string.start_missing_title, appName),
+                body = stringResource(R.string.start_missing_body),
+                maxHeight = maxHeight,
+            ) {
+                SingleButton(label = stringResource(R.string.start_close), onClick = onClose, resetKey = resetKey)
             }
         }
     }
@@ -176,5 +193,35 @@ private fun OpenAppPreview() {
             )
             OpeningNotice("코레일+")
         }
+    }
+}
+
+/** 미리보기 기준일: 2026년 12월 16일(수). 내일은 「내일 17일(목)」, 다른 달은 「1월 5일(화)」. */
+private val PREVIEW_TODAY: LocalDate = LocalDate.of(2026, 12, 16)
+
+@Preview(name = "206 열기 못 함", widthDp = 360, heightDp = 780)
+@Preview(name = "206 열기 못 함 200%", widthDp = 360, heightDp = 780, fontScale = 2f)
+@Composable
+private fun OpenBlockedPreview() {
+    DotoriTheme {
+        StartCardView(
+            card = StartCard.OPEN_APP,
+            goal = "기차표 예매",
+            appName = "코레일+",
+            values = StartDate.values(listOf("대전"), LocalDate.of(2027, 1, 5), PREVIEW_TODAY),
+            learningNotice = false,
+            onChoice = {},
+            appIcon = painterResource(R.drawable.acorn),
+            openBlockedReason = stringResource(R.string.start_open_blocked, "코레일+"),
+        )
+    }
+}
+
+@Preview(name = "404 앱 없음", widthDp = 360, heightDp = 780)
+@Preview(name = "404 앱 없음 200%", widthDp = 360, heightDp = 780, fontScale = 2f)
+@Composable
+private fun NotInstalledPreview() {
+    DotoriTheme {
+        StartCardView(StartCard.NOT_INSTALLED, "기차표 예매", "코레일+", values = null, learningNotice = false, onChoice = {})
     }
 }

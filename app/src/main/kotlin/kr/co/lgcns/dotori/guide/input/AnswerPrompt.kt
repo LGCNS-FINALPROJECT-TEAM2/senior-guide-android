@@ -45,9 +45,16 @@ data class AnswerPrompt(
         /** 화면에 둘 수 있는 후보 수. 넘으면 앞에서부터 이만큼만 버튼으로 보인다. */
         const val MAX_OPTIONS = 4
 
+        /**
+         * 되묻기 한도에 닿은 뒤 보일 후보 수(WBS 3.2.1.2, APP-03-06 버튼 선택 기준, 12/23 석주님 리뷰).
+         * 빈 값 · 중복을 뺀 뒤 서버가 보낸 순서대로 앞에서 둘까지만 버튼으로 보인다.
+         */
+        const val MAX_LIMIT_OPTIONS = 2
+
         fun from(action: GuideAction.Ask, key: String?, limitReached: Boolean = false): AnswerPrompt? {
             val question = GoalText.clean(action.ask.text) ?: return null
-            val options = action.ask.options.mapNotNull { GoalText.clean(it) }.distinct().take(MAX_OPTIONS)
+            val max = if (limitReached) MAX_LIMIT_OPTIONS else MAX_OPTIONS
+            val options = action.ask.options.mapNotNull { GoalText.clean(it) }.distinct().take(max)
             return AnswerPrompt(key ?: question, question, options, limitReached)
         }
     }
