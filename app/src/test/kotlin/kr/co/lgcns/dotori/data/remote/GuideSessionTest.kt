@@ -39,7 +39,8 @@ class GuideSessionTest {
     private var tick: (() -> Unit)? = null
     private var delayMs = 0L
     private var canRetry = false
-    private val session = GuideSession(
+    private val session = testSession(enableScroll = true)
+    private fun testSession(enableScroll: Boolean) = GuideSession(
         GuideTransport.Connection.create("https://example.test", "a.b.c")!!,
         GuideSender { request, callback ->
             val item = Sent(request, callback)
@@ -49,6 +50,7 @@ class GuideSessionTest {
         RetryTimer { ms, task -> delayMs = ms; tick = task; Cancelable { tick = null } },
         { a, f -> results.add(a to f) }, { errors.add(it) }, { ended.add(it) },
         retryAvailable = { canRetry = it },
+        scrollReportsEnabled = enableScroll,
     )
     private var scheduled: (() -> Unit)? = null
     private val homeTimer = RetryTimer { ms, action ->
@@ -74,6 +76,169 @@ class GuideSessionTest {
         assertTrue(session.guideIntent("기차표 예매", type, setOf(PrivacyGuard.RAIL, "other.package")))
         sent.last().reply("OPEN_APP") { putJsonObject("app") { put("package", PrivacyGuard.RAIL) } }
         assertTrue(results.last().first is GuideAction.OpenApp)
+    }
+
+    private fun Sent.scroll() = reply("GUIDE") {
+        put("source", "MAP")
+        putJsonObject("scroll") { put("dir", "NEXT"); put("mode", "USER") }
+    }
+
+    private fun startScroll(): ScrollTurn {
+        open()
+        assertTrue(session.guideNext(frame, env))
+        sent.last().scroll()
+        assertTrue(results.last().first is GuideAction.Scroll)
+        return requireNotNull(session.scrollTurn)
+    }
+
+    @Test fun scrollChangedListUsesSettledFrameAndNewIdsOnce() {
+        val turn = startScroll()
+        val initial = sent.last().body
+        val updated = frame.copy(buttons = frame.buttons + (RailControl.TO to listOf(210, 30, 310, 80)),
+            childBounds = emptyMap())
+        assertTrue(session.guideAfterScroll(turn, "new-screen", "NONE", updated, env))
+        assertFalse(session.guideAfterScroll(turn, "new-screen", "NONE", updated, env))
+        assertEquals(3, sent.size)
+        val next = sent.last()
+        assertEquals("/v1/guide/next", next.request.url.encodedPath)
+        assertEquals(JsonPrimitive("new-screen"), next.body["snapshotId"])
+        assertNotEquals(initial["snapshotId"], next.body["snapshotId"])
+        assertNotEquals(initial["requestId"], next.body["requestId"])
+        assertEquals(JsonPrimitive("NONE"), next.body["stuck"])
+        assertEquals(PayloadValidator.screen(updated, PayloadValidator.Contract.BUTTONS_ONLY), next.body["screen"])
+        next.guide()
+        assertSame(updated, results.last().second)
+        assertFalse(session.guideAfterScroll(turn, "late", "NONE", frame, env))
+    }
+
+    @Test fun scrollNoMoveKeepsSnapshotAndHandsOffDirectSelection() {
+        val turn = startScroll()
+        val old = sent.last()
+        assertTrue(session.guideAfterScroll(turn, turn.snapshotId, "NO_MOVE", frame, env))
+        val next = sent.last()
+        assertEquals(old.body["snapshotId"], next.body["snapshotId"])
+        assertNotEquals(old.body["requestId"], next.body["requestId"])
+        assertEquals(JsonPrimitive("NO_MOVE"), next.body["stuck"])
+        next.reply("PICK_BY_USER") { put("reason", "AI_UNSURE") }
+        assertTrue(results.last().first is GuideAction.PickByUser)
+        assertNull(session.scrollTurn)
+        assertEquals(3, sent.size)
+    }
+
+    @Test fun scrollTransportRetryPreservesWholeRequestAndDropsLateCallbacks() {
+        val turn = startScroll()
+        assertTrue(session.guideAfterScroll(turn, turn.snapshotId, "NO_MOVE", frame, env))
+        val lost = sent.last()
+        lost.callback(Result.failure(java.net.SocketTimeoutException()))
+        assertTrue(canRetry)
+        assertEquals(3, sent.size)
+        assertTrue(session.retryBusy())
+        assertFalse(session.retryBusy())
+        assertEquals(lost.body, sent.last().body)
+        lost.scroll()
+        assertNull(session.scrollTurn)
+        sent.last().reply("ASK") {
+            putJsonObject("ask") { put("type", "CLARIFY"); put("text", "이름을 다시 알려주세요") }
+        }
+        assertTrue(results.last().first is GuideAction.Ask)
+        assertEquals(4, sent.size)
+    }
+
+    @Test fun scrollBusyReusesIdsButWaitPollGetsANewRequest() {
+        val turn = startScroll()
+        assertTrue(session.guideAfterScroll(turn, "screen2", "NONE", frame, env))
+        val first = sent.last()
+        first.http(503, """{"error":{"code":"SERVER_BUSY"}}""", "2")
+        assertFalse(session.retryBusy())
+        assertEquals(2000L, delayMs)
+        tick!!()
+        assertTrue(session.retryBusy())
+        assertEquals(first.body, sent.last().body)
+        sent.last().waiting()
+        tick!!()
+        val poll = sent.last()
+        assertEquals(JsonPrimitive("WAITING"), poll.body["stuck"])
+        assertEquals(first.body["snapshotId"], poll.body["snapshotId"])
+        assertNotEquals(first.body["requestId"], poll.body["requestId"])
+        poll.guide()
+        assertTrue(results.last().first is GuideAction.Highlight)
+        assertEquals(5, sent.size)
+    }
+
+    @Test fun scrollInvalidOrReplayedDecisionsNeverSend() {
+        val first = startScroll()
+        assertFalse(session.guideAfterScroll(first, "wrong", "NO_MOVE", frame, env))
+        assertFalse(session.guideAfterScroll(first, first.snapshotId, "NO_MOVE", frame, env))
+        for (kind in listOf("NONE", "WAITING", "OTHER")) {
+            assertTrue(session.guideNext(frame, env))
+            sent.last().scroll()
+            val turn = requireNotNull(session.scrollTurn)
+            assertFalse(session.guideAfterScroll(turn, turn.snapshotId, kind, frame, env))
+        }
+        assertEquals(5, sent.size)
+    }
+
+    @Test fun scrollCancelWindowChangeAndStopDiscardReports() {
+        var turn = startScroll()
+        session.cancelScroll(turn)
+        assertFalse(session.guideAfterScroll(turn, "next", "NONE", frame, env))
+        session.guideNext(frame, env)
+        sent.last().scroll()
+        turn = requireNotNull(session.scrollTurn)
+        assertFalse(session.guideAfterScroll(turn, "next", "NONE", frame.copy(window = 2), env))
+        session.guideNext(frame, env)
+        sent.last().scroll()
+        turn = requireNotNull(session.scrollTurn)
+        session.screenChanged()
+        assertFalse(session.guideAfterScroll(turn, "next", "NONE", frame, env))
+        session.guideNext(frame, env)
+        sent.last().scroll()
+        turn = requireNotNull(session.scrollTurn)
+        session.guideEnd()
+        assertFalse(session.guideAfterScroll(turn, "next", "NONE", frame, env))
+        assertEquals(4, sent.count { it.request.url.encodedPath.endsWith("/next") })
+    }
+
+    @Test fun scrollRetryExpiresOnScreenChange() {
+        val turn = startScroll()
+        session.guideAfterScroll(turn, "next", "NONE", frame, env)
+        sent.last().callback(Result.failure(java.io.IOException()))
+        session.screenChanged()
+        assertFalse(canRetry)
+        assertFalse(session.retryBusy())
+        assertEquals(3, sent.size)
+    }
+
+    @Test fun scrollDisabledCannotReportEvenWhenServerRequestsIt() {
+        val disabled = testSession(enableScroll = false)
+        assertTrue(disabled.guideIntent("테스트", GuideInput.TEXT, supportedPackages))
+        sent.last().reply("OPEN_APP") { putJsonObject("app") { put("package", PrivacyGuard.RAIL) } }
+        assertTrue(disabled.guideNext(frame, env))
+        sent.last().scroll()
+        assertNull(disabled.scrollTurn)
+        val fake = ScrollTurn(sent.last().body.getValue("snapshotId").jsonPrimitive.content, frame.window)
+        assertFalse(disabled.guideAfterScroll(fake, fake.snapshotId, "NO_MOVE", frame, env))
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun scrollOldTurnCannotConsumeLaterInstruction() {
+        val old = startScroll()
+        assertTrue(session.guideAfterScroll(old, "screen2", "NONE", frame, env))
+        sent.last().scroll()
+        val current = requireNotNull(session.scrollTurn)
+        session.cancelScroll(old)
+        assertFalse(session.guideAfterScroll(old, old.snapshotId, "NO_MOVE", frame, env))
+        assertTrue(session.guideAfterScroll(current, current.snapshotId, "NO_MOVE", frame, env))
+        assertEquals(4, sent.size)
+    }
+
+    @Test fun scrollNoMoveDoesNotStartAnotherScroll() {
+        val turn = startScroll()
+        session.guideAfterScroll(turn, turn.snapshotId, "NO_MOVE", frame, env)
+        sent.last().scroll()
+        assertNull(session.scrollTurn)
+        assertEquals(1, errors.size)
+        assertEquals(3, sent.size)
     }
 
     private fun Sent.guide() = reply("GUIDE") {
