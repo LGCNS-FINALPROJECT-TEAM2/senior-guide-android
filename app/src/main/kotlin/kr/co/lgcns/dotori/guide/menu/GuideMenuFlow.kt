@@ -101,7 +101,8 @@ sealed interface GuideEffect {
  * - 310은 「안내 끝내기 / 계속하기」만 둔다. 같은 단계에서 처음이면 한 줄만, 두 번째부터 카드.
  * - 사전 안내(314) 없이 결제 · 로그인 화면에 들어오면 직접 하라는 글을 보이고, 소리 안내가 켜져 있으면 이 안내에서 처음 한 번만 읽는다.
  *   그 뒤로는 조용히 기다린다. 보호 대기 중에는 강조 · 추가 음성 · 307 호출이 0건이다.
- * - 소리 안내가 켜져 있으면 예외 화면(306 · 310 · 503)을 한 번씩 자동으로 읽는다(APP-06-07 처리 ⑨). 보호 대기 카드는 읽지 않는다.
+ * - 소리 안내가 켜져 있으면 예외 화면(306 · 310 · 503)을 한 번씩 자동으로 읽는다(APP-06-07 처리 ⑨).
+ *   보호 대기 중에는 315 카드도, 315에서 「끝내기」로 띄운 503도 읽지 않는다.
  * - 503 「닫기」 뒤로는 무엇이 와도 표시 · 음성 0건이다.
  *
  * 메인 스레드에서만 부른다.
@@ -245,7 +246,8 @@ class GuideMenuFlow(
                 emit(GuideEffect.Speak(null, message, forced = false))
             }
             GuideCard.OFF_TRACK -> readOnce(GuideLine.OFF_TRACK_ASK, "310-2:$step")
-            GuideCard.ENDED -> readOnce(GuideLine.ENDED, "503")
+            // 보호 대기 중(315에서 「끝내기」)에는 503을 보이기만 하고 읽지 않는다(대기 중 추가 음성 0건, 12/24 석주님 리뷰).
+            GuideCard.ENDED -> if (protected == null) readOnce(GuideLine.ENDED, "503")
             GuideCard.WAITING -> Unit
         }
     }

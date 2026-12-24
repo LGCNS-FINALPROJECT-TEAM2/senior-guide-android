@@ -249,4 +249,28 @@ class GuideMenuFlowTest {
         assertFalse(flow.isWaiting)
         assertTrue(flow.allowsGuideSpeech)
     }
+
+    // ── 12/24 석주님 리뷰: 결제 대기 중 315 「끝내기」 뒤 503은 읽지 않음 ──
+
+    @Test fun endFromTheWaitingCardShows503WithoutSpeaking() {
+        normal()
+        flow.protectedEntered(Protected.PAYMENT, notifiedBefore = true)
+        flow.openMenu()
+        assertTrue(flow.isWaiting)
+        assertTrue(flow.choose(lastCard().key, GuideChoice.END))
+        assertTrue(flow.isWaiting)
+        assertEquals("중단 신호 1회", 1, count(GuideEffect.Interrupted::class.java))
+        assertEquals("503 표시 1회", 1, effects.count { it is GuideEffect.ShowCard && it.card == GuideCard.ENDED })
+        assertTrue("추가 음성 0건", speeches().isEmpty())
+        assertTrue(flow.choose(lastCard().key, GuideChoice.RESUME))
+        assertEquals("재개 신호 1회", 1, count(GuideEffect.Resumed::class.java))
+        assertTrue(speeches().isEmpty())
+    }
+
+    @Test fun endOutsideWaitingStillReads503Once() {
+        normal()
+        flow.openMenu()
+        flow.choose(lastCard().key, GuideChoice.END)
+        assertEquals(1, speeches().count { it.line == GuideLine.ENDED })
+    }
 }
