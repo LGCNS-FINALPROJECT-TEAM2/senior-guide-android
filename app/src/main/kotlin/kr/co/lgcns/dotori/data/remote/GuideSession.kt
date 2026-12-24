@@ -156,7 +156,7 @@ internal class GuideSession(
                     (returned.length !in 1..64 || session != null && session != returned))) return@receive fail(null)
             if (session == null) session = returned
             when {
-                waiting -> retry.onResponse(reply)
+                waiting -> retry.onResponse(requestId, reply)
                 reply.action is GuideAction.Wait -> {
                     pending = item.copy()
                     retry.begin(item.kind, requireNotNull(session), item.key, reply.action)
