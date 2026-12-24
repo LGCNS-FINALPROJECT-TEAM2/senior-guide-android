@@ -260,7 +260,8 @@ private fun DisabledReason(text: String) {
         style = TextStyle(
             fontSize = DotoriTokens.BODY_SP.sp,
             lineHeight = DotoriTokens.BODY_LINE_SP.sp,
-            lineBreak = LineBreak.Paragraph,
+            // 어절 단위로 줄을 바꾼다(Android 13 이상). 「눌 / 러 주세요」처럼 단어 가운데에서 끊지 않게(12/24 미리보기 200%).
+            lineBreak = LineBreak.Heading,
         ),
     )
 }
