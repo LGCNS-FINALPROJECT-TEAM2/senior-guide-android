@@ -51,17 +51,40 @@ internal class SafeRailReader(
 
     fun readTargets(): RailTargets? = try { collect() } catch (_: SecurityException) { null }
 
+    // Only the general app needs a screen marker. Never export search text or station names.
+    fun readScreen(): RailTargets? = try { collect(detectStation = true) } catch (_: SecurityException) { null }
+
     private data class Owner(val id: Int, val box: PixelBox, val visible: Boolean, val list: ScrollArea?)
 
     private fun Rect.box() = PixelBox(left, top, right, bottom)
     private fun AccessibilityNodeInfo.box() = Rect().also(::getBoundsInScreen).box()
 
-    private fun collect(): RailTargets? {
+    private fun collect(detectStation: Boolean = false): RailTargets? {
         val root = activeRoot() ?: return null
         val hits = mutableListOf<ButtonHit>()
+        val guard = StationGuard(detectStation)
         var remaining = 600
         fun visit(node: AccessibilityNodeInfo, button: Owner?, area: ScrollArea?, depth: Int): Boolean {
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return false
+            if (node.isEditable) {
+                // Do not read text, contentDescription, bounds or descendants of any input.
+                if (node.childCount != 0) {
+                    return guard.skipWrappedSearch(
+                        password = node.isPassword,
+                        marked = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive,
+                        visible = node.isVisibleToUser, focused = node.isFocused,
+                        childCount = node.childCount, editText = node.className?.toString() == "android.widget.EditText",
+                        showingHint = node.isShowingHintText, hasHint = { node.hintText != null },
+                        hasSelection = { node.textSelectionStart != -1 || node.textSelectionEnd != -1 },
+                    )
+                }
+                return guard.skipSearch(
+                    password = node.isPassword,
+                    marked = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive,
+                    leaf = node.childCount == 0, visible = node.isVisibleToUser,
+                    focused = node.isFocused, showingHint = node.isShowingHintText,
+                ) { node.hintText }
+            }
             if (sensitive(node)) return false
             val list = if (node.isScrollable) {
                 val actions = node.actionList
@@ -78,7 +101,7 @@ internal class SafeRailReader(
             if (node.isVisibleToUser || owner?.list != null) {
                 for (value in listOfNotNull(node.text, node.contentDescription)) {
                     val label = value.toString()
-                    if (protectedLabel(label)) return false
+                    if (!guard.acceptLabel(label, owner == null, node.isVisibleToUser)) return false
                     val control = RailControl.match(label) ?: continue
                     if (owner == null) continue
                     val visible = owner.visible && node.isVisibleToUser &&
@@ -93,6 +116,7 @@ internal class SafeRailReader(
             return true
         }
         if (!visit(root, null, null, 0)) return null
+        val station = guard.finish() ?: return null
         if (activeRoot()?.windowId != root.windowId) return null
         val windows = service.windows
         val active = windows.singleOrNull { it.id == root.windowId } ?: return null
@@ -101,13 +125,13 @@ internal class SafeRailReader(
         val ownButton = toriWindowId()
         val covers = windows.filter { coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton) }
             .map { Rect().also(it::getBoundsInScreen).box() }
-        return RailTargets(root.windowId, viewport, hits, covers)
+        return RailTargets(root.windowId, viewport, if (station) emptyList() else hits, covers, station = station)
     }
 }
 
 // Keep off-screen candidates local. Only the existing visible button format crosses the API boundary.
 internal fun RailTargets.homeFrame(): RailFrame? {
-    if (!viewport.valid || scrolling) return null
+    if (station || !viewport.valid || scrolling) return null
     val visible = hits.filter { it.visible }
     val children = mutableMapOf<RailControl, List<Int>>()
     val buttons = mutableMapOf<RailControl, List<Int>>()
