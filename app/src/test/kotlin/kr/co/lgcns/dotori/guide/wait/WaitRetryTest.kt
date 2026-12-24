@@ -139,7 +139,7 @@ class WaitRetryTest {
         timer.fire()
         retry.onResponse("r1", nextBody("r1", "WAIT", ""","reason":"AI_TIMEOUT","retryAfterMs":3000"""))
         timer.fire()
-        retry.onResponse("r2", nextBody("r2", "GUIDE", ""","target":{"idx":3}"""))
+        retry.onResponse("r2", nextBody("r2", "GUIDE", ""","source":"MAP","target":{"idx":3}"""))
 
         assertEquals(listOf("r1", "r2"), sender.sent.map { it.requestId })
         assertEquals(listOf("waiting", "waiting", "result"), listener.events)
@@ -237,7 +237,7 @@ class WaitRetryTest {
         assertEquals(listOf("waiting", "stopped", "waiting"), listener.events)
 
         // B의 정상 응답은 그대로 처리
-        retry.onResponse("b1", nextBody("b1", "GUIDE", ""","target":{"idx":3}"""))
+        retry.onResponse("b1", nextBody("b1", "GUIDE", ""","source":"MAP","target":{"idx":3}"""))
 
         assertEquals(listOf("waiting", "stopped", "waiting", "result"), listener.events)
         assertTrue(listener.results.single() is GuideAction.Highlight)
@@ -280,7 +280,7 @@ class WaitRetryTest {
         assertEquals(listOf("waiting", "stopped", "waiting"), listener.events)
 
         // B의 정상 응답은 그대로 처리
-        retry.onResponse("b1", nextBody("b1", "GUIDE", ""","target":{"idx":3}"""))
+        retry.onResponse("b1", nextBody("b1", "GUIDE", ""","source":"MAP","target":{"idx":3}"""))
 
         assertEquals(listOf("waiting", "stopped", "waiting", "result"), listener.events)
         assertTrue(listener.results.single() is GuideAction.Highlight)
@@ -386,7 +386,7 @@ class WaitRetryTest {
         retry.begin(RetryKind.NEXT, "gs_8a1f", "snap_0008", firstWait())
         timer.fire()
 
-        retry.onResponse("r1", nextBody("r0", "GUIDE", ""","target":{"idx":3}"""))
+        retry.onResponse("r1", nextBody("r0", "GUIDE", ""","source":"MAP","target":{"idx":3}"""))
 
         assertEquals(listOf("waiting"), listener.events)
         assertEquals(WaitRetry.State.AWAITING, retry.state)
