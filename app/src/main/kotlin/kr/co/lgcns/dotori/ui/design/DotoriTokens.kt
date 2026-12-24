@@ -31,10 +31,19 @@ object DotoriTokens {
     const val HIGHLIGHT_OUTER_LINE_DP = 1f
     const val HIGHLIGHT_INSET_DP = 10f
 
+    // 201 토리 버튼 (확정: 화면 명세 확정본 공통 규칙 · 201)
+    const val TORI_BUTTON_DP = 60f
+    const val TORI_EDGE_MARGIN_DP = 8f
+    const val TORI_START_Y_RATIO = 0.4f
+
     // 임시값 (12/21 Design token으로 교체)
     const val HIGHLIGHT_ARGB = 0xFFE8590C
     const val HIGHLIGHT_OUTER_ARGB = 0xFFFFFFFF
     const val HIGHLIGHT_CORNER_DP = 12f
     const val CARD_CORNER_DP = 20f
     const val BUTTON_CORNER_DP = 16f
+    const val TORI_FILL_ARGB = 0xFFFFFBF2
+    const val TORI_RING_ARGB = 0xFF1F5A45
+    const val TORI_RING_DP = 2f
+    const val TORI_ICON_PADDING_DP = 12f
 }
