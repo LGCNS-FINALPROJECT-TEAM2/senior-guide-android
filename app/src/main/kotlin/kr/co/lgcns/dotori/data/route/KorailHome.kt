@@ -1,5 +1,8 @@
 package kr.co.lgcns.dotori.data.route
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
 /**
  * 코레일톡 홈의 칸. 순서가 정해져 있다(석주님 12/22 홈 칸 표).
  * [label]은 커넥톰 길의 selector.text_has와 같다. 길 번호로 찾지 않고 이 글자로 찾는다.
@@ -57,13 +60,6 @@ internal object KorailHome {
             return KorailDate.choose(candidates, session, goal, elements)
         }
         return null
-    }
-
-    /** 목표의 역 이름을 화면에 나오는 모양으로 맞춘다. 화면에는 「서울」인데 목표는 「서울역」으로 올 수 있다. */
-    fun screenStations(slots: Map<String, String>): Map<String, String> = slots.mapValues { (key, value) ->
-        if (key != HomeField.DEPARTURE.spokenSlot && key != HomeField.ARRIVAL.spokenSlot) return@mapValues value
-        val name = value.trim()
-        if (name.length > 2) name.removeSuffix("역").trim() else name
     }
 
     /** 홈 칸 → 그 칸을 누르는 길. selector.text_has로 찾는다. */
@@ -125,7 +121,7 @@ internal object KorailHome {
                     // 연 · 월 · 일을 읽지 못한 것은 다른 날짜가 아니다. 못 읽은 칸과 같이 다룬다.
                     KorailDate.sameOnHome(value, date) ?: return ConnectomeDecider.Pick.No(unread)
                 }
-                ?: same(value, goal)
+                ?: sameStation(value, goal)
             if (!matched) return ConnectomeDecider.Pick.Edge(edge)
         }
         val next = map.nextOnRoute(session.feature, screen)
@@ -134,6 +130,7 @@ internal object KorailHome {
             val key = f.sayKey ?: return@mapNotNull null
             val value = values[f] ?: return@mapNotNull null
             // 사용자가 말한 값이 화면과 같으면 읽지 않는다. 다르면 모르고 지나가지 않게 읽어 드린다(3.5.1.3).
+            val same = if (f == HomeField.DEPARTURE) ::sameStation else ::same
             if (session.slots[f.spokenSlot]?.let { same(value, it) } == true) null else key to value
         }.toMap()
         return ConnectomeDecider.Pick.Edge(search, readOut)
@@ -149,10 +146,35 @@ internal object KorailHome {
                 val forArrival = candidates.filter { e ->
                     e.repeatUntil == key || e.selector?.let { s -> s.string("text") == key || s.string("text_has") == key } == true
                 }
-                ConnectomeDecider.byVisibility(forArrival, session, elements)
+                val goal = session.slots[HomeField.ARRIVAL.slot]
+                val name = goal?.let { nameOnScreen(it, elements) }
+                if (name == null || name == goal) {
+                    ConnectomeDecider.byVisibility(forArrival, session, elements)
+                } else {
+                    pickNamed(forArrival, name)
+                }
             }
             else -> ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NEED_HOME_ITEM)
         }
+
+    /** 목표 역이 목록에 어떤 글자로 나와 있는지. 똑같은 글자를 먼저 찾고, 없을 때만 끝의 「역」을 빼고 찾는다. 없으면 null이다. */
+    private fun nameOnScreen(goal: String, elements: List<UiText>): String? {
+        val names = elements.filter { it.role == "BUTTON" }.map { it.text.trim() }
+        return names.firstOrNull { same(it, goal) } ?: names.firstOrNull { sameStation(it, goal) }
+    }
+
+    /** 목표와 글자가 조금 다른 역을 짚는다. 이번 안내의 글자만 화면에 맞추고 세션의 목표는 그대로 둔다. */
+    private fun pickNamed(forArrival: List<Connectome.Edge>, name: String): ConnectomeDecider.Pick {
+        val edge = forArrival.singleOrNull { it.selector != null } ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NO_EDGE)
+        val selector = JsonObject(edge.selector.orEmpty() + ("text" to JsonPrimitive(name)))
+        return ConnectomeDecider.Pick.Edge(edge.copy(selector = selector), mapOf(HomeField.ARRIVAL.spokenSlot to name))
+    }
+
+    /** 같은 역인지. 글자가 다르면 끝의 「역」만 빼고 다시 본다(「서울역」과 「서울」). */
+    private fun sameStation(value: String, goal: String) = same(value, goal) || stationBase(value) == stationBase(goal)
+
+    private fun stationBase(name: String): String =
+        name.filterNot { it.isWhitespace() }.let { if (it.length > 2) it.removeSuffix("역") else it }
 
     /** 띄어쓰기를 빼고 같은 글자인지 본다. */
     private fun same(value: String, goal: String) = value.filterNot { it.isWhitespace() } == goal.filterNot { it.isWhitespace() }

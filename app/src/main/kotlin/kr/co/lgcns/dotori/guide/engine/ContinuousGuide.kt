@@ -87,8 +87,7 @@ internal class ContinuousGuide(
     fun start(feature: String, slots: Map<String, String>): Boolean {
         if (isGuiding || feature.isBlank()) return false
         map = loadMap()
-        val goal = if (map?.packageName == KorailHome.PACKAGE) KorailHome.screenStations(slots) else slots
-        session = GuideSession(feature, KorailDate.fill(goal, today()))
+        session = GuideSession(feature, KorailDate.fill(slots, today()))
         progress = map?.feature(feature)?.route?.takeIf { it.isNotEmpty() }?.let { GuideProgress(it.size) }
         return true
     }

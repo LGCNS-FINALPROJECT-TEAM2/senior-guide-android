@@ -5,6 +5,7 @@ import kr.co.lgcns.dotori.data.route.ConnectomeLoader
 import kr.co.lgcns.dotori.data.route.ConnectomeStep
 import kr.co.lgcns.dotori.data.route.KorailV6
 import kr.co.lgcns.dotori.data.route.UiText
+import kr.co.lgcns.dotori.data.route.string
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -442,7 +443,36 @@ class ContinuousGuideTest {
         val pick = g.see(station("도착역", "대전", "서대전")) as GuideTurn.Show
         assertEquals("e03c-pick-arrival", pick.step.edge.id)
         assertEquals("'대전'을 누르세요", pick.step.say)
+        // 짚을 글자도 화면에 있는 이름이어야 버튼을 찾는다.
+        assertEquals("대전", pick.step.edge.selector?.string("text"))
         assertEquals("e08-search", edge(g.see(home())))
+        // 반대로 화면에만 「역」이 붙어도 같은 역이다.
+        assertEquals("e08-search", edge(guide(slots = slots + ("departure" to "서울")).see(home("대전역", departure = "서울역"))))
+        val back = guide()
+        back.see(home("부산"))
+        assertEquals("'대전역'을 누르세요", (back.see(station("도착역", "대전역", "서대전역")) as GuideTurn.Show).step.say)
+        // 다른 역은 여전히 다르다. 목록에 없으면 짚지 않고 넘기게 한다.
+        val away = guide(slots = spoken)
+        assertEquals("e03b-arrival", edge(away.see(home("서대전"))))
+        assertEquals("e03d-scroll-station", edge(away.see(station("도착역", "서대전", "동대구"))))
+    }
+
+    @Test
+    fun exactStationNameComesFirstAndTheGoalStaysAsGiven() {
+        val spoken = slots + ("arrival" to "대전역")
+        // 두 이름이 다 보이면 목표와 똑같은 글자를 고른다.
+        fun say(vararg names: String): String {
+            val g = guide(slots = spoken)
+            g.see(home("부산"))
+            return (g.see(station("도착역", *names)) as GuideTurn.Show).step.say
+        }
+        assertEquals("'대전역'을 누르세요", say("대전", "대전역"))
+        assertEquals("'대전'을 누르세요", say("대전", "서대전"))
+        // 비교할 때만 맞춰 본다. 서버가 준 목표는 바꾸지 않는다.
+        val g = guide(slots = spoken)
+        listOf(home("부산"), station("도착역", "대전"), home(), trains, sheet, seats).forEach { g.see(it) }
+        g.onPicked()
+        assertTrue("대전역 가는 열차" in (g.see(seats) as GuideTurn.Confirm).step.say)
     }
 
     @Test
