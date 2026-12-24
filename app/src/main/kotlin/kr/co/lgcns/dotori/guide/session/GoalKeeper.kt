@@ -58,7 +58,7 @@ enum class GoalVerdict {
     /** 이미 처리한 발화 번호. 다시 반영하지 않는다 */
     DUPLICATE,
 
-    /** 다른 세션이거나 모르는 값. 실행하지 않는다 */
+    /** 다른 세션이거나 모르는 값(모르는 질문 유형 포함). 실행하지 않는다 */
     REJECTED,
 }
 
@@ -106,7 +106,7 @@ class GoalKeeper {
         val action = GuideResponseInterpreter.intent(r)
 
         val judgement = when {
-            !sameSession || action is GuideAction.Reject ->
+            !sameSession || action is GuideAction.Reject || isUnknownAsk(action) ->
                 skip(r, sameSession, newUtterance, GoalVerdict.REJECTED)
             !newUtterance -> skip(r, sameSession, newUtterance = false, GoalVerdict.DUPLICATE)
             action is GuideAction.Wait -> skip(r, sameSession, newUtterance, GoalVerdict.WAITING)
@@ -115,6 +115,9 @@ class GoalKeeper {
         history += judgement
         return judgement
     }
+
+    /** C1의 ask.type은 QUESTION · CONFIRM 둘뿐이다. 모르는 유형은 목표와 질문 상태를 바꾸기 전에 막는다(#38 리뷰). */
+    private fun isUnknownAsk(action: GuideAction) = action is GuideAction.Ask && action.ask.type != QUESTION && action.ask.type != CONFIRM
 
     private fun skip(r: C1IntentResponse, sameSession: Boolean, newUtterance: Boolean, verdict: GoalVerdict) =
         GoalJudgement(r.utteranceId, pending, sameSession, newUtterance, verdict = verdict, applied = false)
@@ -130,6 +133,8 @@ class GoalKeeper {
         val lost = if (after == null) emptySet() else before.keys - now.keys
         val filled = now.keys - before.keys
 
+        val isNotice = action is GuideAction.Notify
+
         // 확인한 목표 앱과 실제로 열 앱이 달라도 목표 비교만으로는 통과한다. 따로 막는다.
         val appMismatch = action is GuideAction.OpenApp &&
             (now[PACKAGE] as? JsonPrimitive)?.contentOrNull != action.packageName
@@ -138,6 +143,8 @@ class GoalKeeper {
         // 여러 조건이 함께 바뀌었다는 이유만으로 막지 않는다(#38 리뷰 ③).
         val verdict = when {
             after == null -> GoalVerdict.UNVERIFIED
+            // 안내 밖 말 알림은 목표를 바꾸지 않는다. 다른 목표가 섞여 와도 이전 목표를 둔다.
+            isNotice && now != before -> GoalVerdict.BROKEN
             lost.isNotEmpty() -> GoalVerdict.BROKEN
             changed.any { !allowed(asked, it) } -> GoalVerdict.BROKEN
             appMismatch -> GoalVerdict.BROKEN
@@ -148,7 +155,7 @@ class GoalKeeper {
         session = r.sessionId
         handled += r.utteranceId
         if (verdict == GoalVerdict.KEPT || verdict == GoalVerdict.CHANGED) goal = after
-        pending = (action as? GuideAction.Ask)?.let { kindOf(it.ask, goal) }
+        if (!isNotice) pending = (action as? GuideAction.Ask)?.let { kindOf(it.ask, goal) }
 
         return GoalJudgement(
             utteranceId = r.utteranceId,
@@ -185,5 +192,6 @@ class GoalKeeper {
         const val TASK = "task"
         const val SLOT_PREFIX = "slots."
         const val CONFIRM = "CONFIRM"
+        const val QUESTION = "QUESTION"
     }
 }

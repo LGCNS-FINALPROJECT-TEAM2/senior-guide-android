@@ -2,7 +2,7 @@
 
 되묻기에 답하거나 조건을 고친 뒤에도 같은 세션에서 기존 목표와 고치지 않은 조건이 유지되는지 판정합니다. 앱은 목표를 새로 만들지 않고 서버 intent 응답의 `goal`만 비교합니다. 기준 계약은 C1 0.11.0입니다.
 
-코드: `guide/session/GoalKeeper.kt` · `guide/state/GoalConversation.kt` · 시험: `GoalKeeperTest` 18개 · `GoalConversationTest` 9개 · `GoalReplayTest` 9개
+코드: `guide/session/GoalKeeper.kt` · `guide/state/GoalConversation.kt` · 시험: `GoalKeeperTest` 18개 · `GoalConversationTest` 16개 · `GoalReplayTest` 9개
 
 ## 판정 방법
 
@@ -16,7 +16,7 @@
 | UNVERIFIED | 응답에 goal이 없음 | 이전 목표 유지 |
 | WAITING | WAIT. 같은 발화 번호로 다시 묻기 | 반영 안 함 |
 | DUPLICATE | 이미 처리한 발화 번호 | 반영 안 함 |
-| REJECTED | 다른 세션이거나 모르는 status | 실행 안 함 |
+| REJECTED | 다른 세션이거나 모르는 status, 모르는 질문 유형 | 실행 안 함 |
 
 질문 종류마다 바뀌어도 되는 값입니다.
 
@@ -26,7 +26,7 @@
 | TASK (08) | task |
 | CONDITION · CONFIRM (09) · 질문 없음 | slots 안의 값 |
 
-`ask.type`은 QUESTION과 CONFIRM 둘뿐입니다. QUESTION이 앱을 묻는지 할 일을 묻는지는 그때의 goal로 정합니다. goal에 package가 없으면 APP, package만 있으면 TASK, 둘 다 있으면 CONDITION입니다. 실서버도 이 모양으로 goal을 보내는지는 미검증입니다.
+`ask.type`은 QUESTION과 CONFIRM 둘뿐입니다. 다른 유형은 첫 응답이어도 REJECTED로 막고 목표와 질문 상태를 바꾸지 않습니다. QUESTION이 앱을 묻는지 할 일을 묻는지는 그때의 goal로 정합니다. goal에 package가 없으면 APP, package만 있으면 TASK, 둘 다 있으면 CONDITION입니다. 실서버도 이 모양으로 goal을 보내는지는 미검증입니다.
 
 단순 확인(CONFIRM)과 되묻기(QUESTION)는 `asked` 칸으로 구분합니다.
 
@@ -46,6 +46,8 @@ CHANGED는 값이 바뀌었다는 뜻이고, 사용자 요청과 일치하는지
 실제 서버에서 도착역만 고쳤을 때 출발역 · 날짜 · 인원이 유지되는지는 **실서버 미검증**입니다. 우진님과 공동 시험에서 앱은 유지 여부를, 플랫폼은 같은 요청과 AI 응답을 대조합니다.
 
 취소(DONE + USER_CANCELLED)와 중단(STOP + USER_DECLINED)은 goal이 없어도 세션 · 중복 · 유효성 검사를 통과하면 원래 동작과 사유를 PassOn으로 다음 처리기에 넘깁니다. 취소는 종료, 확인 거절은 세션을 두고 진행만 멈춥니다.
+
+안내 밖 말 알림(GUIDE + notices)도 PassOn으로 넘깁니다. 목표는 늘 그대로 둡니다. 알림에 다른 목표가 섞여 오면 BROKEN으로 기록하고 알림만 넘깁니다. 기다리던 질문이 있으면 그대로 두고 다시 답할 수 있게 합니다.
 
 OPEN_APP의 `app.package`가 확인한 목표 앱(`goal.package`)과 다르면 BROKEN으로 막고 앱 열기를 보류합니다.
 
@@ -110,7 +112,10 @@ OPEN_APP의 `app.package`가 확인한 목표 앱(`goal.package`)과 다르면 B
 | 취소 | 확인 질문에 「그만할래」 → DONE + USER_CANCELLED | PassOn(Done). 종료, 이전 질문에 답하지 않음 |
 | 확인 거절 | 확인 질문에 「아니요」 → STOP + USER_DECLINED | PassOn(Stop). 진행만 멈추고 세션 · 목표 유지 |
 | 거절 뒤 수정 질문 | 확인 질문에 「아니요」 → goal 없는 「어떻게 바꿀까요?」 → 부산으로 | 새 질문을 보이고 답 1건만 같은 세션으로 보냄. 목표는 그대로, 다음 goal에서 도착만 바뀜(CHANGED) |
-| 거절 뒤 보호 | 같은 흐름에서 다음 goal의 앱이 바뀜, goal 없는 확인 · 앱 열기 · 모르는 질문 종류, 다른 세션 질문 | 앱 변경은 Hold(BROKEN), goal 없는 확인 · 앱 열기 · 모르는 질문 종류는 Hold(UNVERIFIED), 다른 세션은 Ignore |
+| 거절 뒤 보호 | 같은 흐름에서 다음 goal의 앱이 바뀜, goal 없는 확인 · 앱 열기 · 모르는 질문 종류, 다른 세션 질문 | 앱 변경은 Hold(BROKEN), goal 없는 확인 · 앱 열기는 Hold(UNVERIFIED), 모르는 질문 유형 · 다른 세션은 Ignore |
+| 모르는 질문 유형 | 첫 응답(goal 없음 · 있음), 기존 목표가 있을 때 바뀐 goal과 함께 | Ignore(REJECTED). 질문 없음, 답 0건, 목표 그대로 |
+| 수정 뒤 알림 | 도착지를 부산으로 고치고 앱을 연 뒤 「글자 크게 해 줘」 → GUIDE + notices | PassOn(Notify). 부산 목표 유지, 같은 알림은 한 번만 |
+| 확인 중 알림 | 확인 질문에 「글자 크게 해 줘」 → GUIDE + notices → 네 | 알림을 넘기고 확인 질문을 그대로 둠. 「네」는 1건 |
 | 앱 불일치 | 코레일톡 확인 뒤 OPEN_APP의 app.package가 다른 앱 | Hold(BROKEN). 앱 열기 보류 |
 
 늦게 도착한 응답(현재 기다리는 발화 번호와 다른 응답)은 호출부가 `receive()` 전에 버리는지 석주님이 서버 연결 때 확인합니다. 같은 발화 번호의 WAIT 재시도는 허용합니다.

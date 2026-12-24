@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonPrimitive
 import kr.co.lgcns.dotori.guide.response.C1IntentResponse
 import kr.co.lgcns.dotori.guide.response.GuideAction
+import kr.co.lgcns.dotori.guide.session.AskKind
 import kr.co.lgcns.dotori.guide.session.GoalVerdict
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -138,9 +139,9 @@ class GoalConversationTest {
         val open = chat.receive(intent("utt-3", status = "OPEN_APP", extra = ""","app":{"package":"com.korail.talk"}"""))
         assertEquals(GoalVerdict.UNVERIFIED, (open as GoalStep.Hold).verdict)
 
-        // QUESTION · CONFIRM이 아닌 모르는 질문 종류는 되묻기로 치지 않는다.
+        // QUESTION · CONFIRM이 아닌 모르는 질문 종류는 실행하지 않는다.
         val unknown = chat.receive(intent("utt-4", extra = ""","ask":{"type":"SELECT","text":"고르세요","options":[]}"""))
-        assertEquals(GoalVerdict.UNVERIFIED, (unknown as GoalStep.Hold).verdict)
+        assertEquals(GoalStep.Ignore(GoalVerdict.REJECTED), unknown)
         assertNull(chat.answer("부산으로"))
         assertEquals(1, chat.answersSent)
     }
@@ -156,6 +157,113 @@ class GoalConversationTest {
         assertEquals(GoalStep.Ignore(GoalVerdict.REJECTED), chat.receive(other))
         assertNull("이전 확인 질문에 이미 답했으므로 보낼 것이 없다", chat.answer("부산으로"))
         assertEquals(1, chat.answersSent)
+    }
+
+    // ---------- 지원하지 않는 질문 유형 ----------
+
+    private val unknownAsk = ""","ask":{"type":"UNKNOWN","text":"고르세요","options":["가","나"]}"""
+
+    @Test
+    fun unknownFirstAskWithoutGoalMakesNoQuestion() {
+        val chat = GoalConversation()
+        assertEquals(GoalStep.Ignore(GoalVerdict.REJECTED), chat.receive(intent("utt-1", extra = unknownAsk)))
+        assertNull(chat.prompt)
+        assertNull(chat.goal)
+        assertNull(chat.answer("가"))
+        assertEquals(0, chat.answersSent)
+    }
+
+    @Test
+    fun unknownFirstAskWithGoalDoesNotStoreIt() {
+        val chat = GoalConversation()
+        assertEquals(GoalStep.Ignore(GoalVerdict.REJECTED), chat.receive(intent("utt-1", extra = """$unknownAsk,"goal":$rail""")))
+        assertNull(chat.prompt)
+        assertNull("목표를 저장하지 않는다", chat.goal)
+        assertNull(chat.answer("가"))
+        // 그 뒤에 온 정상 확인은 처음처럼 받는다.
+        assertTrue(chat.receive(intent("utt-2", extra = confirm)) is GoalStep.Confirm)
+        assertNotNull(chat.answer("네"))
+    }
+
+    @Test
+    fun unknownAskWithChangedGoalKeepsTheGoal() {
+        val chat = confirming()
+        assertNotNull(chat.answer("부산으로"))
+        val step = chat.receive(intent("utt-2", extra = """$unknownAsk,"goal":${railWith("부산")}"""))
+        assertEquals(GoalStep.Ignore(GoalVerdict.REJECTED), step)
+        assertEquals("대전", value(chat, "slots.arrival"))
+        assertNull(chat.answer("가"))
+        assertEquals(1, chat.answersSent)
+    }
+
+    // ---------- 안내 중 안내 밖 말 알림(GUIDE + notices) ----------
+
+    private val notices = ""","notices":[{"reason":"DEVICE_SETTING","text":"글자 크기는 휴대폰 설정에서 바꿔 주세요"}]"""
+
+    /** 도착지를 부산으로 고치고 앱까지 열어 안내 중인 대화 */
+    private fun guidingToBusan(): GoalConversation = confirming().apply {
+        answer("부산으로")
+        val edited = ""","ask":{"type":"CONFIRM","text":"맞으세요?","options":["YES","NO"]},"goal":${railWith("부산")}"""
+        assertTrue(receive(intent("utt-2", extra = edited)) is GoalStep.Confirm)
+        answer("네")
+        val open = ""","goal":${railWith("부산")},"app":{"package":"com.korail.talk"}"""
+        assertEquals(GoalStep.OpenApp("com.korail.talk"), receive(intent("utt-3", status = "OPEN_APP", extra = open)))
+    }
+
+    private fun notified(step: GoalStep) = ((step as GoalStep.PassOn).action as GuideAction.Notify).notices.single()
+
+    @Test
+    fun noticeAfterEditPassesOnAndKeepsEditedGoal() {
+        val chat = guidingToBusan()
+        val before = chat.goal
+        val step = chat.receive(intent("utt-4", status = "GUIDE", extra = notices))
+
+        assertEquals("DEVICE_SETTING", notified(step).reason)
+        assertEquals("고친 목표 그대로", before, chat.goal)
+        assertEquals("부산", value(chat, "slots.arrival"))
+        // 같은 알림이 다시 와도 한 번만 넘긴다.
+        assertEquals(GoalStep.Ignore(GoalVerdict.DUPLICATE), chat.receive(intent("utt-4", status = "GUIDE", extra = notices)))
+    }
+
+    @Test
+    fun noticeNeverChangesTheGoal() {
+        // 알림에 다른 목표가 섞여 와도 알림만 넘긴다. 조건이 바뀐 것, 채워진 것, 빠진 것 모두 같다.
+        val odd = listOf(
+            railWith("대전"),
+            railWith("부산").replace("\"passengers\":2", "\"passengers\":2,\"time\":\"15:00\""),
+            """{"package":"com.korail.talk","task":"book_ticket","slots":{"arrival":"부산"}}""",
+        )
+        for (goal in odd) {
+            val chat = guidingToBusan()
+            val before = chat.goal
+            notified(chat.receive(intent("utt-4", status = "GUIDE", extra = """$notices,"goal":$goal""")))
+            assertEquals(goal, before, chat.goal)
+            assertEquals(GoalVerdict.BROKEN, (chat.log.last() as GoalLogLine.Received).judgement.verdict)
+        }
+    }
+
+    @Test
+    fun noticeWhileConfirmingLeavesTheQuestionOpen() {
+        val chat = confirming()
+        assertNotNull(chat.answer("글자 크게 해 줘"))
+        notified(chat.receive(intent("utt-2", status = "GUIDE", extra = """$notices,"goal":$rail""")))
+        assertTrue(chat.prompt is GoalStep.Confirm)
+        assertNotNull("확인 질문에 다시 답할 수 있다", chat.answer("네"))
+        assertNull(chat.answer("네"))
+        // 다음 응답도 확인 질문 뒤의 답으로 판정한다.
+        chat.receive(intent("utt-3", status = "OPEN_APP", extra = ""","goal":$rail,"app":{"package":"com.korail.talk"}"""))
+        assertEquals(AskKind.CONFIRM, (chat.log.last() as GoalLogLine.Received).judgement.asked)
+    }
+
+    @Test
+    fun noticeFromOtherSessionOrWithoutNoticesIsIgnored() {
+        val chat = guidingToBusan()
+        val other: C1IntentResponse = json.decodeFromString(
+            """{"sessionId":"gs_other","requestId":"req-x","utteranceId":"utt-4","status":"GUIDE"$notices}""",
+        )
+        assertEquals(GoalStep.Ignore(GoalVerdict.REJECTED), chat.receive(other))
+        assertEquals(GoalStep.Ignore(GoalVerdict.REJECTED), chat.receive(intent("utt-5", status = "GUIDE")))
+        assertEquals("부산", value(chat, "slots.arrival"))
     }
 
     // ---------- 확인한 앱과 열 앱 ----------
