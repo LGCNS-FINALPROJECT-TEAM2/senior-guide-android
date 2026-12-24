@@ -309,12 +309,17 @@ internal class ConfirmingGuide(
 
     /**
      * 아직 보내지 않은 「아니요」를 보낸다. 바꿀 값을 먼저 들었어도 확인 화면 그대로면 보낸다. 보낼 것이 없으면 null이다.
+     * 홈 · 로그인 · 로딩처럼 다른 화면이 한 번이라도 나오면 보내지 않고 버린다.
      * 이미 값을 들었으면 화면을 한 번 더 읽게 해, 다음 안내가 「아니요」와 같은 화면 번호를 쓰지 않게 한다.
      */
     private fun sendOwedNo(snapshotId: String): List<ConfirmCommand>? {
         val no = owedNo ?: return null
         val sameSnapshot = snapshotId == no.oldSnapshotId
-        if (!sameSnapshot && (no.screen == null || guide.screen != no.screen)) return null
+        if (!sameSnapshot && (no.screen == null || guide.screen != no.screen)) {
+            // 확인 화면을 떠났다. 돌아와도 옛 카드의 대답을 보내지 않게 버린다.
+            owedNo = null
+            return null
+        }
         guide.repeatLast()
         if (sameSnapshot) return emptyList()
         owedNo = null

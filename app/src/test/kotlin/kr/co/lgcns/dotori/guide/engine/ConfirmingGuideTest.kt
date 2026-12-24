@@ -493,6 +493,36 @@ class ConfirmingGuideTest {
         assertEquals("e10a-pick-seat", edge(see(seats)))
     }
 
+    private fun noSent() = log.filterIsInstance<ConfirmCommand.Send>().count { it.request.answer == "NO" }
+
+    @Test
+    fun oldNoIsDroppedAfterLeavingForHomeAndEditing() {
+        toCard()
+        choose("c1", ConfirmChoice.EDIT)
+        see(home())
+        run(g.onEdited(mapOf("arrival" to "부산")))
+        see(seats)
+        assertEquals(0, noSent())
+        // 고친 목표로 안내는 이어진다.
+        assertEquals("e03b-arrival", edge(see(home())))
+    }
+
+    @Test
+    fun oldNoIsDroppedAfterLeavingForLogin() {
+        toCard()
+        choose("c1", ConfirmChoice.EDIT)
+        see(loginForm)
+        see(seats)
+        assertEquals(0, noSent())
+        // 수정하지 않기로 하면 처음부터 다시 확인한다. 로그인 화면을 거쳤으니 자리부터 다시 고른다.
+        run(g.askAgain())
+        assertEquals("e10a-pick-seat", edge(see(seats)))
+        inner.onPicked()
+        val again = sent(see(seats))
+        assertNull(again.confirmId)
+        assertEquals(0, noSent())
+    }
+
     @Test
     fun noIsDroppedWhenTheScreenWasLeft() {
         toCard()
