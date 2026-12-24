@@ -431,6 +431,21 @@ class ContinuousGuideTest {
     }
 
     @Test
+    fun stationNameWithSuffixIsTheSameStation() {
+        // 사용자가 「서울역」이라고 답하면 목표도 「서울역」으로 온다(AI-02 시나리오 S22). 화면에는 「서울」로 나온다.
+        val spoken = mapOf("departure" to "서울역", "arrival" to "대전역 ", "date" to "2026-12-24")
+        assertEquals("e08-search", edge(guide(slots = spoken).see(home())))
+        val g = guide(slots = spoken)
+        assertEquals("e02-departure", edge(g.see(home("부산", departure = "용산"))))
+        assertEquals("e03-pick-departure", edge(g.see(station("출발역", "서울", "용산"))))
+        assertEquals("e03b-arrival", edge(g.see(home("부산"))))
+        val pick = g.see(station("도착역", "대전", "서대전")) as GuideTurn.Show
+        assertEquals("e03c-pick-arrival", pick.step.edge.id)
+        assertEquals("'대전'을 누르세요", pick.step.say)
+        assertEquals("e08-search", edge(g.see(home())))
+    }
+
+    @Test
     fun unreadSpokenDepartureIsReadAgainThenAsked() {
         val g = guide(slots = slots + ("departure" to "서울"))
         assertEquals(GuideTurn.ReadAgain, g.see(home(departure = "선택")))

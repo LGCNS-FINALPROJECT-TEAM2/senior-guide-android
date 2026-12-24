@@ -59,6 +59,13 @@ internal object KorailHome {
         return null
     }
 
+    /** 목표의 역 이름을 화면에 나오는 모양으로 맞춘다. 화면에는 「서울」인데 목표는 「서울역」으로 올 수 있다. */
+    fun screenStations(slots: Map<String, String>): Map<String, String> = slots.mapValues { (key, value) ->
+        if (key != HomeField.DEPARTURE.spokenSlot && key != HomeField.ARRIVAL.spokenSlot) return@mapValues value
+        val name = value.trim()
+        if (name.length > 2) name.removeSuffix("역").trim() else name
+    }
+
     /** 홈 칸 → 그 칸을 누르는 길. selector.text_has로 찾는다. */
     fun fieldEdges(edges: List<Connectome.Edge>): Map<HomeField, Connectome.Edge> =
         HomeField.entries.mapNotNull { field ->
