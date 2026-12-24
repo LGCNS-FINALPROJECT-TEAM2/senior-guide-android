@@ -62,6 +62,7 @@ object GuideResponseInterpreter {
         CONFIRM -> when {
             r.target == null || r.confirm == null -> mismatch("CONFIRM에는 target과 confirm이 필요")
             r.scroll != null -> mismatch("CONFIRM에는 scroll이 오지 않음")
+            !isSure(r) -> unsure()
             else -> GuideAction.ConfirmBeforeTap(r.target, r.confirm)
         }
         ASK -> when {
@@ -74,10 +75,9 @@ object GuideResponseInterpreter {
             r.target != null || r.scroll != null -> mismatch("next의 OPEN_APP에는 target · scroll이 오지 않음")
             else -> GuideAction.OpenApp(r.app.packageName, r.app.deeplink, r.say)
         }
-        PICK_BY_USER -> pickByUser(r.reason, r.choices, r.say)
+        PICK_BY_USER -> pickByUser(r.reason, r.say)
         NEED_IMAGE -> when {
-            r.target != null || r.scroll != null || r.choices.isNotEmpty() ->
-                mismatch("NEED_IMAGE에는 target · scroll · choices가 오지 않음")
+            r.target != null || r.scroll != null -> mismatch("NEED_IMAGE에는 target · scroll이 오지 않음")
             else -> GuideAction.NeedImage(r.say)
         }
         WAIT -> waitAction(r.reason, r.retryAfterMs, r.say)
@@ -96,7 +96,7 @@ object GuideResponseInterpreter {
         } else {
             GuideAction.OpenApp(r.app.packageName, r.app.deeplink, r.say)
         }
-        PICK_BY_USER -> pickByUser(r.reason, emptyList(), r.say)
+        PICK_BY_USER -> pickByUser(r.reason, r.say)
         WAIT -> waitAction(r.reason, r.retryAfterMs, r.say)
         STOP -> stop(r.reason, r.say, blocked = null)
         DONE -> GuideAction.Done(r.say, userCancelled = r.reason == USER_CANCELLED)
@@ -144,15 +144,24 @@ object GuideResponseInterpreter {
         if (policy == TapPolicy.CONFIRM_THEN_GUIDE && r.confirmedId == null) {
             return mismatch("CONFIRM_THEN_GUIDE에는 confirmedId가 필요")
         }
+        if (!isSure(r)) return unsure()
         return GuideAction.Highlight(target, policy, r.say, r.sub, r.confirmedId)
     }
 
-    private fun pickByUser(reason: String?, choices: List<C1Choice>, say: String?): GuideAction = when {
+    /**
+     * 칸을 짚어도 되는지(C1 0.17.0). AI 판단은 점수가 [SURE] 이상일 때만이고, 점수가 없으면 확실하지 않은 것으로 본다.
+     * 지도(MAP)와 규칙(RULE)은 점수에 뜻이 없어 보지 않는다. source가 없거나 다른 값이면 AI처럼 점수를 본다.
+     */
+    private fun isSure(r: C1NextResponse): Boolean =
+        r.source == "MAP" || r.source == "RULE" || (r.confidence != null && r.confidence >= SURE)
+
+    /** 서버의 말은 짚을 칸을 가리키므로 읽지 않는다. 표시 쪽이 「직접 골라 주세요」를 쓴다. */
+    private fun unsure() = GuideAction.PickByUser(AI_UNSURE, canRetry = false, say = null)
+
+    /** 후보를 받지 않는다(C1 0.17.3). 옛 서버가 choices를 보내도 개수와 상관없이 무시한다. */
+    private fun pickByUser(reason: String?, say: String?): GuideAction = when {
         reason == null -> mismatch("PICK_BY_USER에는 reason이 필요")
-        choices.isNotEmpty() && choices.size != 2 -> mismatch("choices는 두 곳")
-        choices.isNotEmpty() && reason != AI_UNSURE && reason != NO_AI_CONSENT ->
-            mismatch("choices는 AI_UNSURE · NO_AI_CONSENT일 때만")
-        else -> GuideAction.PickByUser(reason, choices, canRetry = reason == AI_RETRY_EXHAUSTED, say)
+        else -> GuideAction.PickByUser(reason, canRetry = reason == AI_RETRY_EXHAUSTED, say)
     }
 
     private fun waitAction(reason: String?, retryAfterMs: Long?, say: String?): GuideAction = when {
@@ -186,6 +195,8 @@ object GuideResponseInterpreter {
         GuideAction.Reject(RejectCause.UNKNOWN_VALUE, "모르는 $field: $value")
 
     private fun mismatch(detail: String) = GuideAction.Reject(RejectCause.CONTRACT_MISMATCH, detail)
+
+    private const val SURE = 0.9
 
     private const val GUIDE = "GUIDE"
     private const val CONFIRM = "CONFIRM"

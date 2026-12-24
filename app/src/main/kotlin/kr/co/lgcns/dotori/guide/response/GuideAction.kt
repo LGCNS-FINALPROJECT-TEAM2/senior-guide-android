@@ -30,12 +30,12 @@ sealed interface GuideAction {
     data class OpenApp(val packageName: String, val deeplink: String?, val say: String?) : GuideAction
 
     /**
-     * 강조 없이 직접 고르게 한다. [choices]가 있으면 두 곳을 같이 강조한다.
+     * 강조 없이 직접 고르게 한다. 서버는 후보를 주지 않는다. 커넥톰의 고르기(열차 · 좌석 개별 강조)와는 다른 것이다.
+     * [say]가 null이면 표시 쪽의 기본 말(「직접 골라 주세요」)을 쓴다.
      * [canRetry]면 [다시 해 볼게요] 버튼을 함께 보여 준다(`AI_RETRY_EXHAUSTED`).
      */
     data class PickByUser(
         val reason: String,
-        val choices: List<C1Choice>,
         val canRetry: Boolean,
         val say: String?,
     ) : GuideAction
