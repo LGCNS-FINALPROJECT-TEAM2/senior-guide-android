@@ -4,7 +4,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kr.co.lgcns.dotori.guide.response.C1Ask
 import kr.co.lgcns.dotori.guide.response.C1IntentResponse
 import kr.co.lgcns.dotori.guide.response.GuideAction
@@ -106,14 +105,16 @@ class GoalKeeper {
     fun accept(r: C1IntentResponse): GoalJudgement {
         val sameSession = session == null || session == r.sessionId
         val newUtterance = r.utteranceId !in handled
+        // 일반 해석기는 다른 앱 실행을 거절한다. 목표 비교에서는 같은 불일치를 BROKEN으로 보류한다.
         val action = GuideResponseInterpreter.intent(r)
+        val appMismatch = GuideResponseInterpreter.openAppMismatch(r)
 
         val judgement = when {
-            !sameSession || action is GuideAction.Reject || isUnknownAsk(action) ->
+            !sameSession || (action is GuideAction.Reject && !appMismatch) || isUnknownAsk(action) ->
                 skip(r, sameSession, newUtterance, GoalVerdict.REJECTED)
             !newUtterance -> skip(r, sameSession, newUtterance = false, GoalVerdict.DUPLICATE)
             action is GuideAction.Wait -> skip(r, sameSession, newUtterance, GoalVerdict.WAITING)
-            else -> compare(r, action)
+            else -> compare(r, action, appMismatch)
         }
         history += judgement
         return judgement
@@ -125,7 +126,7 @@ class GoalKeeper {
     private fun skip(r: C1IntentResponse, sameSession: Boolean, newUtterance: Boolean, verdict: GoalVerdict) =
         GoalJudgement(r.utteranceId, pending, sameSession, newUtterance, verdict = verdict, applied = false)
 
-    private fun compare(r: C1IntentResponse, action: GuideAction): GoalJudgement {
+    private fun compare(r: C1IntentResponse, action: GuideAction, appMismatch: Boolean): GoalJudgement {
         val asked = pending
         val before = goal?.values.orEmpty()
         val after = GuideGoal.from(r.goal)
@@ -137,10 +138,6 @@ class GoalKeeper {
         val filled = now.keys - before.keys
 
         val isNotice = action is GuideAction.Notify
-
-        // 확인한 목표 앱과 실제로 열 앱이 달라도 목표 비교만으로는 통과한다. 따로 막는다.
-        val appMismatch = action is GuideAction.OpenApp &&
-            (now[PACKAGE] as? JsonPrimitive)?.contentOrNull != action.packageName
 
         // CHANGED는 값이 바뀌었다는 뜻이다. 사용자가 요청한 변경과 일치하는지까지 보장하지 않는다.
         // 여러 조건이 함께 바뀌었다는 이유만으로 막지 않는다(#38 리뷰 ③).
