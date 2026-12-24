@@ -27,5 +27,20 @@
     <string name="text_mic">말로 하기</string>
     <string name="goal_sent">「%1$s」라고 전했어요.</string>
     <string name="answer_by_voice">직접 말하기</string>
+    <!-- 204 · 206 시작 카드 (3.4.1.2). 화면 명세 확정본 204 · 206 문구, 학습 안내는 12/22 확정 문구 -->
+    <string name="start_confirm_title">%1$s, 맞으세요?</string>
+    <string name="start_edit_title">무엇을 바꿀까요?</string>
+    <string name="start_open_title">%1$s를 열까요?</string>
+    <string name="start_edit">수정하기</string>
+    <string name="start_yes">네, 맞아요</string>
+    <string name="start_open">%1$s 열기</string>
+    <string name="start_learning">이건 아직 익히는 중이에요. 같이 찾아볼게요</string>
+    <string name="start_opening">%1$s를 열고 있어요</string>
+    <!-- 404 미설치 안내 (APP-07-10, 12/23 석주님 리뷰) -->
+    <string name="start_missing_title">%1$s가 폰에 없어요</string>
+    <string name="start_missing_body">설치하고 다시 불러 주세요</string>
+    <string name="start_close">닫기</string>
+    <!-- 206 열기를 쓸 수 없을 때 버튼 위 이유 (임시 문구, 확정 전) -->
+    <string name="start_open_blocked">지금은 %1$s를 열 수 없어요. 잠시 뒤 다시 눌러 주세요</string>
     <string name="answer_limit_end">잘 알아듣지 못했어요</string>
 </resources>
