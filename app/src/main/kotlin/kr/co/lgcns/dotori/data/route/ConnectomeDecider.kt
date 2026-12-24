@@ -236,7 +236,8 @@ internal object ConnectomeDecider {
 
     const val HOME_PREFIX = "home_"
 
-    private val PLACEHOLDER = Regex("\\{([a-z_]+)}")
+    // Android ICU에서는 리터럴 중괄호를 양쪽 모두 이스케이프해야 한다.
+    private val PLACEHOLDER = Regex("""\{([a-z_]+)\}""")
 
     /** 「{arrival}」 자리를 채운다. 하나라도 값이 없으면 null. */
     internal fun fill(text: String, values: Map<String, String>): String? {
