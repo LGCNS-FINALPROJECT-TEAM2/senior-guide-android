@@ -72,7 +72,11 @@ class HighlightSession {
         if (seq <= lastSeq || seq <= staleUpTo) return HighlightCommand.Keep
         lastSeq = seq
         val current = showing
-        if (current != null && current.step == step && current.target == target) return HighlightCommand.Keep
+        // 단계 · 위치 · 문구가 모두 같을 때만 그대로 둔다. 같은 단계 · 위치에서 문구만 바뀌면(「아래로」 → 「위로 스크롤해 주세요」)
+        // 새 글로 다시 그린다. 단계는 이미 읽었으므로 speak=false(방향이 바뀐 때 읽기는 3.2.1.3, 12/24 석주님 리뷰 ①).
+        if (current != null && current.step == step && current.target == target && current.message == message) {
+            return HighlightCommand.Keep
+        }
         val show = HighlightCommand.Show(step, target, message, speak = step !in spoken)
         showing = show
         return show

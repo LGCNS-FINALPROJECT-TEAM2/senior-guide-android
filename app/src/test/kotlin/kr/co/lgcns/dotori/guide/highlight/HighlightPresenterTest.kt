@@ -1,5 +1,6 @@
 package kr.co.lgcns.dotori.guide.highlight
 
+import kr.co.lgcns.dotori.interaction.overlay.BubblePlacement
 import kr.co.lgcns.dotori.interaction.overlay.Box
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,12 +10,14 @@ import org.junit.Test
 class HighlightPresenterTest {
     private class FakeDisplay(var works: Boolean = true) : HighlightDisplay {
         val shown = mutableListOf<String>()
+        val messages = mutableListOf<String>()
         val keepClears = mutableListOf<List<Box>>()
         var visible = false
         var hides = 0
         override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
             if (!works) return false
             shown += command.step
+            messages += command.message
             keepClears += keepClear
             visible = true
             return true
@@ -190,5 +193,77 @@ class HighlightPresenterTest {
         assertTrue(presenter.isShowing)
         assertEquals(2, display.shown.size)
         assertEquals(listOf("302"), spoken)
+    }
+
+    // ── 12/24 석주님 리뷰 ① 같은 단계 · 위치에서 문구만 바뀌면 새 글로 ──
+
+    @Test fun sameStepAndPlaceWithNewTextRedrawsTheNewTextWithoutSpeaking() {
+        presenter.showBubble("scroll", "아래로 스크롤해 주세요.")
+        presenter.showBubble("scroll", "위로 스크롤해 주세요.")
+        presenter.showBubble("scroll", "위로 스크롤해 주세요.")
+        assertEquals("두 번만 그린다", 2, display.shown.size)
+        assertEquals("위로 스크롤해 주세요.", display.messages.last())
+        assertEquals("방향이 바뀐 때 읽기는 3.2.1.3에서", listOf("scroll"), spoken)
+        assertTrue(presenter.isShowing)
+    }
+
+    @Test fun newTextOnTheSameHighlightAlsoRedraws() {
+        presenter.show("305", station, "대전을 눌러 주세요")
+        presenter.show("305", station, "아래로 스크롤해 주세요")
+        presenter.show("305", station, "아래로 스크롤해 주세요")
+        assertEquals(2, display.shown.size)
+        assertEquals("아래로 스크롤해 주세요", display.messages.last())
+        assertEquals(listOf("305"), spoken)
+    }
+
+    // ── 12/24 석주님 리뷰 ② 말풍선만 표시할 때 배치 실패는 표시 실패 ──
+
+    /** [HighlightOverlay]처럼 말풍선만 그릴 때 놓을 자리가 없으면 창을 띄우지 않고 false를 돌려주는 표시 객체. */
+    private class PlacingDisplay : HighlightDisplay {
+        var drawn = 0
+        var visible = false
+        override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
+            if (command.target == null) {
+                val spot = BubblePlacement.alone(
+                    bubbleWidth = 864f, bubbleHeight = 84f, screenWidth = 1080f, screenHeight = 2340f,
+                    margin = 22f, keepClear = keepClear + neighbors,
+                )
+                if (!spot.clear) {
+                    visible = false
+                    return false
+                }
+            }
+            drawn++
+            visible = true
+            return true
+        }
+        override fun hide() {
+            visible = false
+        }
+    }
+
+    private val topAndBottom = listOf(Box(0f, 0f, 1080f, 400f), Box(0f, 1940f, 1080f, 2340f))
+
+    @Test fun bubbleOnlyWithNoRoomIsNotShownOrSpokenUntilThereIsRoom() {
+        val placing = PlacingDisplay()
+        val said = mutableListOf<String>()
+        val p = HighlightPresenter(placing) { step, _ -> said += step }
+        assertFalse(p.showBubble("300", "코레일톡 첫 화면이에요", topAndBottom))
+        assertFalse("표시 중 상태가 남지 않음", p.isShowing)
+        assertEquals("발화 0회", 0, said.size)
+        assertEquals(0, placing.drawn)
+        assertTrue("보호 영역을 풀고 같은 안내", p.showBubble("300", "코레일톡 첫 화면이에요"))
+        assertTrue(p.isShowing)
+        assertTrue(placing.visible)
+        assertEquals("이때 처음 1회 읽음", listOf("300"), said)
+    }
+
+    @Test fun highlightStaysWhenOnlyTheBubbleHasNoRoom() {
+        val placing = PlacingDisplay()
+        val said = mutableListOf<String>()
+        val p = HighlightPresenter(placing) { step, _ -> said += step }
+        assertTrue("강조선은 보이므로 표시 성공", p.show("302", departure, "출발역을 눌러 주세요", keepClear = topAndBottom))
+        assertTrue(p.isShowing)
+        assertEquals(listOf("302"), said)
     }
 }
