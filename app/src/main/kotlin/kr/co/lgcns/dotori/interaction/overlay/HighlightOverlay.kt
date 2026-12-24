@@ -227,7 +227,8 @@ internal class HighlightView(
         canvas.translate(box.left + pad, box.top + pad)
         layout.draw(canvas)
         canvas.restore()
-        report(listOfNotNull(drawn, Box(box.left - dx, box.top - dy, box.right - dx, box.bottom - dy)))
+        val tailArea = spot.tailArea?.let { Box(it.left - dx, it.top - dy, it.right - dx, it.bottom - dy) }
+        report(listOfNotNull(drawn, Box(box.left - dx, box.top - dy, box.right - dx, box.bottom - dy), tailArea))
     }
 
     private fun Box.toRectF() = RectF(left, top, right, bottom)
