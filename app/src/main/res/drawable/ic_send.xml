@@ -1,0 +1,8 @@
+<!-- 203 보내기(화살표) 아이콘. 선 2dp, 28dp 기준. 색은 쓰는 곳에서 tint로 정한다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp" android:height="28dp"
+    android:viewportWidth="28" android:viewportHeight="28">
+    <path android:strokeColor="#FF000000" android:strokeWidth="2" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:fillColor="#00000000"
+        android:pathData="M14,23 V5 M6.5,12.5 L14,5 L21.5,12.5" />
+</vector>

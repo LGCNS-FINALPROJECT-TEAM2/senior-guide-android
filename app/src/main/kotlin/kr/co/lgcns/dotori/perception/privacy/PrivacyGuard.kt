@@ -32,6 +32,11 @@ internal enum class RailControl(val idx: Int, val label: String) {
     }
 }
 
+internal fun isStationTitle(label: String) = when (label.trim()) {
+    "출발역 선택", "도착역 선택" -> true
+    else -> false
+}
+
 internal fun protectedLabel(s: String): Boolean {
     val compact = s.filterNot(Char::isWhitespace)
     return listOf("비밀번호","카드번호","결제수단","결제할티켓","본인인증","인증번호","휴대폰인증",
