@@ -233,7 +233,10 @@ internal class ConfirmingGuide(
     fun onResponse(response: InterpretedResponse): List<ConfirmCommand> {
         val asking = state as? State.Asking ?: return emptyList()
         val request = asking.request
-        if (response.requestId != request.requestId || response.key != request.snapshotId) return emptyList()
+        // WAIT를 받은 요청은 끝났다. 재조회에서 발급한 새 번호의 응답만 받는다.
+        if (asking.waiting || response.requestId != request.requestId || response.key != request.snapshotId) {
+            return emptyList()
+        }
         return when (val action = response.action) {
             is GuideAction.ConfirmBeforeTap -> {
                 val read = readJourney()
@@ -251,8 +254,7 @@ internal class ConfirmingGuide(
                     listOf(ConfirmCommand.Refused)
                 }
             }
-            // 같은 요청의 WAIT가 또 와도 한 번만 기다린다.
-            is GuideAction.Wait -> if (asking.waiting) emptyList() else {
+            is GuideAction.Wait -> {
                 state = asking.copy(waiting = true)
                 listOf(ConfirmCommand.Wait(request.requestId, action.retryAfterMs, action.say))
             }
@@ -269,10 +271,10 @@ internal class ConfirmingGuide(
         }
     }
 
-    /** WAIT 뒤 다시 묻기. 같은 화면 번호에 새 요청 번호를 쓴다. 기다리던 요청이 [requestId]가 아니면 아무것도 보내지 않는다. */
+    /** 해당 요청의 WAIT를 받은 뒤에만 같은 화면 번호와 새 요청 번호로 다시 묻는다. */
     fun askWaiting(requestId: String): List<ConfirmCommand> {
         val asking = state as? State.Asking ?: return emptyList()
-        if (asking.request.requestId != requestId) return emptyList()
+        if (!asking.waiting || asking.request.requestId != requestId) return emptyList()
         val request = ConfirmRequest(asking.request.snapshotId, newRequestId(), stuck = "WAITING")
         state = asking.copy(request = request, waiting = false)
         return listOf(ConfirmCommand.Send(request))
@@ -364,14 +366,13 @@ internal class ConfirmingGuide(
      */
     private fun sendOwedNo(snapshotId: String): List<ConfirmCommand>? {
         val no = owedNo ?: return null
-        val sameSnapshot = snapshotId == no.oldSnapshotId
-        if (!sameSnapshot && (no.screen == null || guide.screen != no.screen)) {
+        if (no.screen == null || guide.screen != no.screen) {
             // 확인 화면을 떠났다. 돌아와도 옛 카드의 대답을 보내지 않게 버린다.
             owedNo = null
             return null
         }
         guide.repeatLast()
-        if (sameSnapshot) return emptyList()
+        if (snapshotId == no.oldSnapshotId) return emptyList()
         owedNo = null
         val send = ConfirmCommand.Send(ConfirmRequest(snapshotId, newRequestId(), confirmId = no.confirmId, answer = NO))
         return if (state == State.Editing) listOf(send) else listOf(send, ConfirmCommand.ReadScreen)
