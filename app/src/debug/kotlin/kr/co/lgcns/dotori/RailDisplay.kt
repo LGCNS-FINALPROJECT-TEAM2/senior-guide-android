@@ -69,6 +69,8 @@ internal class RailDisplay(
         highlightedTarget = null
     }
 
+    fun continueFromHere() = trial?.continueFromHere()
+
     fun hide() {
         clearTap()
         presenter.hide()
@@ -136,6 +138,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
     private var last: GuideTurn? = null
     private var lastWindow: Int? = null
     private var displayedEdge: Connectome.Edge? = null
+    private var returnTo: String? = null
     var offTrack = false
         private set
     val waiting get() = last is GuideTurn.Wait || last == GuideTurn.WaitLogin
@@ -159,6 +162,12 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         displayedEdge = (last as? GuideTurn.Show)?.step?.edge?.takeIf { it.action == "TAP" }
     }
 
+    fun continueFromHere() {
+        returnTo = null
+        displayedEdge = null
+        engine.repeatLast()
+    }
+
     fun next(screen: RailTargets): Display? {
         event = null
         offTrack = false
@@ -166,6 +175,10 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         val elements = screen.labels.map { UiText(if (it.button == null) "TEXT" else "BUTTON", it.text) }
         event = engine.onScreen(UUID.randomUUID().toString(), elements)
         val turn = event
+        returnTo?.let { origin ->
+            if (engine.screen != origin) return null
+            returnTo = null
+        }
         displayedEdge?.let { edge ->
             val screenKey = engine.screen
             if (turn == GuideTurn.WaitLogin || turn is GuideTurn.Confirm || turn is GuideTurn.Done) {
@@ -173,6 +186,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             } else if (screenKey != null && screenKey != edge.from) {
                 displayedEdge = null
                 offTrack = screenKey != edge.to && turn is GuideTurn.Show
+                if (offTrack) returnTo = edge.from
             }
         }
         val previous = (last as? GuideTurn.Show)?.step?.edge

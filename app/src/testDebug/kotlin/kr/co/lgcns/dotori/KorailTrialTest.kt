@@ -62,6 +62,13 @@ class KorailTrialTest {
         assertFalse(r.offTrack)
         r.next(frame(date))
         assertTrue(r.offTrack)
+        assertNull(r.next(frame(date)))
+        assertEquals("e03b-arrival", r.next(frame(home("부산", other)))?.id)
+        r.highlightShown()
+        r.next(frame(date))
+        assertTrue(r.offTrack)
+        r.continueFromHere()
+        assertEquals("e05-pick-date", r.next(frame(date))?.id)
 
         val expected = route()
         expected.next(frame(home("부산", other)))

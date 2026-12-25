@@ -284,6 +284,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                 suspendBooking()
             }
             GuideEffect.Resumed, GuideEffect.Continued -> if (railReader?.localGuide == true) {
+                if (effect == GuideEffect.Continued) display?.continueFromHere()
                 handler.removeCallbacks(reread)
                 handler.post(reread)
             }
