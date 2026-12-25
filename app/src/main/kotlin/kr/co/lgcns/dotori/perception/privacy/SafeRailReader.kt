@@ -1,6 +1,8 @@
 package kr.co.lgcns.dotori.perception.privacy
 
 import android.accessibilityservice.AccessibilityService
+import kr.co.lgcns.dotori.data.remote.BookingLabels
+import kr.co.lgcns.dotori.data.remote.BookingObservation
 import android.app.KeyguardManager
 import android.graphics.Rect
 import android.os.Build
@@ -66,7 +68,13 @@ internal class SafeRailReader(
 
     private val itemKeys by lazy { RailItemKeys() }
 
-    private fun collect(detectStation: Boolean = false): RailTargets? {
+    fun readBooking(): BookingObservation? {
+        val labels = BookingLabels()
+        val screen = try { collect(booking = labels) } catch (_: SecurityException) { null } ?: return null
+        return labels.finish(screen.window, screen.viewport, screen.covers)
+    }
+
+    private fun collect(detectStation: Boolean = false, booking: BookingLabels? = null): RailTargets? {
         val root = activeRoot() ?: return null
         val local = mutableListOf<LocalLabel>()
         val swapBounds = mutableSetOf<PixelBox>()
@@ -78,6 +86,7 @@ internal class SafeRailReader(
         fun visit(node: AccessibilityNodeInfo, button: Owner?, area: ScrollArea?, depth: Int): Boolean {
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return false
             if (node.isEditable) {
+                if (booking != null) return false
                 // Do not read text, contentDescription, bounds or descendants of any input.
                 if (node.childCount != 0) {
                     return guard.skipWrappedSearch(
@@ -120,6 +129,10 @@ internal class SafeRailReader(
                 for (value in listOfNotNull(node.text, node.contentDescription)) {
                     val label = value.toString()
                     if (!guard.acceptLabel(label, owner == null, node.isVisibleToUser)) return false
+                    if (booking != null && node.isVisibleToUser) {
+                        val enabled = owner?.takeIf { it.visible && (it.list == null || it.list.bounds.contains(it.box)) }
+                        if (!booking.accept(label, enabled?.id, enabled?.box, node.isSelected)) return false
+                    }
                     if (entries != null && node.isVisibleToUser) {
                         entries.label(label)
                         if (list != null && owner != null && owner.visible && list.bounds.contains(owner.box)) {

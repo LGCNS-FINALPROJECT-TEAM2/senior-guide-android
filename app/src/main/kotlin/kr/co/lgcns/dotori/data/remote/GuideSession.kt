@@ -7,6 +7,9 @@ import java.io.IOException
 import java.util.UUID
 import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.BuildConfig
+import kr.co.lgcns.dotori.guide.engine.ConfirmCommand
+import kr.co.lgcns.dotori.guide.engine.ConfirmRequest
+import kr.co.lgcns.dotori.guide.engine.ContinuousGuide
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.session.GuideCloseGate
 import kr.co.lgcns.dotori.guide.state.GoalConversation
@@ -75,11 +78,22 @@ internal class GuideSession(
 ) {
     private data class Pending(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
-        val requestId: String, val scrollStuck: String? = null,
+        val requestId: String, val scrollStuck: String? = null, val booking: BookingFlow? = null,
     )
     private val serverScroll = ServerScroll(::id)
     var scrollTurn: ScrollTurn? = null
         private set
+    private var flow: BookingFlow? = null
+    val bookingSlots: Map<String, String>?
+        get() {
+            val goal = currentGoal ?: return null
+            if ((goal["task"] as? JsonPrimitive)?.contentOrNull != "book_ticket" ||
+                (goal["package"] as? JsonPrimitive)?.contentOrNull != PrivacyGuard.RAIL) return null
+            val slots = goal["slots"] as? JsonObject
+            return listOf("arrival", "departure", "date", "passengers", "seat_class").mapNotNull { key ->
+                (slots?.get(key) as? JsonPrimitive)?.contentOrNull?.let { key to it }
+            }.toMap()
+        }
     private var session: String? = null
     // The server owns the session goal. Do not echo arbitrary response fields into a screen payload.
     var currentGoal: JsonObject? = null
@@ -109,6 +123,7 @@ internal class GuideSession(
 
     fun guideIntent(text: String, type: GuideInput, installed: Set<String>): Boolean {
         if (closed || pending != null || pausedRetry != null || text.isBlank() || text.length > 500) return false
+        detachBooking()
         val fields = buildJsonObject {
             putJsonArray("installedApps") { supportedPackages.filter { it in installed }.forEach { add(it) } }
             putJsonObject("input") {
@@ -163,7 +178,7 @@ internal class GuideSession(
     private fun nextScreen(
         frame: RailFrame, env: RailEnvironment, snapshotId: String, requestId: String, scrollStuck: String?,
     ): Boolean {
-        if (closed || held || pendingQuestion != null || session == null || pending != null || pausedRetry != null ||
+        if (closed || held || flow != null || pendingQuestion != null || session == null || pending != null || pausedRetry != null ||
             env.versionName.isBlank() || env.versionCode <= 0) return false
         if (currentGoal?.get("package")?.jsonPrimitive?.content?.let { it != PrivacyGuard.RAIL } == true) return false
         // Use the current window measured for this frame, not the maximum display size.
@@ -183,6 +198,55 @@ internal class GuideSession(
         return true
     }
 
+    fun bindBooking(
+        guide: ContinuousGuide, read: () -> BookingScreen?, emit: (ConfirmCommand) -> Unit,
+    ): BookingFlow? {
+        if (closed || held || pendingQuestion != null || session == null || pending != null ||
+            pausedRetry != null || flow != null || !guide.isGuiding) return null
+        return BookingFlow(guide, timer, read, emit, ::sendBooking, ::cancelBookingRequest, ::id)
+            .also { flow = it }
+    }
+
+    private fun detachBooking() {
+        val owner = flow
+        flow = null
+        owner?.stop()
+    }
+
+    private fun cancelBookingRequest() {
+        if (pending?.booking == null) return
+        pending = null
+        call?.cancel()
+        call = null
+    }
+
+    private fun sendBooking(owner: BookingFlow, request: ConfirmRequest, screen: BookingScreen): Boolean {
+        if (owner !== flow || closed || held || pendingQuestion != null || session == null || pending != null ||
+            pausedRetry != null) return false
+        val env = screen.env
+        if (env.versionName.isBlank() || env.versionCode <= 0) return false
+        val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return false
+        val payload = screen.payload() ?: return false
+        val fields = buildJsonObject {
+            putJsonObject("app") {
+                put("package", PrivacyGuard.RAIL)
+                put("versionName", env.versionName)
+                put("versionCode", env.versionCode)
+            }
+            put("device", device.toJson())
+            put("screen", payload)
+            put("stuck", request.stuck)
+            if (request.answer != null) {
+                putJsonObject("confirmation") {
+                    put("confirmId", requireNotNull(request.confirmId))
+                    put("answer", request.answer)
+                }
+            }
+        }
+        send(Pending(RetryKind.NEXT, request.snapshotId, fields, null, request.requestId, booking = owner))
+        return true
+    }
+
     private fun request(route: String, body: JsonObject): Request {
         val json = body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
         return connection.request(route, json).newBuilder()
@@ -197,7 +261,7 @@ internal class GuideSession(
             put("sessionId", session)
             put("requestId", requestId)
             put(if (next) "snapshotId" else "utteranceId", item.key)
-            if (waiting || next) put("stuck", if (waiting) "WAITING" else item.scrollStuck ?: "NONE")
+            if (item.booking == null && (waiting || next)) put("stuck", if (waiting) "WAITING" else item.scrollStuck ?: "NONE")
             item.fields.forEach { (k, v) -> if (!waiting || k != "input") put(k, v) }
         }
         call = sender.send(request(if (next) "next" else "intent", body)) receive@{ response ->
@@ -205,7 +269,7 @@ internal class GuideSession(
             call = null
             val raw = response.getOrElse {
                 val error = (it as? HttpFailure)?.error
-                if (error?.serverBusy == true) {
+                if (error?.serverBusy == true && item.booking == null) {
                     return@receive offerRetry(item, waiting, error)
                 }
                 // Lost response: retry only on explicit request, with the original IDs and frozen body.
@@ -230,8 +294,12 @@ internal class GuideSession(
             if (reply.requestId != requestId || reply.key != item.key || reply.action is GuideAction.Reject)
                 return@receive fail(null)
             // The resolver also knows child ids, but this request advertised parents only.
-            val target = (reply.action as? GuideAction.Highlight)?.target
-            if (target != null) {
+            val highlight = reply.action as? GuideAction.Highlight
+            if (item.booking == null && (reply.action is GuideAction.ConfirmBeforeTap ||
+                    highlight?.tapPolicy == TapPolicy.CONFIRM_THEN_GUIDE || highlight?.confirmedId != null))
+                return@receive fail(null)
+            val target = highlight?.target
+            if (target != null && item.booking == null) {
                 val control = item.frame?.buttons?.keys?.singleOrNull { it.idx == target.idx }
                 if (control == null || !target.text.isNullOrBlank() && target.text != control.label)
                     return@receive fail(null)
@@ -239,6 +307,19 @@ internal class GuideSession(
             if (next) {
                 val returned = Json.parseToJsonElement(raw).jsonObject["sessionId"]?.jsonPrimitive?.contentOrNull
                 if (returned != null && returned != session) return@receive fail(null)
+            }
+            if (item.booking != null) {
+                pending = null
+                val action = reply.action
+                if (GuideResponseInterpreter.consentRevoked(action) || action is GuideAction.Done) {
+                    closed = true
+                    session = null
+                    detachBooking()
+                    result(action, null)
+                } else if (!item.booking.receive(reply)) {
+                    fail(null)
+                }
+                return@receive
             }
             when {
                 waiting -> retry.onResponse(requestId, reply)
@@ -337,12 +418,14 @@ internal class GuideSession(
 
     private fun fail(error: GuideHttpError?) {
         pending = null
+        flow?.invalidate()
         retry.cancel()
         failed(error)
     }
 
     fun screenChanged() {
         scrollTurn = null
+        flow?.invalidate()
         val old = pending ?: return
         if (old.kind != RetryKind.NEXT) return
         pending = null
@@ -362,6 +445,7 @@ internal class GuideSession(
         if (closed) return
         closed = true
         currentGoal = null
+        detachBooking()
         pending = null
         clearBusyRetry()
         retry.cancel()

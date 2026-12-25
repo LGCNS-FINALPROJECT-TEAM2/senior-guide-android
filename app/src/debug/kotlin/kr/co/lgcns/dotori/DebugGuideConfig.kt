@@ -11,6 +11,8 @@ import android.os.Looper
 import android.view.WindowManager
 import androidx.compose.runtime.*
 import kr.co.lgcns.dotori.data.remote.*
+import kr.co.lgcns.dotori.data.route.ConnectomeLoad
+import kr.co.lgcns.dotori.data.route.ConnectomeLoader
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
@@ -36,6 +38,41 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
     private val speech = DebugGuideSpeech(this, handler).let { GuideSpeech(it::read, it::cancel) }
     private var session: GuideSession? = null
+    private var booking: BookingCoordinator? = null
+    private val refreshBooking = Runnable { booking?.refresh() }
+    override val bookingWindow: Int? get() = booking?.window
+
+    private fun startBooking() {
+        if (booking != null) return
+        val active = session ?: return
+        val slots = active.bookingSlots ?: return
+        val service = guideService as? DotoriAccessibilityService ?: return
+        val reader = railReader ?: return
+        val map = ConnectomeLoader.loadInstalled(this, "connectome/ok01-korail-map_v6.json",
+            PrivacyGuard.RAIL) as? ConnectomeLoad.Ready ?: return
+        val info = installed(PrivacyGuard.RAIL) ?: return
+        val coordinator = BookingCoordinator(map.map, reader::readBooking, {
+            val bounds = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
+            RailEnvironment(info.versionName.orEmpty(), info.longVersionCode,
+                service.resources.configuration.fontScale, bounds.width(), bounds.height())
+        }, BookingOverlay(service, speech))
+        if (!coordinator.attach(active, slots)) return
+        booking = coordinator
+        coordinator.refresh()
+    }
+
+    override fun suspendBooking() {
+        handler.removeCallbacks(refreshBooking)
+        booking?.invalidate()
+    }
+
+    override fun bookingEvent(owner: CharSequence?, window: Int) {
+        val current = booking ?: return
+        if (owner != null && owner.toString() != PrivacyGuard.RAIL) return suspendBooking()
+        handler.removeCallbacks(refreshBooking)
+        if (owner == null || current.window != window) current.invalidate()
+        handler.postDelayed(refreshBooking, 80L)
+    }
     private var cards = StartCardFlow()
     private var display: RailDisplay? = null
     private fun renderer(): RailDisplay? {
@@ -172,6 +209,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                     val area = it.bounds.area()
                     visible = presenter.show("home-" + action.target.idx, area, line, (boxes - area) + swap, boxes + swap)
                 }, view::hide)
+                if (visible) startBooking()
                 if (visible) "첫 안내 위치를 확인했습니다." else "현재 화면에서 위치를 확인할 수 없습니다."
             }
             action is GuideAction.PickByUser && frame != null -> {
@@ -234,6 +272,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         }
         cards.targetAppShown()
         if (!cards.isConfirmed) return
+        startBooking()
         when (display?.render(targets)) {
             GuideTurn.ReadAgain -> {
                 handler.removeCallbacks(reread)
@@ -286,7 +325,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         handler.removeCallbacks(reread)
         display?.hide()
         firstHome.invalidate()
-        session?.screenChanged()
+        if (booking == null) session?.screenChanged()
     }
 
     override fun onHomeReady(frame: RailFrame) = firstHome.ready(frame)
@@ -349,6 +388,9 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     override fun closeGuide() {
+        handler.removeCallbacks(refreshBooking)
+        booking?.close()
+        booking = null
         cards = StartCardFlow()
         cardValues = null
         handler.removeCallbacks(reread)

@@ -29,6 +29,7 @@ internal fun ReserveConfirmCard(
     onChoice: (Choice) -> Unit,
     modifier: Modifier = Modifier,
     resetKey: Any? = card,
+    voiceAction: (@Composable () -> Unit)? = null,
 ) {
     val maxHeight = startCardMaxHeight()
     when (card) {
@@ -43,6 +44,7 @@ internal fun ReserveConfirmCard(
             body = card.journey.lines(),
             maxHeight = maxHeight,
         ) {
+            voiceAction?.invoke()
             ChoiceButtons(
                 secondaryLabel = stringResource(R.string.start_edit),
                 primaryLabel = stringResource(R.string.start_yes),
@@ -57,6 +59,7 @@ internal fun ReserveConfirmCard(
                 .filter { it.isNotBlank() }.joinToString("\n"),
             maxHeight = maxHeight,
         ) {
+            voiceAction?.invoke()
             ChoiceButtons(
                 secondaryLabel = stringResource(R.string.start_edit),
                 primaryLabel = stringResource(R.string.reserve_checked),

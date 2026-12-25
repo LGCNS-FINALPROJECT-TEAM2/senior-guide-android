@@ -137,6 +137,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
                     overlays.clear()
                     statusBar.clear()
                     shade.clear()
+                    app.suspendBooking()
                     unlock.screenOff(app.guideIdentity)
                     app.screenChanged(null, -1)
                 }
@@ -178,6 +179,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         if (statusBar.ignore(this, event, app.trackedRailWindow)) return
         // An overlay redraw must not cancel a pending read of the underlying screen.
         if (event != null && isGuideOverlayEvent(event)) return
+        app.bookingEvent(event?.packageName, event?.windowId ?: -1)
         if (event?.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             if (reader.localGuide && event.packageName?.toString() == PrivacyGuard.RAIL &&
                 event.windowId == app.trackedRailWindow && reader.currentWindow() == event.windowId) {
@@ -210,7 +212,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     }
 
     private fun isGuideOverlayEvent(event: AccessibilityEvent): Boolean {
-        val rail = app.trackedRailWindow?.takeIf { it >= 0 } ?: return false
+        val rail = (app.bookingWindow ?: app.trackedRailWindow)?.takeIf { it >= 0 } ?: return false
         val id = event.windowId
         if (id < 0 || id == rail) return false
         val owner = event.packageName

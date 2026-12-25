@@ -181,6 +181,14 @@ internal class ConfirmingGuide(
     /** 응답을 못 받은 요청. 끊김 · 429 · 503 뒤에는 이 값을 그대로(같은 requestId로) 다시 보낸다. */
     val pending: ConfirmRequest? get() = (state as? State.Asking)?.request
 
+    fun invalidateScreen() {
+        owedNo = null
+        if (state != State.Editing && state != State.Idle && state != State.Tapped) {
+            reset()
+            guide.repeatLast()
+        }
+    }
+
     fun onScreen(snapshotId: String, elements: List<UiText>, login: LoginFacts = LoginFacts.UNKNOWN): List<ConfirmCommand> {
         if (!guide.isGuiding) return emptyList()
         val turn = guide.onScreen(snapshotId, elements, login)

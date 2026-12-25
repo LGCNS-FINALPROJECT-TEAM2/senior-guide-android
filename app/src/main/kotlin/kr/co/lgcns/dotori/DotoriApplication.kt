@@ -55,6 +55,10 @@ internal open class DotoriApplication : Application() {
         target: C1Target, expected: RailFrame, show: (Position.Highlight) -> Unit, hide: () -> Unit,
     ): Position = tracker?.showHighlight(target, expected, show, hide) ?: Position.Hold.STALE
 
+    open fun bookingEvent(owner: CharSequence?, window: Int) {}
+    open fun suspendBooking() {}
+    open val bookingWindow: Int? get() = null
+
     protected var guideService: android.accessibilityservice.AccessibilityService? = null
         private set
 

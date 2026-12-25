@@ -1,7 +1,12 @@
 package kr.co.lgcns.dotori.data.remote
 
+import java.time.LocalDate
 import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.BuildConfig
+import kr.co.lgcns.dotori.data.route.KorailV6
+import kr.co.lgcns.dotori.data.route.UiText
+import kr.co.lgcns.dotori.guide.engine.*
+import kr.co.lgcns.dotori.guide.confirm.ReserveCard
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.ShadeRefresh
@@ -127,6 +132,570 @@ class GuideSessionTest {
         }
         assertTrue(results.last().first is GuideAction.Ask)
         assertFalse(session.guideNext(frame, env))
+    }
+
+    private val commands = mutableListOf<ConfirmCommand>()
+    private lateinit var flow: BookingFlow
+    private val seats = listOf("좌석 선택", "순방향", "창측", "내측").map { UiText("TEXT", it) } +
+        listOf(UiText("BUTTON", "예매"), UiText("BUTTON", "닫기"))
+    private val target = BookingButton(7, "예매", PixelBox(10, 300, 300, 380))
+    private val journey = Journey("서울", "대전", "12월 24일", "15:45", "가상 좌석", "어른 1명")
+    private var page: BookingScreen? = BookingScreen(target, env, seats, journey)
+    private var onRead: () -> Unit = {}
+    private val highlights get() = commands.filterIsInstance<ConfirmCommand.Highlight>()
+
+    private class Display : BookingDisplay {
+        var card: ReserveCard? = null
+        var choose: ((Boolean) -> Unit)? = null
+        var beginListening: (() -> ((String) -> Unit)?)? = null
+        val shown = mutableListOf<PixelBox>()
+        var edits = 0
+        override fun clear() { card = null; choose = null; beginListening = null }
+        override fun card(card: ReserveCard, select: (Boolean) -> Unit, beginVoice: () -> ((String) -> Unit)?) {
+            this.card = card
+            choose = select
+            beginListening = beginVoice
+        }
+        override fun edit() { edits++ }
+        override fun highlight(box: PixelBox) { shown += box }
+    }
+
+    private val display = Display()
+    private var observed: BookingObservation? = null
+    private val coordinator = BookingCoordinator(KorailV6.map, { observed }, { env }, display)
+
+    private fun observe(vararg text: String, buttons: List<String> = emptyList()): BookingObservation {
+        val labels = BookingLabels()
+        text.forEach { assertTrue(labels.accept(it)) }
+        buttons.forEachIndexed { index, value -> assertTrue(labels.accept(value, index, target.bounds)) }
+        return requireNotNull(labels.finish(42, PixelBox(0, 0, 1080, 2400), emptyList()))
+    }
+
+    private fun seatPage(seat: String?) = observe(
+        "좌석 선택", "순방향", "창측", "내측", seat?.let { "선택한 좌석 $it" } ?: "좌석 미확인",
+        buttons = listOf("예매", "닫기"),
+    )
+
+    private fun toRealCard(seat: String? = "18호차 6C", updatedDate: String? = null) {
+        assertTrue(session.guideIntent("가상 요청", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
+        sent.last().reply("OPEN_APP") {
+            putJsonObject("app") { put("package", PrivacyGuard.RAIL) }
+            putJsonObject("goal") {
+                put("package", PrivacyGuard.RAIL)
+                put("task", "book_ticket")
+                putJsonObject("slots") { put("arrival", "대전"); put("date", "2026-12-24") }
+            }
+        }
+        assertTrue(session.guideNext(frame, env))
+        sent.last().guide()
+        assertTrue(coordinator.attach(session, requireNotNull(session.bookingSlots)))
+        val trains = listOf("이전날", "다음날", "조회옵션", "새로고침")
+        listOf(
+            observe("어디로 떠나볼까요?", buttons = listOf("열차 조회", "장바구니", "출발역 서울 선택됨",
+                "도착역 대전 선택됨", "출발역 도착역 바꾸기", "가는날, 2026년 12월 24일(목) 12:00", "인원, 어른 1명, 버튼")),
+            observe(buttons = trains + listOfNotNull(updatedDate)),
+            observe("출발 시각 15:45", buttons = trains + listOf("좌석 선택", "바로 예매", "운행 정보", "일반실")),
+            seatPage(seat),
+        ).forEach { observed = it; coordinator.refresh() }
+        assertEquals(3, sent.size)
+        sent.last().reply("CONFIRM") {
+            put("source", "MAP")
+            putJsonObject("target") { put("idx", 0) }
+            putJsonObject("confirm") { put("kind", "BOOK"); put("confirmId", "c313"); put("say", "확인") }
+        }
+        assertNotNull(display.card)
+        assertTrue(display.shown.isEmpty())
+    }
+
+    private fun allow313(id: String = "c313") = sent.last().reply("GUIDE") {
+        put("source", "MAP")
+        putJsonObject("target") { put("idx", 0); put("text", "예매") }
+        put("tapPolicy", "CONFIRM_THEN_GUIDE")
+        put("confirmedId", id)
+    }
+
+    @Test fun integrated313UsesLatestVisibleDateInsteadOfHomeOrGoal() {
+        toRealCard(updatedDate = "가는날, 2026년 12월 25일(금) 12:00")
+        val card = display.card as ReserveCard.Journey
+        assertTrue("2026년 12월 25일(금) 15:45" in card.journey.lines())
+    }
+
+    @Test fun integrated313ApprovesOnceAndDoesNotSendJourney() {
+        toRealCard()
+        assertTrue(display.card.toString(), display.card is ReserveCard.Journey)
+        val card = display.card as ReserveCard.Journey
+        assertEquals("서울 → 대전\n2026년 12월 24일(목) 15:45\n18호차 6C, 어른 1명", card.journey.lines())
+        val press = requireNotNull(display.choose)
+        press(true)
+        press(true)
+        assertEquals(4, sent.size)
+        assertEquals("YES", sent.last().body["confirmation"]!!.jsonObject["answer"]!!.jsonPrimitive.content)
+        for (request in sent.drop(2)) for (secret in listOf("서울", "대전", "15:45", "6C", "어른", "12월"))
+            assertFalse(secret in request.body.toString())
+        assertTrue(display.shown.isEmpty())
+        allow313()
+        allow313()
+        assertEquals(listOf(target.bounds), display.shown)
+    }
+
+    @Test fun integrated313MissingSeatUsesDirectCheckAndWaitNeverReplaysYes() {
+        toRealCard(null)
+        assertTrue(display.card is ReserveCard.Unreadable)
+        display.choose!!(true)
+        sent.last().waiting()
+        assertTrue(display.shown.isEmpty())
+        requireNotNull(tick).invoke()
+        assertFalse("confirmation" in sent.last().body)
+        allow313()
+        assertEquals(1, display.shown.size)
+    }
+
+    @Test fun integrated313VoiceApprovalBeforeButtonSendsOneYes() {
+        toRealCard()
+        val heard = requireNotNull(display.beginListening!!())
+        val press = display.choose!!
+        heard("네, 맞아요")
+        press(false)
+        heard("네")
+
+        assertEquals(4, sent.size)
+        assertEquals("YES", sent.last().body["confirmation"]?.jsonObject?.get("answer")?.jsonPrimitive?.content)
+        assertFalse(sent.last().body.toString().contains("맞아요"))
+        assertTrue(display.shown.isEmpty())
+        allow313()
+        assertEquals(1, display.shown.size)
+    }
+
+    @Test fun integrated313ButtonApprovalBeforeVoiceSendsOneYes() {
+        toRealCard()
+        val heard = requireNotNull(display.beginListening!!())
+        display.choose!!(true)
+        heard("아니요")
+
+        assertEquals(4, sent.size)
+        assertEquals("YES", sent.last().body["confirmation"]?.jsonObject?.get("answer")?.jsonPrimitive?.content)
+        assertEquals(0, display.edits)
+    }
+
+    @Test fun integrated313VoiceDeclineBeforeButtonSendsOneNo() {
+        toRealCard()
+        val heard = requireNotNull(display.beginListening!!())
+        val press = display.choose!!
+        heard("아니요")
+        press(true)
+
+        assertEquals(4, sent.size)
+        assertEquals("NO", sent.last().body["confirmation"]?.jsonObject?.get("answer")?.jsonPrimitive?.content)
+        assertEquals(1, display.edits)
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313DirectCheckIgnoresVoiceYesAndAcceptsButton() {
+        toRealCard(null)
+        requireNotNull(display.beginListening!!())("네")
+        assertEquals(3, sent.size)
+        display.choose!!(true)
+        assertEquals(4, sent.size)
+        assertEquals("YES", sent.last().body["confirmation"]?.jsonObject?.get("answer")?.jsonPrimitive?.content)
+    }
+
+    @Test fun integrated313DiscardsVoiceAfterScreenChanges() {
+        toRealCard()
+        val heard = requireNotNull(display.beginListening!!())
+        observed = seatPage("18호차 7D")
+        coordinator.refresh()
+        val requestCount = sent.size
+        heard("네")
+        assertEquals(requestCount, sent.size)
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313EditSendsNoOnce() {
+        toRealCard()
+        val press = display.choose!!
+        press(false)
+        press(true)
+        assertEquals(1, display.edits)
+        assertEquals(4, sent.size)
+        assertEquals("NO", sent.last().body["confirmation"]!!.jsonObject["answer"]!!.jsonPrimitive.content)
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313EditedSeatRequiresFreshCardAndRejectsOldPress() {
+        toRealCard()
+        val old = display.choose!!
+        old(false)
+        sent.last().reply("STOP") { put("reason", "USER_DECLINED") }
+        observed = seatPage("18호차 7D")
+        coordinator.refresh()
+        assertEquals(5, sent.size)
+        assertFalse("confirmation" in sent.last().body)
+        sent.last().reply("CONFIRM") {
+            put("source", "MAP")
+            putJsonObject("target") { put("idx", 0) }
+            putJsonObject("confirm") { put("kind", "BOOK"); put("confirmId", "new"); put("say", "재확인") }
+        }
+        assertEquals("18호차 7D, 어른 1명", (display.card as ReserveCard.Journey).journey.seat)
+        old(true)
+        assertEquals(5, sent.size)
+        display.choose!!(true)
+        assertEquals("new", sent.last().body["confirmation"]!!.jsonObject["confirmId"]!!.jsonPrimitive.content)
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313ScreenOffCancelsPendingApproval() {
+        toRealCard()
+        display.choose!!(true)
+        coordinator.invalidate()
+        assertTrue(sent.last().cancelled)
+        allow313()
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313ChangedSeatBeforeTapDiscardsChoice() {
+        toRealCard()
+        observed = seatPage("18호차 7D")
+        display.choose!!(true)
+        assertEquals(3, sent.size)
+        assertNull(display.card)
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313DismissedCardCannotApprove() {
+        toRealCard()
+        val press = display.choose!!
+        coordinator.invalidate()
+        press(true)
+        assertEquals(3, sent.size)
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313WrongApprovalNeverHighlights() {
+        toRealCard()
+        display.choose!!(true)
+        allow313("old")
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313LateResponseOnChangedWindowNeverHighlights() {
+        toRealCard()
+        display.choose!!(true)
+        observed = observed!!.copy(window = 43)
+        allow313()
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313BlockedOrAmbiguousTargetIsRejected() {
+        val labels = BookingLabels()
+        assertFalse(labels.accept("카드번호"))
+        val bounds = target.bounds
+        val viewport = PixelBox(0, 0, 1080, 2400)
+        labels.accept("예매", 1, bounds)
+        assertNull(labels.finish(1, viewport, listOf(bounds)))
+        labels.accept("예매", 2, bounds)
+        assertNull(labels.finish(1, viewport, emptyList()))
+    }
+
+    private fun startBooking() {
+        open()
+        val guide = ContinuousGuide(today = { LocalDate.of(2026, 12, 23) }) { KorailV6.map }
+        assertTrue(guide.start("book_ticket", mapOf("arrival" to "대전", "date" to "2026-12-24")))
+        flow = requireNotNull(session.bindBooking(guide, { onRead(); page }, { commands.add(it) }))
+        fun buttons(vararg labels: String) = labels.map { UiText("BUTTON", it) }
+        flow.onScreen(listOf(UiText("TEXT", "어디로 떠나볼까요?")) +
+            buttons("열차 조회", "장바구니", "출발역 서울", "출발역 도착역 바꾸기", "도착역 대전",
+                "가는날 2026년 12월 24일 (목) 15:20", "인원, 어른 1명", "좌석 일반석"))
+        val trains = buttons("이전날", "다음날", "조회옵션", "새로고침")
+        flow.onScreen(trains)
+        flow.onScreen(trains + buttons("좌석 선택", "바로 예매", "운행 정보", "일반실"))
+        flow.onScreen(seats)
+        guide.onPicked()
+        flow.onScreen(seats)
+    }
+
+    private fun Sent.question(id: String = "c1", source: String? = "MAP") = reply("CONFIRM") {
+        source?.let { put("source", it) }
+        putJsonObject("target") { put("idx", 7) }
+        putJsonObject("confirm") {
+            put("kind", "BOOK")
+            put("say", "가상 여정 정보")
+            put("confirmId", id)
+            put("expiresInMs", 5000)
+        }
+    }
+
+    private fun prompt(): ConfirmCommand.ShowCard {
+        startBooking()
+        sent.last().question()
+        return commands.last() as ConfirmCommand.ShowCard
+    }
+
+    private fun Sent.confirmed(extra: JsonObjectBuilder.() -> Unit = {}) = reply("GUIDE") {
+        put("source", "MAP")
+        putJsonObject("target") { put("idx", 7); put("text", "예매") }
+        put("tapPolicy", "CONFIRM_THEN_GUIDE")
+        put("confirmedId", "c1")
+        extra()
+    }
+
+    private fun choose(choice: ConfirmChoice = ConfirmChoice.APPROVE) = flow.onChoice("c1", choice)
+
+    private fun noHighlight() {
+        assertTrue(highlights.isEmpty())
+        assertTrue(results.none { it.first is GuideAction.Highlight })
+    }
+
+    @Test fun bookingApprovalSendsOnlyDecisionAndFreshIdsAndReturnsOnce() {
+        val card = prompt()
+        val initial = sent.last().body
+        assertFalse("confirmation" in initial)
+        assertFalse(session.guideNext(frame, env))
+        choose()
+        choose()
+        assertEquals(3, sent.size)
+        val answer = sent.last().body
+        for (key in listOf("requestId", "snapshotId")) assertNotEquals(initial[key], answer[key])
+        assertEquals(initial["screen"], answer["screen"])
+        assertEquals(buildJsonObject { put("confirmId", "c1"); put("answer", "YES") }, answer["confirmation"])
+        for (privateText in listOf(card.confirm.say, "가상 좌석", "대전", "15:45", "닫기"))
+            assertFalse(answer.toString().contains(privateText))
+        noHighlight()
+        sent.last().confirmed()
+        sent.last().confirmed()
+        assertEquals(answer["snapshotId"], JsonPrimitive(highlights.single().snapshotId))
+        assertEquals(7, highlights.single().target.idx)
+        assertNull(tick)
+    }
+
+    @Test fun invalidDeviceBlocksBookingAndInvalidatesPendingApproval() {
+        prompt()
+        val count = sent.size
+        page = BookingScreen(target, env.copy(fontScale = Float.NaN), seats, journey)
+        choose()
+        page = BookingScreen(target, env, seats, journey)
+        choose()
+        assertEquals(count, sent.size)
+        assertNull(tick)
+        noHighlight()
+    }
+
+    @Test fun bookingAnswerUsesOnlyCurrentDeviceFieldsForBothChoices() {
+        for (choice in listOf(ConfirmChoice.APPROVE, ConfirmChoice.EDIT)) {
+            prompt()
+            val initial = sent.last().body
+            assertEquals(DeviceInfo.KEYS.toSet(), initial["device"]!!.jsonObject.keys)
+            page = BookingScreen(target, env.copy(fontScale = 2f), seats, journey)
+            choose(choice)
+            val body = sent.last().body
+            assertEquals(Json.parseToJsonElement("""{"fontScale":2.0,"screenW":1080,"screenH":2400}"""), body["device"])
+            assertNotEquals(initial["snapshotId"], body["snapshotId"])
+            assertEquals(JsonPrimitive(if (choice == ConfirmChoice.APPROVE) "YES" else "NO"),
+                body["confirmation"]!!.jsonObject["answer"])
+            session.screenChanged()
+        }
+        noHighlight()
+    }
+
+    @Test fun rejectCannotBeConvertedToApproval() {
+        prompt()
+        choose(ConfirmChoice.EDIT)
+        assertEquals(JsonPrimitive("NO"), sent.last().body["confirmation"]!!.jsonObject["answer"])
+        sent.last().confirmed()
+        noHighlight()
+    }
+
+    @Test fun declineKeepsSessionAndEditingResumesOnlyChangedField() {
+        prompt()
+        choose(ConfirmChoice.EDIT)
+        assertTrue(ConfirmCommand.AskWhatToChange in commands)
+        sent.last().reply("STOP") { put("reason", "USER_DECLINED") }
+        flow.onEdited(mapOf("date" to "2026-12-25"))
+        assertEquals(ConfirmCommand.ReadScreen, commands.last())
+        assertTrue(errors.isEmpty())
+        assertTrue(ended.isEmpty())
+        noHighlight()
+    }
+
+    @Test fun editOrReplacedFrameCannotSendOldAnswer() {
+        prompt()
+        val count = sent.size
+        flow.onChoice("old", ConfirmChoice.APPROVE)
+        page = BookingScreen(BookingButton(7, "예매", target.bounds), env, seats, journey)
+        choose()
+        choose()
+        assertEquals(count, sent.size)
+        noHighlight()
+    }
+
+    @Test fun screenChangeEndOrExpiryCancelsApproval() {
+        for (cancel in listOf<() -> Unit>({ session.screenChanged() }, { tick!!() }, { session.guideEnd() })) {
+            prompt()
+            choose()
+            val request = sent.last()
+            cancel()
+            assertTrue(request.cancelled)
+            request.confirmed()
+            noHighlight()
+        }
+    }
+
+    @Test fun unapprovedGuideAndUnknownTargetAreBlocked() {
+        open()
+        assertTrue(session.guideNext(frame, env))
+        sent.last().confirmed()
+        startBooking()
+        sent.last().confirmed()
+        startBooking()
+        sent.last().guide()
+        assertEquals(3, errors.size)
+        noHighlight()
+    }
+
+    @Test fun wrongIdsPolicyTargetOrSessionNeverHighlight() {
+        val changes = listOf<JsonObjectBuilder.() -> Unit>(
+            { put("confirmedId", "other") }, { put("tapPolicy", "GUIDE") },
+            { put("requestId", "old") }, { put("snapshotId", "old") }, { put("sessionId", "old") },
+            { putJsonObject("target") { put("idx", 3) } },
+            { putJsonObject("target") { put("idx", 7); put("text", "다른 버튼") } },
+            { put("source", "AI"); put("confidence", 0.89) },
+        )
+        for (change in changes) {
+            prompt()
+            choose()
+            sent.last().confirmed(change)
+        }
+        assertEquals(changes.size, errors.size)
+        noHighlight()
+    }
+
+    @Test fun repeatedWaitCannotReplayAnswer() {
+        prompt()
+        choose()
+        val answer = sent.last()
+        repeat(2) {
+            val previous = sent.last()
+            previous.waiting()
+            assertEquals(300L, delayMs)
+            val callback = tick!!
+            callback()
+            callback()
+            assertEquals(4 + it, sent.size)
+            val poll = sent.last().body
+            assertEquals(answer.body["snapshotId"], poll["snapshotId"])
+            assertNotEquals(previous.body["requestId"], poll["requestId"])
+            assertEquals(JsonPrimitive("WAITING"), poll["stuck"])
+            assertEquals(answer.body["device"], poll["device"])
+            assertFalse("confirmation" in poll)
+            previous.confirmed()
+            noHighlight()
+        }
+        sent.last().confirmed()
+        assertEquals(1, highlights.size)
+    }
+
+    @Test fun deviceChangeDuringWaitCancelsPoll() {
+        prompt()
+        choose()
+        sent.last().waiting()
+        page = BookingScreen(target, env.copy(fontScale = 2f), seats, journey)
+        tick!!()
+        assertEquals(3, sent.size)
+        assertEquals(ConfirmCommand.Clear, commands.last())
+        noHighlight()
+    }
+
+    @Test fun busyDoesNotAutomaticallyReplayApproval() {
+        prompt()
+        choose()
+        sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", "4")
+        assertTrue(errors.last()!!.serverBusy)
+        assertFalse(session.retryBusy())
+        assertNull(tick)
+        noHighlight()
+    }
+
+    @Test fun expiredOrChangedQuestionCannotBeAnswered() {
+        prompt()
+        tick!!()
+        val count = sent.size
+        choose()
+        assertEquals(count, sent.size)
+        prompt()
+        onRead = session::screenChanged
+        choose()
+        assertEquals(count + 2, sent.size)
+        noHighlight()
+    }
+
+    @Test fun staleWaitingCallbackAndExpiryCannotSendAgain() {
+        for (expire in listOf(false, true)) {
+            prompt()
+            val timeout = tick!!
+            choose()
+            sent.last().waiting()
+            val late = tick!!
+            val count = sent.size
+            if (expire) timeout() else session.screenChanged()
+            late()
+            assertEquals(count, sent.size)
+            noHighlight()
+        }
+    }
+
+    @Test fun checkedOnlyForIncompleteJourney() {
+        page = BookingScreen(target, env, seats, journey.copy(seat = null))
+        assertTrue(prompt().direct)
+        choose()
+        assertEquals(2, sent.size)
+        choose(ConfirmChoice.CHECKED)
+        sent.last().confirmed()
+        assertEquals(1, highlights.size)
+    }
+
+    @Test fun changedConfirmationRequiresNewChoice() {
+        prompt()
+        val previousTimeout = tick!!
+        choose()
+        sent.last().question("c2")
+        previousTimeout()
+        assertEquals("c2", (commands.last() as ConfirmCommand.ShowCard).confirm.confirmId)
+        choose()
+        assertEquals(3, sent.size)
+        noHighlight()
+        flow.onChoice("c2", ConfirmChoice.APPROVE)
+        sent.last().confirmed { put("confirmedId", "c2") }
+        assertEquals(1, highlights.size)
+    }
+
+    @Test fun reusedQuestionCannotAuthorizeAnotherAnswer() {
+        prompt()
+        choose()
+        sent.last().question()
+        choose()
+        assertEquals(3, sent.size)
+        noHighlight()
+    }
+
+    @Test fun unknownSourceWithoutScoreDoesNotPrompt() {
+        startBooking()
+        sent.last().question(source = null)
+        assertTrue(commands.none { it is ConfirmCommand.ShowCard })
+        noHighlight()
+    }
+
+    @Test fun invalidAmbiguousOrSensitiveScreenDoesNotSend() {
+        for (bad in listOf(
+            BookingScreen(target, env.copy(screenH = 379), seats, journey),
+            BookingScreen(target, env, seats + UiText("BUTTON", "예매"), journey),
+            BookingScreen(target, env, seats + UiText("TEXT", "비밀번호", true), journey),
+            BookingScreen(BookingButton(7, "결제", target.bounds), env, seats, journey),
+        )) {
+            page = bad
+            val count = sent.size
+            startBooking()
+            assertEquals(count + 1, sent.size)
+        }
+        noHighlight()
     }
 
     private fun confirmAndOpen() {
