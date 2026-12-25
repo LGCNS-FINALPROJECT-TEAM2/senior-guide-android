@@ -62,7 +62,10 @@ class HighlightOverlay(
     ): Boolean = when (command) {
         is HighlightCommand.Show -> {
             overlay.hide()
-            val shown = overlay.show { HighlightView(context, command.target, command.message, neighbors, keepClear, onArea) }
+            val view = HighlightView(context, command.target, command.message, neighbors, keepClear, onArea)
+            // 말풍선만 보일 때는 창을 띄우기 전에 놓을 자리를 본다. 자리가 없으면 화면에 아무것도 보이지 않으므로 실패로 돌려준다.
+            // 창 추가 성공만으로 표시 성공 · 발화를 확정하지 않는다(12/24 석주님 리뷰 ②). 강조선이 있으면 말풍선만 생략하고 성공이다.
+            val shown = view.aloneFits(windowManager) && overlay.show { view }
             if (shown) onShown(command) else onArea(emptyList())
             shown
         }
@@ -129,6 +132,47 @@ internal class HighlightView(
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
+    /**
+     * 강조 없이 말풍선만 그릴 때, 이 화면에서 비켜야 할 곳을 덮지 않고 놓을 자리가 있는지. 창을 띄우기 전에 본다.
+     * 강조 대상이 있으면 강조선은 보이므로 늘 true다(말풍선만 생략하는 기존 동작).
+     */
+    fun aloneFits(windowManager: WindowManager): Boolean {
+        if (target != null) return true
+        if (message.isBlank()) return false
+        val metrics = windowManager.currentWindowMetrics
+        val bars = metrics.windowInsets.getInsets(WindowInsets.Type.systemBars())
+        val screenWidth = metrics.bounds.width()
+        val pad = BUBBLE_PADDING_DP * dp
+        val margin = DotoriTokens.OVERLAY_SCREEN_MARGIN_DP * dp
+        val textWidth = bubbleTextWidth(screenWidth, pad, margin)
+        return BubblePlacement.alone(
+            bubbleWidth = textWidth + 2 * pad,
+            bubbleHeight = bubbleLayout(textWidth).height + 2 * pad,
+            screenWidth = screenWidth.toFloat(),
+            screenHeight = metrics.bounds.height().toFloat(),
+            margin = margin,
+            keepClear = keepClear + neighbors,
+            safeTop = bars.top.toFloat(),
+            safeBottom = bars.bottom.toFloat(),
+        ).clear
+    }
+
+    /** 확정본 4 · 5쪽: 폭은 화면의 90%까지, 글자 20sp · 줄 높이 30, 한 줄 54dp · 두 줄 84dp(위아래 여백 12dp). */
+    private fun bubbleTextWidth(screenWidth: Int, pad: Float, margin: Float): Int =
+        (minOf(screenWidth - 2 * margin, screenWidth * BUBBLE_MAX_WIDTH_RATIO) - 2 * pad).toInt().coerceAtLeast(1)
+
+    private fun bubbleLayout(textWidth: Int): StaticLayout {
+        val lineHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BUBBLE_LINE_SP, resources.displayMetrics)
+        val text = SpannableString(message).apply {
+            setSpan(LineHeightSpan.Standard(lineHeight.toInt()), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        }
+        return StaticLayout.Builder.obtain(text, 0, text.length, type, textWidth)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setMaxLines(BUBBLE_MAX_LINES)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build()
+    }
+
     override fun onDraw(canvas: Canvas) {
         val origin = IntArray(2)
         getLocationOnScreen(origin)
@@ -160,16 +204,8 @@ internal class HighlightView(
         val pad = BUBBLE_PADDING_DP * dp
         val margin = DotoriTokens.OVERLAY_SCREEN_MARGIN_DP * dp
         // 확정본 4 · 5쪽: 폭은 화면의 90%까지, 글자 20sp · 줄 높이 30, 한 줄 54dp · 두 줄 84dp(위아래 여백 12dp).
-        val textWidth = (minOf(width - 2 * margin, width * BUBBLE_MAX_WIDTH_RATIO) - 2 * pad).toInt().coerceAtLeast(1)
-        val lineHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BUBBLE_LINE_SP, resources.displayMetrics)
-        val text = SpannableString(message).apply {
-            setSpan(LineHeightSpan.Standard(lineHeight.toInt()), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
-        }
-        val layout = StaticLayout.Builder.obtain(text, 0, text.length, type, textWidth)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setMaxLines(BUBBLE_MAX_LINES)
-            .setEllipsize(TextUtils.TruncateAt.END)
-            .build()
+        val textWidth = bubbleTextWidth(width, pad, margin)
+        val layout = bubbleLayout(textWidth)
         // 시스템 바 높이. 창이 시스템 바 위까지 덮으므로 말풍선이 시계 · 배터리 · 내비게이션 바를 가리지 않게 뺀다.
         val bars = rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())
         // 같은 화면의 다른 선택지도 덮지 않는다(305 역 목록, 303 열차 목록).

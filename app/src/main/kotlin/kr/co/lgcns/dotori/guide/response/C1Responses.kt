@@ -41,9 +41,6 @@ data class C1Blocked(val reason: String, val message: String)
 @Serializable
 data class C1Notice(val reason: String, val text: String)
 
-@Serializable
-data class C1Choice(val idx: Int, val text: String? = null)
-
 /** `POST /v1/guide/next` 응답 */
 @Serializable
 data class C1NextResponse(
@@ -63,7 +60,6 @@ data class C1NextResponse(
     val reason: String? = null,
     val blocked: C1Blocked? = null,
     val retryAfterMs: Long? = null,
-    val choices: List<C1Choice> = emptyList(),
     val source: String? = null,
     val confidence: Double? = null,
     val expectNext: String? = null,
