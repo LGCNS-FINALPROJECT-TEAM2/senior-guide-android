@@ -85,6 +85,7 @@ AI 점수가 0.9 미만인 CONFIRM과 GUIDE는 직접 고르기로 바뀌어 온
 2. `BookingJourney`가 화면에서 확인한 구간·날짜·인원과 선택한 열차의 출발 시각·좌석을 기기 안에서만 조합한다. 홈의 검색 시각은 쓰지 않는다. `BookingCoordinator`는 처리기가 보낸 `ShowCard`를 `BookingOverlay`에 표시한다. 값이 부족하면 직접 확인을 요청한다. 카드 선택과 서버 응답 시 화면을 재검사하며 승인된 대상만 강조한다. 자동으로 누르지 않는다.
 3. [C1 0.17.5](https://github.com/LGCNS-FINALPROJECT-TEAM2/senior-guide-backend/blob/main/contracts/c1-app-server.openapi.yaml#L1253-L1269)에 따라 답변을 보낼 때는 화면을 다시 읽고 새 화면 번호와 새 요청 번호를 쓴다. `WAIT` 응답 뒤에는 `retryAfterMs`만큼 기다린 후 화면 번호를 유지하고 요청 번호만 바꾼다. 이때 `stuck=WAITING`을 보내고 `confirmation`은 생략한다.
 4. `GuideSessionTest`의 `integrated313` 시험은 가상 화면 글자와 모의 응답으로 카드 상태·버튼 선택·강조 명령을 검사한다. 정상 지도 응답에는 `source=MAP`을 명시한다. 기기 접근성 트리와 카드의 실제 표시, 서버의 승인 유지 여부는 별도 검증 대상이다.
+5. 313 카드의 「직접 말하기」를 누르면 진행 중인 안내 음성을 멈추고 #30의 기기 내 한국어 인식을 시작한다. 듣기를 시작한 카드에만 인식 결과를 전달한다. 카드가 닫히면 듣기도 취소한다. 음성과 버튼 중 먼저 처리한 선택만 서버에 보내며 인식 문장은 요청 본문에 넣지 않는다. 직접 확인 카드의 승인은 「확인했어요」 버튼으로 받는다.
 
 ## 확인할 점
 

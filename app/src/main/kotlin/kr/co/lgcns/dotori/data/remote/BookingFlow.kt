@@ -65,9 +65,15 @@ internal class BookingFlow(
         dispatch(commands)
     }
 
-    fun onChoice(confirmId: String, choice: ConfirmChoice) {
+    fun onChoice(confirmId: String, choice: ConfirmChoice) =
+        submitAnswer(confirmId) { guide.onChoice(confirmId, choice) }
+
+    fun onVoice(confirmId: String, text: String) =
+        submitAnswer(confirmId) { guide.onVoice(confirmId, text) }
+
+    private fun submitAnswer(confirmId: String, answer: () -> List<ConfirmCommand>) {
         if (stopped || card?.confirmId != confirmId) return
-        val commands = guide.onChoice(confirmId, choice)
+        val commands = answer()
         if (commands.isEmpty()) return
         card = null
         dispatch(commands)

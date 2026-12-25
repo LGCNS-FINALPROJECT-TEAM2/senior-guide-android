@@ -1,11 +1,20 @@
 package kr.co.lgcns.dotori
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.widget.Toast
+import androidx.annotation.StringRes
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.*
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
@@ -15,6 +24,8 @@ import kr.co.lgcns.dotori.data.remote.BookingDisplay
 import kr.co.lgcns.dotori.guide.confirm.ReserveCard
 import kr.co.lgcns.dotori.guide.highlight.HighlightPresenter
 import kr.co.lgcns.dotori.interaction.overlay.HighlightOverlay
+import kr.co.lgcns.dotori.interaction.voice.SpeechEvent
+import kr.co.lgcns.dotori.interaction.voice.SpeechInput
 import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.ui.component.Choice
@@ -22,8 +33,12 @@ import kr.co.lgcns.dotori.ui.confirm.ReserveConfirmCard
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 
 /** Only the card receives touch. It never clicks an underlying control. */
-internal class BookingOverlay(private val service: DotoriAccessibilityService, speech: GuideSpeech) : BookingDisplay {
+internal class BookingOverlay(
+    private val service: DotoriAccessibilityService,
+    private val speech: GuideSpeech,
+) : BookingDisplay {
     private val windows = service.getSystemService(WindowManager::class.java)
+    private val microphone = SpeechInput(service.applicationContext)
     private val border = HighlightPresenter(HighlightOverlay(service, windows, service::avoid)) { _, line ->
         speech.readScreen(line)
     }
@@ -40,19 +55,55 @@ internal class BookingOverlay(private val service: DotoriAccessibilityService, s
     }
 
     override fun clear() {
+        microphone.cancel()
         dismiss?.invoke()
         dismiss = null
         border.hide()
     }
 
-    override fun card(card: ReserveCard, select: (Boolean) -> Unit) {
+    override fun card(card: ReserveCard, select: (Boolean) -> Unit, beginVoice: () -> ((String) -> Unit)?) {
         clear()
         val owner = Owner()
+        var listening by mutableStateOf(false)
+        var notice by mutableStateOf<Int?>(null)
+        fun stopListening(@StringRes message: Int? = null) {
+            listening = false
+            notice = message
+        }
+        fun listen() {
+            val heard = beginVoice() ?: return
+            if (service.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                stopListening(R.string.reserve_mic_permission)
+                return
+            }
+            speech.cancel()
+            listening = true
+            notice = null
+            microphone.listen { event ->
+                when (event) {
+                    is SpeechEvent.Heard -> {
+                        stopListening(R.string.reserve_mic_retry)
+                        heard(event.text)
+                    }
+                    SpeechEvent.Missed -> stopListening(R.string.reserve_mic_retry)
+                    SpeechEvent.NoPermission -> stopListening(R.string.reserve_mic_permission)
+                    SpeechEvent.Unavailable -> stopListening(R.string.reserve_mic_unavailable)
+                    SpeechEvent.Ready, SpeechEvent.Speaking, SpeechEvent.Thinking -> Unit
+                }
+            }
+        }
         val view = ComposeView(service).apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
-                DotoriTheme { ReserveConfirmCard(card, { select(it == Choice.Primary) }) }
+                DotoriTheme {
+                    ReserveConfirmCard(card, onChoice = { select(it == Choice.Primary) }, voiceAction = {
+                        TextButton(onClick = ::listen, enabled = !listening) {
+                            Text(stringResource(if (listening) R.string.voice_listening else R.string.answer_by_voice))
+                        }
+                        notice?.let { Text(stringResource(it)) }
+                    })
+                }
             }
         }
         val params = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,

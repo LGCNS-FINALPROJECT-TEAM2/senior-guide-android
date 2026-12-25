@@ -147,12 +147,14 @@ class GuideSessionTest {
     private class Display : BookingDisplay {
         var card: ReserveCard? = null
         var choose: ((Boolean) -> Unit)? = null
+        var beginListening: (() -> ((String) -> Unit)?)? = null
         val shown = mutableListOf<PixelBox>()
         var edits = 0
-        override fun clear() { card = null; choose = null }
-        override fun card(card: ReserveCard, select: (Boolean) -> Unit) {
+        override fun clear() { card = null; choose = null; beginListening = null }
+        override fun card(card: ReserveCard, select: (Boolean) -> Unit, beginVoice: () -> ((String) -> Unit)?) {
             this.card = card
             choose = select
+            beginListening = beginVoice
         }
         override fun edit() { edits++ }
         override fun highlight(box: PixelBox) { shown += box }
@@ -246,6 +248,66 @@ class GuideSessionTest {
         assertFalse("confirmation" in sent.last().body)
         allow313()
         assertEquals(1, display.shown.size)
+    }
+
+    @Test fun integrated313VoiceApprovalBeforeButtonSendsOneYes() {
+        toRealCard()
+        val heard = requireNotNull(display.beginListening!!())
+        val press = display.choose!!
+        heard("네, 맞아요")
+        press(false)
+        heard("네")
+
+        assertEquals(4, sent.size)
+        assertEquals("YES", sent.last().body["confirmation"]?.jsonObject?.get("answer")?.jsonPrimitive?.content)
+        assertFalse(sent.last().body.toString().contains("맞아요"))
+        assertTrue(display.shown.isEmpty())
+        allow313()
+        assertEquals(1, display.shown.size)
+    }
+
+    @Test fun integrated313ButtonApprovalBeforeVoiceSendsOneYes() {
+        toRealCard()
+        val heard = requireNotNull(display.beginListening!!())
+        display.choose!!(true)
+        heard("아니요")
+
+        assertEquals(4, sent.size)
+        assertEquals("YES", sent.last().body["confirmation"]?.jsonObject?.get("answer")?.jsonPrimitive?.content)
+        assertEquals(0, display.edits)
+    }
+
+    @Test fun integrated313VoiceDeclineBeforeButtonSendsOneNo() {
+        toRealCard()
+        val heard = requireNotNull(display.beginListening!!())
+        val press = display.choose!!
+        heard("아니요")
+        press(true)
+
+        assertEquals(4, sent.size)
+        assertEquals("NO", sent.last().body["confirmation"]?.jsonObject?.get("answer")?.jsonPrimitive?.content)
+        assertEquals(1, display.edits)
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313DirectCheckIgnoresVoiceYesAndAcceptsButton() {
+        toRealCard(null)
+        requireNotNull(display.beginListening!!())("네")
+        assertEquals(3, sent.size)
+        display.choose!!(true)
+        assertEquals(4, sent.size)
+        assertEquals("YES", sent.last().body["confirmation"]?.jsonObject?.get("answer")?.jsonPrimitive?.content)
+    }
+
+    @Test fun integrated313DiscardsVoiceAfterScreenChanges() {
+        toRealCard()
+        val heard = requireNotNull(display.beginListening!!())
+        observed = seatPage("18호차 7D")
+        coordinator.refresh()
+        val requestCount = sent.size
+        heard("네")
+        assertEquals(requestCount, sent.size)
+        assertTrue(display.shown.isEmpty())
     }
 
     @Test fun integrated313EditSendsNoOnce() {

@@ -8,7 +8,7 @@ import kr.co.lgcns.dotori.perception.bounds.PixelBox
 /** A callback belongs to one rendering, even if the server reuses a confirmation ID. */
 internal interface BookingDisplay {
     fun clear()
-    fun card(card: ReserveCard, select: (Boolean) -> Unit)
+    fun card(card: ReserveCard, select: (Boolean) -> Unit, beginVoice: () -> ((String) -> Unit)?)
     fun highlight(box: PixelBox)
     fun edit()
 }
@@ -91,7 +91,7 @@ internal class BookingCoordinator(
         when (command) {
             is ConfirmCommand.ShowCard -> {
                 clearCard()
-                val card = ReserveConfirmFlow { id, choice ->
+                val card = ReserveConfirmFlow(deliverVoice = { id, text -> flow?.onVoice(id, text) }) { id, choice ->
                     if (id != null) flow?.onChoice(id, when (choice) {
                         ReserveChoice.APPROVE -> ConfirmChoice.APPROVE
                         ReserveChoice.CHECKED -> ConfirmChoice.CHECKED
@@ -102,11 +102,15 @@ internal class BookingCoordinator(
                 val data = command.journey
                 val state = card.show(ReserveJourney(data.section, data.dateTime, data.seatAndPassengers),
                     command.confirm.confirmId)
-                display.card(state) { primary ->
+                display.card(state, select = { primary ->
                     if (currentCard === card) {
                         if (primary) card.approve() else card.edit()
                     }
-                }
+                }, beginVoice = {
+                    card.listeningFor()?.takeIf { currentCard === card }?.let { id ->
+                        { text -> if (currentCard === card) card.heard(id, text) }
+                    }
+                })
             }
             is ConfirmCommand.Highlight -> {
                 clearCard()
