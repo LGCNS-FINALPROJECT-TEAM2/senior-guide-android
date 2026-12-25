@@ -99,6 +99,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
     data class Display(val id: String, val say: String, val target: PixelBox?, val keep: List<Box>)
     private val engine = ContinuousGuide { map }.apply { start("book_ticket", slots) }
     private var last: GuideTurn? = null
+    private var lastWindow: Int? = null
     val waiting get() = last is GuideTurn.Wait || last == GuideTurn.WaitLogin
     var event: GuideTurn? = null
         private set
@@ -119,7 +120,18 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         if (!engine.isGuiding || screen.scrolling || screen.labels.isEmpty()) return null
         val elements = screen.labels.map { UiText(if (it.button == null) "TEXT" else "BUTTON", it.text) }
         event = engine.onScreen(UUID.randomUUID().toString(), elements)
-        if (event != null) last = event
+        val turn = event
+        val previous = (last as? GuideTurn.Show)?.step?.edge
+        // The compact train header remains visible after the full match tokens scroll off screen.
+        // Only restore the current window's pick-by-user bubble, which has no target coordinates.
+        if ((turn == null || turn is GuideTurn.Wait && turn.step.screen == "K0_LOADING") &&
+            lastWindow == screen.window && previous?.id == "e09-pick-train" &&
+            isCompactTrainList(elements)) {
+            event = null
+        } else if (turn != null) {
+            last = turn
+            lastWindow = screen.window
+        }
         val step = (last as? GuideTurn.Show)?.step ?: return null
         val edge = step.edge
         if (step.confirm || edge.id.startsWith("e11") || edge.id.startsWith("e10-") ||
@@ -137,5 +149,14 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         }
         if (step.highlight && target == null) return null
         return Display(edge.id, step.say, target, buttons)
+    }
+
+    private fun isCompactTrainList(elements: List<UiText>): Boolean {
+        val labels = elements.map { it.text.removeSuffix(", 버튼") }.toSet()
+        return labels.containsAll(listOf("이전", "수정", "새로고침", "장바구니")) &&
+            labels.any { label ->
+                val departure = label.indexOf("출발")
+                departure >= 0 && departure < label.indexOf("도착")
+            }
     }
 }

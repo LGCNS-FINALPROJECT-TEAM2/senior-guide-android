@@ -5,6 +5,9 @@ import kr.co.lgcns.dotori.BuildConfig
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.ShadeRefresh
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.resolver.ButtonHit
+import kr.co.lgcns.dotori.perception.scroll.ScrollOutcome
 import kr.co.lgcns.dotori.perception.UnlockRefresh
 import kr.co.lgcns.dotori.perception.parser.RailScreen
 import kr.co.lgcns.dotori.perception.parser.RailScreenTracker
@@ -240,6 +243,52 @@ class GuideSessionTest {
             assertEquals(sent.last().body["requestId"], JsonPrimitive(it.requestId))
             assertEquals(sent.last().body["snapshotId"], JsonPrimitive(it.snapshotId))
         }
+    }
+
+    private fun verifySettledReport(changed: Boolean) {
+        val jobs = mutableListOf<() -> Unit>()
+        var screen = PositionSamples.screen
+        val tracker = RailScreenTracker({ true }, { screen }, RetryTimer { ms, task ->
+            assertEquals(200L, ms)
+            jobs += task
+            Cancelable {}
+        }) {}
+        val home = requireNotNull(tracker.readHome())
+        open()
+        assertTrue(session.guideNext(home, env))
+        sent.last().scroll()
+        val turn = requireNotNull(session.scrollTurn)
+        assertTrue(tracker.observeServerScroll(home, turn.snapshotId) { outcome ->
+            assertTrue(session.finishScroll(turn, outcome, tracker.latestHome, env))
+        })
+        assertTrue(tracker.routeScrollEvent(PrivacyGuard.RAIL, home.window, true, false))
+        screen = if (changed) screen.copy(hits = screen.hits +
+            ButtonHit(RailControl.DATE, 4, PixelBox(10, 400, 150, 450)))
+        else PositionSamples.withFrom(PositionSamples.button.copy(bounds = PixelBox(10, 180, 120, 240)))
+        jobs.first()()
+        assertEquals(2, sent.size)
+        jobs.last()()
+        jobs.last()()
+        assertEquals(3, sent.size)
+        val body = sent.last().body
+        assertEquals(JsonPrimitive(if (changed) "NONE" else "NO_MOVE"), body["stuck"])
+        assertEquals(changed, body["snapshotId"] != JsonPrimitive(turn.snapshotId))
+        assertNotEquals(JsonPrimitive(turn.requestId), body["requestId"])
+        assertEquals(PayloadValidator.screen(requireNotNull(tracker.latestHome),
+            PayloadValidator.Contract.BUTTONS_ONLY), body["screen"])
+        assertNull(session.scrollTurn)
+    }
+
+    @Test fun settledChangedListSendsOneNewSnapshot() = verifySettledReport(true)
+
+    @Test fun settledSameControlsSendFreshBoundsWithNoMove() = verifySettledReport(false)
+
+    @Test fun foreignWindowDiscardsTurnAndRejectsLateResult() {
+        val turn = startScroll()
+        assertFalse(session.finishScroll(turn, ScrollOutcome.NoMovement, frame.copy(window = 2), env))
+        assertNull(session.scrollTurn)
+        assertFalse(session.finishScroll(turn, ScrollOutcome.NoMovement, frame, env))
+        assertEquals(2, sent.size)
     }
 
     @Test fun scrollChangedListUsesSettledFrameAndNewIdsOnce() {

@@ -94,6 +94,30 @@ class KorailTrialTest {
         assertTrue(r.waiting)
     }
 
+    @Test fun restoreTrainPromptWhenScrollingCollapsesItsHeader() {
+        val r = route()
+        val initial = requireNotNull(r.next(frame(trains)))
+        assertNull(r.next(frame(compactTrains).copy(scrolling = true)))
+        repeat(2) {
+            val restored = requireNotNull(r.next(frame(compactTrains)))
+            assertEquals(initial.id, restored.id)
+            assertEquals(initial.say, restored.say)
+            assertNull(restored.target)
+        }
+    }
+
+    @Test fun doNotRestoreTrainPromptWithoutSameWindowAndCompactHeader() {
+        val incomplete = route()
+        assertNotNull(incomplete.next(frame(trains)))
+        assertNull(incomplete.next(frame(compactTrains.filterNot { it.text == "새로고침" })))
+
+        val changedWindow = route()
+        assertNotNull(changedWindow.next(frame(trains)))
+        assertNull(changedWindow.next(frame(compactTrains).copy(window = 2)))
+
+        assertNull(route().next(frame(compactTrains)))
+    }
+
     @Test fun noSyntheticGoalOrMap() {
         assertNull(KorailTrial.create(null,target))
         assertNull(KorailTrial.create(KorailV6.map,null))
@@ -122,6 +146,7 @@ class KorailTrialTest {
     private val date = calendar("2026년 12월", "12월 4일 (금)", "12월 24일 (목)", "12월 25일 (금)")
     private val passenger = listOf(t("인원 선택"), t("어른"), t("경로"), t("어린이"), b("선택 완료"))
     private val trains = listOf(b("이전날"), b("다음날"), b("조회옵션"), b("새로고침"))
+    private val compactTrains = listOf(b("이전"), t("서울 출발, 대전 도착"), b("수정"), b("새로고침"), b("장바구니"))
     private val sheet = trains + listOf(b("좌석 선택"), b("바로 예매"), b("운행 정보"), b("일반실"))
     private val seats = listOf(t("좌석 선택"), t("순방향"), t("창측"), t("내측"), b("예매"), b("닫기"))
     private val reserved = listOf(t("승차권 예약이 완료되었습니다"), b("결제"))

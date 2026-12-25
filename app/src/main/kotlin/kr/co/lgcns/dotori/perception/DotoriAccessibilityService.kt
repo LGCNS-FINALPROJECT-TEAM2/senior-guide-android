@@ -17,6 +17,8 @@ import androidx.core.content.ContextCompat
 import kr.co.lgcns.dotori.DotoriApplication
 import kr.co.lgcns.dotori.GuideSource
 import kr.co.lgcns.dotori.MainActivity
+import kr.co.lgcns.dotori.guide.wait.Cancelable
+import kr.co.lgcns.dotori.guide.wait.RetryTimer
 import kr.co.lgcns.dotori.interaction.overlay.OverlayEvent
 import kr.co.lgcns.dotori.interaction.overlay.TapGate
 import kr.co.lgcns.dotori.interaction.overlay.ToriButtonOverlay
@@ -51,7 +53,6 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     private val refresh = Handler(Looper.getMainLooper())
     fun avoid(areas: List<kr.co.lgcns.dotori.interaction.overlay.Box>) = toriButton.avoid(areas)
-    private val eventToken = Any()
     private val overlays = GuideOverlayEvents()
     private val statusBar = StatusBarEvents()
     // Window changes during unlock cancel ordinary reads. Keep one independent fallback.
@@ -68,7 +69,6 @@ internal class DotoriAccessibilityService : AccessibilityService() {
             !getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val window = unlock.takeWindow(app.guideIdentity, app.railScreen, unlocked, reader::currentWindow)
             ?: return@Runnable
-        refresh.removeCallbacksAndMessages(eventToken)
         app.screenChanged(PrivacyGuard.RAIL, window)?.invoke()
     }
     private val shade = ShadeRefresh()
@@ -147,7 +147,11 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        app.serviceChanged(reader, this)
+        app.serviceChanged(reader, this, RetryTimer { delay, action ->
+            val task = Runnable { action() }
+            refresh.postDelayed(task, delay)
+            Cancelable { refresh.removeCallbacks(task) }
+        })
         if (app.receivesGuideTaps) {
             serviceInfo = serviceInfo.apply { eventTypes = eventTypes or AccessibilityEvent.TYPE_VIEW_CLICKED }
         }
@@ -183,9 +187,13 @@ internal class DotoriAccessibilityService : AccessibilityService() {
             return
         }
         trackShade(event)
-        // Some phones only deliver system window events when the keyguard disappears.
+        // Keep system window recovery independent of the tracker's scroll timer.
         scheduleUnlockCheck()
-        refresh.removeCallbacksAndMessages(eventToken)
+        if (event != null && app.routeScrollEvent(
+                event.packageName, event.windowId,
+                scrolled = event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED,
+                content = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            )) return
         // Never retain the event or inspect its text. Other packages only invalidate.
         val update = if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && event.packageName == null) {
             val changes = event.windowChanges
@@ -198,8 +206,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         } else {
             app.screenChanged(event?.packageName, event?.windowId ?: -1)
         }
-        if (update == null) return
-        refresh.postDelayed({ update() }, eventToken, 80L)
+        if (update != null) app.scheduleRefresh(update)
     }
 
     private fun isGuideOverlayEvent(event: AccessibilityEvent): Boolean {

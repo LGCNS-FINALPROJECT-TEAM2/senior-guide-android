@@ -21,7 +21,9 @@ internal data class RailTargets(
     val window: Int, val viewport: PixelBox, val hits: List<ButtonHit>,
     val covers: List<PixelBox> = emptyList(), val scrolling: Boolean = false,
     val station: Boolean = false,
+    val visibleList: kr.co.lgcns.dotori.perception.scroll.ScrollFrame? = null,
     val labels: List<LocalLabel> = emptyList(),
+    val swapBounds: List<PixelBox> = emptyList(),
 ) {
     fun resolve(control: RailControl, expectedWindow: Int): Position {
         if (station || window != expectedWindow) return Position.Hold.STALE

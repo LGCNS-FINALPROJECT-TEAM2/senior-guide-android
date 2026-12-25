@@ -36,6 +36,7 @@ internal fun railCardValues(goal: JsonObject?, today: LocalDate = LocalDate.now(
 @Composable
 internal fun GuidePanel(
     useMap: Boolean, chooseMap: (Boolean) -> Unit,
+    reportScroll: Boolean, chooseReport: (Boolean) -> Unit,
     message: String, accepting: Boolean, options: List<String>, card: kr.co.lgcns.dotori.guide.start.StartCard?,
     cardValues: String?, goal: DotoriApplication.Goal, setup: Boolean, edit: () -> Unit,
     close: () -> Unit, retry: (() -> Unit)?, send: (String, String, String, GuideInput) -> Unit, launch: () -> Unit,
@@ -56,6 +57,10 @@ internal fun GuidePanel(
                             visualTransformation = PasswordVisualTransformation(), label = { Text("시험 인증") })
                         Text(goal.text)
                         Row { Checkbox(useMap, chooseMap); Text("내장 v6으로 좌석까지 안내") }
+                        if (!useMap) Row {
+                            Checkbox(reportScroll, chooseReport)
+                            Text("스크롤 결과 전송 (지원 서버 시험용)")
+                        }
                         Button({ send(base, token, goal.text, GuideInput.valueOf(goal.mode.name)); token = "" }) { Text("요청 전송") }
                     } else {
                         for (option in options) {

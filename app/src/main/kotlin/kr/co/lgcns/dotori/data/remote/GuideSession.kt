@@ -1,5 +1,8 @@
 package kr.co.lgcns.dotori.data.remote
 
+import kr.co.lgcns.dotori.perception.scroll.toScrollResult
+import kr.co.lgcns.dotori.guide.engine.ServerScroll
+import kr.co.lgcns.dotori.perception.scroll.ScrollOutcome
 import java.io.IOException
 import java.util.UUID
 import kotlinx.serialization.json.*
@@ -66,7 +69,7 @@ internal class GuideSession(
     private val failed: (GuideHttpError?) -> Unit,
     private val ended: (Boolean) -> Unit,
     private val retryAvailable: (Boolean) -> Unit,
-    // Enable only for the injected test sender until the C1/C4 server rollout.
+    // Explicit Debug opt-in for servers supporting the scroll result contract.
     private val scrollReportsEnabled: Boolean = false,
     private val onWait: () -> Unit = {},
 ) {
@@ -74,6 +77,7 @@ internal class GuideSession(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
         val requestId: String, val scrollStuck: String? = null,
     )
+    private val serverScroll = ServerScroll(::id)
     var scrollTurn: ScrollTurn? = null
         private set
     private var session: String? = null
@@ -136,6 +140,20 @@ internal class GuideSession(
             else -> return false
         }
         return nextScreen(frame, env, snapshotId, requestId, stuck)
+    }
+
+    // Only the instruction that owned this settled read can authorize a report.
+    fun finishScroll(turn: ScrollTurn, outcome: ScrollOutcome, frame: RailFrame?, env: RailEnvironment?): Boolean {
+        if (scrollTurn !== turn) return false
+        if (frame != null && frame.window == turn.window && env != null &&
+            serverScroll.order(turn.snapshotId, turn.requestId)) {
+            val request = serverScroll.result(turn.snapshotId, outcome.toScrollResult())
+            if (request != null) {
+                return guideAfterScroll(turn, request.snapshotId, request.requestId, request.stuck, frame, env)
+            }
+        }
+        cancelScroll(turn)
+        return false
     }
 
     fun cancelScroll(turn: ScrollTurn) {

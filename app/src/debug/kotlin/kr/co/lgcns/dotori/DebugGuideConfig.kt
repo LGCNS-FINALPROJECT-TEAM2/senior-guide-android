@@ -43,6 +43,8 @@ internal class DebugGuideConfig : DotoriApplication() {
         return display ?: RailDisplay(service, speech).also { display = it }
     }
     private var useMap by mutableStateOf(false)
+    private var reportScroll by mutableStateOf(false)
+    private var armed: RailFrame? = null
     private val launchCheck = Runnable {
         if (useMap) stable(railReader?.readScreen()) else firstHome.checkCurrent()
     }
@@ -75,11 +77,14 @@ internal class DebugGuideConfig : DotoriApplication() {
             requireNotNull(connection()), httpSender { handler.post(it) },
             timer,
             ::receive,
+            scrollReportsEnabled = reportScroll && !useMap,
             onWait = {
+                setGuideWaiting(true)
                 display?.presenter?.waiting()
                 message = "서버 응답을 기다리고 있습니다."
             },
             failed = { error ->
+                setGuideWaiting(false)
                 resetHome()
                 message = when {
                     error?.serverBusy == true ->
@@ -113,6 +118,8 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     private fun receive(action: GuideAction, frame: RailFrame?) {
         resetHome()
+        setGuideWaiting(false)
+        armed = null
         railReader?.localGuide = false
         display?.hide()
         if (action is GuideAction.Notify) {
@@ -156,13 +163,10 @@ internal class DebugGuideConfig : DotoriApplication() {
                 val view = renderer() ?: return
                 val presenter = view.presenter
                 val line = action.say ?: action.sub ?: "표시된 버튼을 눌러 주세요."
-                railReader?.localGuide = true
-                val screen = try { railReader?.readScreen() } finally { railReader?.localGuide = false }
-                if (screen == null || screen.window != frame.window) return
-                val swap = screen.labels.filter { "바꾸기" in it.text || "교환" in it.text }.mapNotNull { it.button?.area() }
                 var visible = false
                 showCurrentHighlight(action.target, frame, {
-                    val boxes = frame.buttons.values.map { (l, t, r, b) ->
+                    val swap = currentSwapBounds.map { box -> box.area() }
+                    val boxes = latestHome?.buttons.orEmpty().values.map { (l, t, r, b) ->
                         Box(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
                     }
                     val area = it.bounds.area()
@@ -182,7 +186,16 @@ internal class DebugGuideConfig : DotoriApplication() {
             action is GuideAction.Scroll && frame != null -> {
                 val line = action.say ?: if (action.forward) "아래로 스크롤해 주세요." else "위로 스크롤해 주세요."
                 val view = renderer() ?: return
-                showCurrentBubble(frame, { view.presenter.showBubble("scroll", line) }, view::hide)
+                val boxes = frame.buttons.values.map { (l, t, r, b) -> Box(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat()) }
+                var shown = false
+                showCurrentBubble(frame, {
+                    shown = view.presenter.showBubble("scroll", line, boxes + currentSwapBounds.map { it.area() })
+                }, view::hide)
+                session?.let { active ->
+                    active.scrollTurn?.let { turn ->
+                        if (shown) armed = frame else active.cancelScroll(turn)
+                    }
+                }
                 line
             }
             action is GuideAction.Stop -> (action.say ?: "안내를 멈췄습니다.").also { speech.read(it) {} }
@@ -236,6 +249,30 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     private val reread = Runnable { stable(railReader?.readScreen()) }
 
+    override fun moving(value: Boolean) {
+        if (value) {
+            display?.clearTap()
+            handler.removeCallbacks(reread)
+            handler.removeCallbacks(launchCheck)
+            speech.cancelScreen()
+            display?.presenter?.scrollStarted()
+        } else display?.presenter?.scrollSettled()
+    }
+
+    override fun routeScrollEvent(owner: CharSequence?, window: Int, scrolled: Boolean, content: Boolean): Boolean {
+        val frame = armed
+        val active = session
+        val turn = active?.scrollTurn
+        if (scrolled && owner?.toString() == PrivacyGuard.RAIL && frame != null && turn != null) {
+            armed = null
+            if (frame.window == window && observeServerScroll(frame, turn.snapshotId) { outcome ->
+                    if (session === active) active.finishScroll(turn, outcome, latestHome, railEnvironment())
+                }) return true
+            active.cancelScroll(turn)
+        }
+        return super.routeScrollEvent(owner, window, scrolled, content)
+    }
+
     private fun resetHome() {
         handler.removeCallbacks(launchCheck)
         firstHome.reset()
@@ -244,6 +281,8 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun samePendingHome(window: Int) = firstHome.unchanged(window)
 
     override fun onScreenInvalidated() {
+        armed = null
+        setGuideWaiting(false)
         handler.removeCallbacks(reread)
         display?.hide()
         firstHome.invalidate()
@@ -275,7 +314,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     @Composable
     override fun GuideControls() {
         val request = goal ?: return
-        GuidePanel(useMap, { useMap = it },
+        GuidePanel(useMap, { useMap = it; reportScroll = false }, reportScroll, { reportScroll = it },
             message, accepting, options, cards.card.takeIf { openRail }, cardValues, request, session == null,
             edit = {
                 cards.edit()
@@ -317,6 +356,8 @@ internal class DebugGuideConfig : DotoriApplication() {
         display?.presenter?.close()
         display = null
         useMap = false
+        reportScroll = false
+        armed = null
         speech.cancel()
         resetHome()
         canRetry = false
