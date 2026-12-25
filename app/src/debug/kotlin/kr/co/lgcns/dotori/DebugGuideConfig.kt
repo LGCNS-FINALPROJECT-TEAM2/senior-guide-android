@@ -284,8 +284,19 @@ internal class DebugGuideConfig : DotoriApplication() {
                 display?.hide()
                 suspendBooking()
             }
-            GuideEffect.Resumed, GuideEffect.Continued -> if (railReader?.localGuide == true) {
-                if (effect == GuideEffect.Continued) display?.continueFromHere()
+            GuideEffect.Resumed -> if (railReader?.localGuide == true) {
+                val guide = guideIdentity
+                handler.postDelayed({
+                    if (guide === guideIdentity && menu?.canGuide == true) {
+                        railReader?.currentWindow()?.let { window ->
+                            // Rebind after the 503 overlay is gone so its removal cannot invalidate the restored hint.
+                            screenChanged(PrivacyGuard.RAIL, window)?.let(::scheduleRefresh)
+                        }
+                    }
+                }, 120L)
+            }
+            GuideEffect.Continued -> if (railReader?.localGuide == true) {
+                display?.continueFromHere()
                 handler.removeCallbacks(reread)
                 handler.post(reread)
             }
