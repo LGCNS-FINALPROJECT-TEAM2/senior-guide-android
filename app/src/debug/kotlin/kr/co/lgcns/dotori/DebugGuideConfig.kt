@@ -1,6 +1,20 @@
 package kr.co.lgcns.dotori
 
-import kr.co.lgcns.dotori.data.remote.GuideTransport
+import android.content.pm.PackageManager
+import kr.co.lgcns.dotori.guide.start.*
+import kr.co.lgcns.dotori.guide.engine.GuideTurn
+import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
+import kr.co.lgcns.dotori.perception.resolver.RailTargets
+import kr.co.lgcns.dotori.interaction.overlay.Box
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowManager
+import androidx.compose.runtime.*
+import kr.co.lgcns.dotori.data.remote.*
+import kr.co.lgcns.dotori.guide.response.*
+import kr.co.lgcns.dotori.guide.wait.*
+import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
+import kr.co.lgcns.dotori.perception.privacy.RailFrame
 
 /** The developer supplies a matching HTTPS origin and credential together, for this process only. */
 internal class DebugGuideConfig : DotoriApplication() {
@@ -13,4 +27,306 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     fun clear() { current = null }
     override fun connection() = current
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val timer = RetryTimer { ms, callback ->
+        val task = Runnable { callback() }
+        handler.postDelayed(task, ms)
+        Cancelable { handler.removeCallbacks(task) }
+    }
+    private val speech = DebugGuideSpeech(this, handler).let { GuideSpeech(it::read, it::cancel) }
+    private var session: GuideSession? = null
+    private var cards = StartCardFlow()
+    private var display: RailDisplay? = null
+    private fun renderer(): RailDisplay? {
+        val service = guideService as? DotoriAccessibilityService ?: return null
+        return display ?: RailDisplay(service, speech).also { display = it }
+    }
+    private var useMap by mutableStateOf(false)
+    private val launchCheck = Runnable {
+        if (useMap) stable(railReader?.readScreen()) else firstHome.checkCurrent()
+    }
+    private val firstHome: FirstHomeRequest = FirstHomeRequest(::readCurrentHome, ::railEnvironment, timer) { frame, env ->
+        cards.targetAppShown()
+        if (!cards.isConfirmed) return@FirstHomeRequest false
+        val sent = session?.guideNext(frame, env) == true
+        if (sent) openRail = false
+        message = if (sent) "첫 화면 응답 대기 중" else "화면 정보 확인 실패"
+        sent
+    }
+    private var message by mutableStateOf("")
+    private var options by mutableStateOf(emptyList<String>())
+    private var accepting by mutableStateOf(true)
+    private var openRail by mutableStateOf(false)
+    private var cardValues by mutableStateOf<String?>(null)
+    private var canRetry by mutableStateOf(false)
+
+    @Suppress("DEPRECATION")
+    private fun installed(name: String) = try {
+        packageManager.getPackageInfo(name, 0).takeIf { it.applicationInfo?.enabled == true }
+    } catch (_: PackageManager.NameNotFoundException) { null }
+
+    private fun begin(base: String, token: String): Boolean {
+        if (!configure(base, token)) {
+            message = "HTTPS 주소와 시험 인증을 확인하세요."
+            return false
+        }
+        session = GuideSession(
+            requireNotNull(connection()), httpSender { handler.post(it) },
+            timer,
+            ::receive,
+            onWait = {
+                display?.presenter?.waiting()
+                message = "서버 응답을 기다리고 있습니다."
+            },
+            failed = { error ->
+                resetHome()
+                message = when {
+                    error?.serverBusy == true ->
+                        "서버가 바쁩니다. ${error.retryAfterSeconds ?: 10}초 뒤 다시 시도해 주세요."
+                    error?.status == 401 || error?.status == 403 -> "인증이 거절됐습니다. 종료 후 새 인증으로 시작하세요."
+                    else -> "통신 또는 응답 번호 확인 실패. 종료 후 다시 시작하세요."
+                }
+            },
+            ended = { ok -> if (!ok && activeSource == null) {
+                android.widget.Toast.makeText(this, "서버 종료 미확인", android.widget.Toast.LENGTH_SHORT).show()
+            } },
+            retryAvailable = { ready ->
+                canRetry = ready
+                if (ready) message = if (session?.needsFreshHome == true)
+                    "화면이 바뀌었습니다. 다시 시도를 누르면 코레일톡 홈을 새로 확인합니다."
+                else "같은 요청을 다시 보낼 수 있습니다."
+            },
+        )
+        return true
+    }
+
+    fun submitGoal(text: String, type: GuideInput) {
+        if (!accepting || activeSource == null) return
+        val packages = supportedPackages.filterTo(mutableSetOf()) { installed(it) != null }
+        if (session?.guideIntent(text, type, packages) == true) {
+            accepting = false
+            options = emptyList()
+            message = "응답을 기다리고 있습니다."
+        }
+    }
+
+    private fun receive(action: GuideAction, frame: RailFrame?) {
+        resetHome()
+        railReader?.localGuide = false
+        display?.hide()
+        if (action is GuideAction.Notify) {
+            openRail = false
+            val owner = session ?: return
+            message = action.messages.joinToString("\n")
+            speech.read(message) {
+                if (owner !== session || activeSource == null) return@read
+                // Never launch the app again or send the frame from before the user's answer.
+                val question = owner.pendingQuestion
+                if (question != null) {
+                    receive(question, null)
+                } else if (owner.currentGoal == null && !cards.isConfirmed) {
+                    accepting = true
+                    message = "요청 내용을 다시 말씀해 주세요."
+                } else if (cards.isConfirmed && !useMap) {
+                    message = "코레일톡으로 돌아가면 안내를 계속합니다."
+                    firstHome.start()
+                } else offerStart()
+            }
+            return
+        }
+        if (GuideResponseInterpreter.consentRevoked(action)) {
+            closeGuide()
+            android.widget.Toast.makeText(this, "외부 AI 동의가 철회되어 안내를 종료했습니다.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (action is GuideAction.OpenApp && action.packageName == PrivacyGuard.RAIL) {
+            offerStart()
+            return
+        }
+        message = when {
+            action is GuideAction.Ask -> {
+                if (frame != null) guideService?.let { MainActivity.openFromTori(it) }
+                val prompt = kr.co.lgcns.dotori.guide.input.AnswerPrompt.from(action, null) ?: return
+                options = prompt.options
+                accepting = true
+                prompt.question.also { speech.read(it) {} }
+            }
+            action is GuideAction.Highlight && action.tapPolicy == TapPolicy.GUIDE && frame != null -> {
+                val view = renderer() ?: return
+                val presenter = view.presenter
+                val line = action.say ?: action.sub ?: "표시된 버튼을 눌러 주세요."
+                railReader?.localGuide = true
+                val screen = try { railReader?.readScreen() } finally { railReader?.localGuide = false }
+                if (screen == null || screen.window != frame.window) return
+                val swap = screen.labels.filter { "바꾸기" in it.text || "교환" in it.text }.mapNotNull { it.button?.area() }
+                var visible = false
+                showCurrentHighlight(action.target, frame, {
+                    val boxes = frame.buttons.values.map { (l, t, r, b) ->
+                        Box(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
+                    }
+                    val area = it.bounds.area()
+                    visible = presenter.show("home-" + action.target.idx, area, line, (boxes - area) + swap, boxes + swap)
+                }, view::hide)
+                if (visible) "첫 안내 위치를 확인했습니다." else "현재 화면에서 위치를 확인할 수 없습니다."
+            }
+            action is GuideAction.PickByUser && frame != null -> {
+                val line = action.say ?: "직접 골라 주세요."
+                val view = renderer() ?: return
+                val boxes = frame.buttons.values.map { (l, t, r, b) ->
+                    Box(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
+                }
+                showCurrentBubble(frame, { view.presenter.showBubble("direct", line, boxes) }, view::hide)
+                line
+            }
+            action is GuideAction.Scroll && frame != null -> {
+                val line = action.say ?: if (action.forward) "아래로 스크롤해 주세요." else "위로 스크롤해 주세요."
+                val view = renderer() ?: return
+                showCurrentBubble(frame, { view.presenter.showBubble("scroll", line) }, view::hide)
+                line
+            }
+            action is GuideAction.Stop -> (action.say ?: "안내를 멈췄습니다.").also { speech.read(it) {} }
+            action is GuideAction.Done -> {
+                session?.guideEnd(!action.userCancelled)
+                (action.say ?: "안내가 끝났습니다.").also { speech.read(it) {} }
+            }
+            else -> "이 응답에서는 강조하지 않습니다. 안내를 종료하세요."
+        }
+    }
+
+    private fun offerStart() {
+        cardValues = railCardValues(session?.currentGoal)
+        val inRail = railReader?.currentWindow() != null
+        cards.begin(inRail, false, if (installed(PrivacyGuard.RAIL) == null)
+            AppInstall.NOT_INSTALLED else AppInstall.INSTALLED)
+        openRail = true
+        message = "요청 내용을 확인해 주세요."
+    }
+
+    // Until the menu is connected, Tori returns to the current Debug controls, including Close.
+    override fun requestMenu(): Boolean {
+        if (!super.requestMenu()) return false
+        guideService?.let { MainActivity.openFromTori(it) }
+        return true
+    }
+
+    override val receivesGuideTaps = true
+    override fun tap(bounds: android.graphics.Rect) { display?.tap(bounds) }
+
+    override fun stable(targets: RailTargets?) {
+        if (railReader?.localGuide != true) return
+        if (targets == null) {
+            display?.hide()
+            return
+        }
+        cards.targetAppShown()
+        if (!cards.isConfirmed) return
+        when (display?.render(targets)) {
+            GuideTurn.ReadAgain -> {
+                handler.removeCallbacks(reread)
+                handler.postDelayed(reread, 250)
+            }
+            is GuideTurn.Done -> {
+                session?.guideEnd(completed = true)
+                closeGuide()
+            }
+            else -> Unit
+        }
+    }
+
+    private val reread = Runnable { stable(railReader?.readScreen()) }
+
+    private fun resetHome() {
+        handler.removeCallbacks(launchCheck)
+        firstHome.reset()
+    }
+
+    override fun samePendingHome(window: Int) = firstHome.unchanged(window)
+
+    override fun onScreenInvalidated() {
+        handler.removeCallbacks(reread)
+        display?.hide()
+        firstHome.invalidate()
+        session?.screenChanged()
+    }
+
+    override fun onHomeReady(frame: RailFrame) = firstHome.ready(frame)
+
+    private fun railEnvironment(): RailEnvironment? {
+        val service = guideService ?: return null
+        val info = installed(PrivacyGuard.RAIL) ?: return null
+        val bounds = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
+        return RailEnvironment(info.versionName.orEmpty(), info.longVersionCode,
+            service.resources.configuration.fontScale, bounds.width(), bounds.height())
+    }
+
+    private fun retryGuide() {
+        val owner = session ?: return
+        // The controls can become visible before the accessibility window event.
+        if (railReader?.currentWindow() == null) owner.screenChanged()
+        if (cards.isConfirmed && !useMap && owner.takeFreshHomeRetry()) {
+            message = "코레일톡 홈으로 돌아가면 안내를 계속합니다."
+            firstHome.start()
+        } else if (owner.retryBusy()) {
+            message = "응답을 기다리고 있습니다."
+        }
+    }
+
+    @Composable
+    override fun GuideControls() {
+        val request = goal ?: return
+        GuidePanel(useMap, { useMap = it },
+            message, accepting, options, cards.card.takeIf { openRail }, cardValues, request, session == null,
+            edit = {
+                cards.edit()
+                openRail = false
+                accepting = true
+                message = "수정할 내용을 입력하세요."
+            }, close = ::closeGuide,
+            retry = if (canRetry) ::retryGuide else null,
+            send = { base, token, text, type ->
+                if (session != null || begin(base, token)) submitGoal(text, type)
+            },
+            launch = launch@{
+                if (!openRail) return@launch
+                val confirm = cards.card == StartCard.CONFIRM
+                val intent = packageManager.getLaunchIntentForPackage(PrivacyGuard.RAIL)
+                if (!confirm && intent == null) {
+                    message = "코레일톡 설치 상태를 확인하세요."
+                    return@launch
+                }
+                if (useMap && renderer()?.start(session?.currentGoal) != true) {
+                    message = "내장 v6 또는 예매 목표와 도착역을 확인할 수 없습니다. 종료 후 다시 요청하세요."
+                    return@launch
+                }
+                if (confirm) {
+                    if (cards.confirm() != StartStep.FirstGuide) return@launch
+                } else if (cards.openApp() != StartStep.Opening) return@launch
+                openRail = false
+                if (useMap) railReader?.localGuide = true else firstHome.start()
+                if (!confirm) startActivity(requireNotNull(intent).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                handler.postDelayed(launchCheck, 300L)
+            })
+    }
+
+    override fun closeGuide() {
+        cards = StartCardFlow()
+        cardValues = null
+        handler.removeCallbacks(reread)
+        railReader?.localGuide = false
+        display?.presenter?.close()
+        display = null
+        useMap = false
+        speech.cancel()
+        resetHome()
+        canRetry = false
+        session?.guideEnd()
+        session = null
+        clear()
+        message = ""
+        options = emptyList()
+        accepting = true
+        openRail = false
+        super.closeGuide()
+    }
 }

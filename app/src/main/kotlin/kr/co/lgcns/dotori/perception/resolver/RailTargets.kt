@@ -12,10 +12,16 @@ internal data class ButtonHit(
     val child: PixelBox? = null,
 )
 
+// Local only. Never attach these labels to RailFrame or the network payload.
+internal data class LocalLabel(val text: String, val button: PixelBox?, val owner: Int? = null) {
+    override fun toString() = "LocalLabel(redacted)"
+}
+
 internal data class RailTargets(
     val window: Int, val viewport: PixelBox, val hits: List<ButtonHit>,
     val covers: List<PixelBox> = emptyList(), val scrolling: Boolean = false,
     val station: Boolean = false,
+    val labels: List<LocalLabel> = emptyList(),
 ) {
     fun resolve(control: RailControl, expectedWindow: Int): Position {
         if (station || window != expectedWindow) return Position.Hold.STALE

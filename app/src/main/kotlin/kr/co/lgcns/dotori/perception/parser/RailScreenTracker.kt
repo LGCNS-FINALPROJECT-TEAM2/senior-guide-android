@@ -16,6 +16,7 @@ internal class RailScreenTracker(
     private val read: () -> RailTargets?,
     private val publish: (RailScreen) -> Unit,
 ) {
+    var onStable: (RailTargets?) -> Unit = {}
     private var current: RailFrame? = null
     private var railWindow: Int? = null
     private var generation = 0L
@@ -40,17 +41,20 @@ internal class RailScreenTracker(
         publish(RailScreen.NONE)
     }
 
-    fun changed(packageName: CharSequence?, windowId: Int = -1): (() -> Unit)? {
+    fun changed(
+        packageName: CharSequence?, windowId: Int = -1, onHome: (RailFrame) -> Unit = {},
+    ): (() -> Unit)? {
         clear()
         if (!active() || packageName?.toString() != PrivacyGuard.RAIL) return null
         railWindow = windowId.takeIf { it >= 0 }
-        return pendingRead()
+        return pendingRead(onHome)
     }
 
     // Android can report the final window bounds without an app package.
     // Never use such an event to establish a new owner or reuse an old frame.
     fun windowChanged(
-        id: Int, boundsChanged: Boolean, removed: Boolean, activeWindow: () -> Int?,
+        id: Int, boundsChanged: Boolean, removed: Boolean,
+        onHome: (RailFrame) -> Unit = {}, activeWindow: () -> Int?,
     ): (() -> Unit)? {
         invalidateFrame()
         if (!active() || removed && id == railWindow) {
@@ -58,13 +62,17 @@ internal class RailScreenTracker(
             return null
         }
         if (!boundsChanged || id != railWindow) return null
-        return pendingRead { activeWindow() == id }
+        return pendingRead(onHome) { activeWindow() == id }
     }
 
-    private fun pendingRead(allowed: () -> Boolean = { true }): () -> Unit {
+    private fun pendingRead(onHome: (RailFrame) -> Unit, allowed: () -> Boolean = { true }): () -> Unit {
         val expected = generation
         return {
-            if (expected == generation && active() && allowed()) refresh()
+            if (expected == generation && active() && allowed()) {
+                val targets = refresh()
+                if (expected == generation && active()) current?.let(onHome)
+                if (expected == generation && active()) onStable(targets)
+            }
         }
     }
 
@@ -85,6 +93,8 @@ internal class RailScreenTracker(
 
     fun readHome(): RailFrame? {
         refresh()
+        // A direct first read may precede the first window event.
+        current?.let { railWindow = it.window }
         return current
     }
 

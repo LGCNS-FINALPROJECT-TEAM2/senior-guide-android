@@ -1,0 +1,141 @@
+package kr.co.lgcns.dotori
+
+import android.graphics.Rect
+import android.view.WindowManager
+import java.time.LocalDate
+import java.util.UUID
+import kotlinx.serialization.json.*
+import kr.co.lgcns.dotori.data.route.*
+import kr.co.lgcns.dotori.guide.engine.*
+import kr.co.lgcns.dotori.guide.highlight.HighlightPresenter
+import kr.co.lgcns.dotori.guide.highlight.HighlightDisplay
+import kr.co.lgcns.dotori.interaction.overlay.Box
+import kr.co.lgcns.dotori.interaction.overlay.HighlightOverlay
+import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
+import kr.co.lgcns.dotori.perception.resolver.RailTargets
+
+internal fun PixelBox.area() = Box(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
+
+internal class RailDisplay(
+    overlay: HighlightDisplay,
+    private val speech: GuideSpeech,
+    loadMap: () -> Connectome?,
+) {
+    constructor(service: DotoriAccessibilityService, speech: GuideSpeech) : this(
+        HighlightOverlay(service, service.getSystemService(WindowManager::class.java), service::avoid),
+        speech,
+        {
+            (ConnectomeLoader.loadInstalled(service, "connectome/ok01-korail-map_v6.json",
+                PrivacyGuard.RAIL) as? ConnectomeLoad.Ready)?.map
+        },
+    )
+
+    val presenter = HighlightPresenter(overlay) { _, line -> speech.readScreen(line) }
+    private val map by lazy(loadMap)
+    private var trial: KorailTrial? = null
+    private var tapTarget: Pair<PixelBox, UiText>? = null
+
+    fun start(goal: JsonObject?): Boolean {
+        hide()
+        presenter.restart()
+        trial = KorailTrial.create(map, goal)
+        return trial != null
+    }
+
+    fun tap(bounds: Rect) {
+        val (box, label) = tapTarget ?: return
+        if (box == PixelBox(bounds.left, bounds.top, bounds.right, bounds.bottom)) trial?.clicked(label)
+    }
+
+    fun clearTap() { tapTarget = null }
+
+    fun hide() {
+        clearTap()
+        presenter.hide()
+        speech.cancelScreen()
+    }
+
+    fun render(screen: RailTargets?): GuideTurn? {
+        val current = trial ?: return null
+        if (screen == null || screen.scrolling || screen.labels.isEmpty()) {
+            hide()
+            return null
+        }
+        val display = current.next(screen)
+        if (display == null) {
+            hide()
+        } else if (display.target == null) {
+            clearTap()
+            presenter.showBubble(display.id, display.say, display.keep)
+        } else {
+            clearTap()
+            val area = display.target.area()
+            if (presenter.show(display.id, area, display.say, display.keep - area, display.keep)) {
+                // Only home field and date taps affect the route. Do not retain arbitrary labels.
+                val label = screen.labels.firstOrNull {
+                    it.button == display.target && current.tracksTap(it.text)
+                }
+                if (label != null) tapTarget = display.target to UiText("BUTTON", label.text)
+            }
+        }
+        return current.event
+    }
+}
+
+// One engine for the embedded route. No screen is sent via /next in this mode.
+internal class KorailTrial private constructor(map: Connectome, private val slots: Map<String, String>) {
+    companion object {
+        fun create(map: Connectome?, goal: JsonObject?): KorailTrial? {
+            if (map == null || goal?.string("package") != PrivacyGuard.RAIL ||
+                goal.string("task") != "book_ticket") return null
+            val data = goal["slots"] as? JsonObject ?: return null
+            val values = data.keys.mapNotNull { key -> data.string(key)?.let { key to it } }.toMap()
+            if ((data["arrival"] as? JsonPrimitive)?.isString != true || values["arrival"].isNullOrBlank()) return null
+            return KorailTrial(map, KorailDate.fill(values, LocalDate.now()))
+        }
+    }
+    data class Display(val id: String, val say: String, val target: PixelBox?, val keep: List<Box>)
+    private val engine = ContinuousGuide { map }.apply { start("book_ticket", slots) }
+    private var last: GuideTurn? = null
+    val waiting get() = last is GuideTurn.Wait || last == GuideTurn.WaitLogin
+    var event: GuideTurn? = null
+        private set
+
+    fun tracksTap(text: String): Boolean {
+        val edge = (last as? GuideTurn.Show)?.step?.edge ?: return false
+        return when (edge.from) {
+            "K1_MAIN" -> HomeField.entries.any { it.label in text }
+            "K3_DATE" -> KorailDate.goal(slots)?.let { KorailDate.sameCell(text, it) } == true
+            else -> false
+        }
+    }
+
+    fun clicked(button: UiText) = engine.onTap(button)
+
+    fun next(screen: RailTargets): Display? {
+        event = null
+        if (!engine.isGuiding || screen.scrolling || screen.labels.isEmpty()) return null
+        val elements = screen.labels.map { UiText(if (it.button == null) "TEXT" else "BUTTON", it.text) }
+        event = engine.onScreen(UUID.randomUUID().toString(), elements)
+        if (event != null) last = event
+        val step = (last as? GuideTurn.Show)?.step ?: return null
+        val edge = step.edge
+        if (step.confirm || edge.id.startsWith("e11") || edge.id.startsWith("e10-") ||
+            edge.id.startsWith("e10c") || edge.id == "e09c-quick-reserve" ||
+            edge.from !in setOf("K0N_NOTICE","K1_MAIN","K2_STATION","K3_DATE","K4_PASSENGER",
+                "K4S_SEAT_TYPE","K5_TRAIN_LIST","K5S_TRAIN_SHEET","K6_RESERVE")) return null
+        val buttons = screen.labels.mapNotNull { it.button }.distinct().map { it.area() }
+        val target = when {
+            !step.highlight -> null
+            edge.id == "e05-pick-date" -> {
+                val date = KorailDate.goal(slots) ?: return null
+                screen.uniqueButton(screen.labels.filter { KorailDate.sameCell(it.text, date) == true })
+            }
+            else -> edge.selector?.let { screen.selection(it, slots) }
+        }
+        if (step.highlight && target == null) return null
+        return Display(edge.id, step.say, target, buttons)
+    }
+}
