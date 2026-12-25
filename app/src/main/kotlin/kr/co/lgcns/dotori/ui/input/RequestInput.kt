@@ -101,10 +101,11 @@ internal fun TextInputBar(
     onMic: () -> Unit,
     modifier: Modifier = Modifier,
     resetKey: Any? = null,
+    enabled: Boolean = true,
 ) {
     var text by rememberSaveable(resetKey) { mutableStateOf("") }
     val gate = remember(resetKey) { SingleFire() }
-    val send = { if (GoalText.clean(text) != null && gate.tryFire()) onSend(text) }
+    val send = { if (enabled && GoalText.clean(text) != null && gate.tryFire()) onSend(text) }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         reasonText(reason)?.let {
@@ -116,6 +117,7 @@ internal fun TextInputBar(
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
+                enabled = enabled,
                 value = text,
                 onValueChange = { if (it.length <= GoalText.MAX_LENGTH) text = it },
                 modifier = Modifier.weight(1f).heightIn(min = TEXT_BOX_MIN_HEIGHT_DP.dp),
@@ -127,7 +129,7 @@ internal fun TextInputBar(
                 keyboardActions = KeyboardActions(onSend = { send() }),
             )
             if (canUseMic) {
-                IconButton(onClick = onMic, modifier = Modifier.size(DotoriTokens.MIN_TOUCH_TARGET_DP.dp)) {
+                IconButton(onClick = onMic, enabled = enabled, modifier = Modifier.size(DotoriTokens.MIN_TOUCH_TARGET_DP.dp)) {
                     Icon(
                         painter = painterResource(R.drawable.ic_mic),
                         contentDescription = stringResource(R.string.text_mic),
@@ -135,7 +137,7 @@ internal fun TextInputBar(
                     )
                 }
             }
-            IconButton(onClick = send, modifier = Modifier.size(DotoriTokens.MIN_TOUCH_TARGET_DP.dp)) {
+            IconButton(onClick = send, enabled = enabled, modifier = Modifier.size(DotoriTokens.MIN_TOUCH_TARGET_DP.dp)) {
                 Icon(
                     painter = painterResource(R.drawable.ic_send),
                     contentDescription = stringResource(R.string.text_send),

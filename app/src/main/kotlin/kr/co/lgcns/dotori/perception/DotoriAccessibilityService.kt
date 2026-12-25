@@ -17,6 +17,10 @@ import androidx.core.content.ContextCompat
 import kr.co.lgcns.dotori.DotoriApplication
 import kr.co.lgcns.dotori.GuideSource
 import kr.co.lgcns.dotori.MainActivity
+import kr.co.lgcns.dotori.guide.menu.GuideMenuSession
+import kr.co.lgcns.dotori.interaction.overlay.MenuOverlay
+import kr.co.lgcns.dotori.interaction.overlay.HighlightOverlay
+import android.view.WindowManager
 import kr.co.lgcns.dotori.interaction.overlay.OverlayEvent
 import kr.co.lgcns.dotori.interaction.overlay.TapGate
 import kr.co.lgcns.dotori.interaction.overlay.ToriButtonOverlay
@@ -34,7 +38,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     private val app get() = application as DotoriApplication
 
     private val reader = SafeRailReader(this, toriWindowId = { toriButton.currentWindowId() }) {
-        app.connected && app.activeSource != null
+        app.canReadScreen
     }
 
     // 3.2.1.1 토리 버튼: 버튼은 눌린 사실(ToriTapped)만 보내고, 대기 중이면 공통 실행 기반으로 시작, 안내 중이면 306 열기.
@@ -43,7 +47,12 @@ internal class DotoriAccessibilityService : AccessibilityService() {
             isGuiding = { app.activeSource != null },
             // 3.2.1.2: 요청이 시작되면 202 말하기를 바로 연다(추가 터치 없음). 마이크가 꺼져 있으면 203.
             startRequest = { app.startGuide(GuideSource.TORI).also { started -> if (started) MainActivity.openFromTori(this) } },
-            openMenu = { app.requestMenu() },
+            openMenu = {
+                if (unlockedNow()) {
+                    app.menu?.restoreDisplay()
+                    app.requestMenu()
+                }
+            },
             gate = TapGate(ToriTapRouter.REPEAT_TAP_MS) { SystemClock.uptimeMillis() },
         )
     }
@@ -62,9 +71,12 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         refresh.postDelayed(afterUnlock, WINDOW_SETTLE_MS)
     }
 
+    private fun unlockedNow() = getSystemService(PowerManager::class.java).isInteractive &&
+        !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
     private val afterUnlock = Runnable {
-        val unlocked = getSystemService(PowerManager::class.java).isInteractive &&
-            !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val unlocked = unlockedNow()
+        if (unlocked) app.menu?.restoreDisplay()
         val window = unlock.takeWindow(app.guideIdentity, app.railScreen, unlocked, reader::currentWindow)
             ?: return@Runnable
         refresh.removeCallbacksAndMessages(eventToken)
@@ -132,6 +144,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> {
+                    app.menu?.suspendDisplay()
                     refresh.removeCallbacksAndMessages(null)
                     overlays.clear()
                     statusBar.clear()
@@ -139,14 +152,24 @@ internal class DotoriAccessibilityService : AccessibilityService() {
                     unlock.screenOff(app.guideIdentity)
                     app.screenChanged(null, -1)
                 }
-                Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> scheduleUnlockCheck()
+                Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> {
+                    if (unlockedNow()) app.menu?.restoreDisplay()
+                    scheduleUnlockCheck()
+                }
             }
         }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        app.serviceChanged(reader)
+        app.serviceChanged(reader) {
+            GuideMenuSession(
+                MenuOverlay(this),
+                HighlightOverlay(this, getSystemService(WindowManager::class.java), toriButton::avoid),
+                { app.soundOn },
+                app::handleMenu,
+            )
+        }
         if (!listening) {
             val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
                 addAction(Intent.ACTION_SCREEN_ON)
@@ -159,7 +182,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (app.activeSource == null) {
+        if (!app.canReadScreen) {
             shade.clear()
             refresh.removeCallbacks(afterShade)
             overlays.clear()
@@ -213,7 +236,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     }
 
     // #44: a feedback interruption does not revoke access or end the guide.
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() { app.menu?.silence() }
 
     private fun disconnect() {
         if (listening) {

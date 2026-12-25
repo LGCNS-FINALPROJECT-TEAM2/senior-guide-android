@@ -40,12 +40,14 @@ import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 
 /** [GuideLine]의 글. 소리로 읽을 때도 같은 글을 쓴다(소리로 나온 말은 글자로도 보인다). */
 @Composable
-fun guideLineText(line: GuideLine): String = when (line) {
-    GuideLine.OFF_TRACK_FIRST -> stringResource(R.string.menu_off_track_first)
-    GuideLine.OFF_TRACK_ASK -> stringResource(R.string.menu_off_track_ask)
-    GuideLine.PAY_YOURSELF -> stringResource(R.string.menu_pay_yourself)
-    GuideLine.LOGIN_YOURSELF -> stringResource(R.string.menu_login_yourself)
-    GuideLine.ENDED -> stringResource(R.string.menu_ended_title) + " " + stringResource(R.string.menu_ended_body)
+fun guideLineText(line: GuideLine): String = androidx.compose.ui.platform.LocalResources.current.lineText(line)
+
+internal fun android.content.res.Resources.lineText(line: GuideLine): String = when (line) {
+    GuideLine.OFF_TRACK_FIRST -> getString(R.string.menu_off_track_first)
+    GuideLine.OFF_TRACK_ASK -> getString(R.string.menu_off_track_ask)
+    GuideLine.PAY_YOURSELF -> getString(R.string.menu_pay_yourself)
+    GuideLine.LOGIN_YOURSELF -> getString(R.string.menu_login_yourself)
+    GuideLine.ENDED -> getString(R.string.menu_ended_title) + " " + getString(R.string.menu_ended_body)
 }
 
 @Composable

@@ -152,6 +152,17 @@ class GuideMenuFlow(
         return true
     }
 
+    internal fun dismissMenu() {
+        if (open == null) return
+        open = null
+        key++
+        emit(GuideEffect.HideCard)
+    }
+
+    internal fun reopenEnd() {
+        if (interrupted && !closed) show(GuideCard.ENDED)
+    }
+
     /** 카드에서 [choice]를 골랐다. [cardKey]는 그 카드를 띄울 때 받은 값이다. 받아들였으면 true. */
     fun choose(cardKey: Long, choice: GuideChoice): Boolean {
         val card = open ?: return false
@@ -241,6 +252,7 @@ class GuideMenuFlow(
         key += 1
         open = card
         emit(GuideEffect.ShowCard(card, key, step))
+        if (open != card) return
         when (card) {
             GuideCard.MENU, GuideCard.MENU_WRITING -> if (soundOn() && autoRead.add("306:$step")) {
                 emit(GuideEffect.Speak(null, message, forced = false))

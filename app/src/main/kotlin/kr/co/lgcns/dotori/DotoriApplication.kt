@@ -1,6 +1,8 @@
 package kr.co.lgcns.dotori
 
 import android.app.Application
+import androidx.core.content.edit
+import androidx.compose.runtime.mutableIntStateOf
 import kr.co.lgcns.dotori.perception.privacy.RailFrame
 import kr.co.lgcns.dotori.perception.privacy.SafeRailReader
 import kr.co.lgcns.dotori.guide.response.C1Target
@@ -13,6 +15,10 @@ import androidx.compose.runtime.setValue
 import kr.co.lgcns.dotori.data.remote.GuideTransport
 import kr.co.lgcns.dotori.guide.input.InputMode
 import kr.co.lgcns.dotori.guide.input.InputSession
+import kr.co.lgcns.dotori.guide.input.InputStep
+import kr.co.lgcns.dotori.guide.menu.GuideEffect
+import kr.co.lgcns.dotori.guide.menu.GuideMenuSession
+import kr.co.lgcns.dotori.guide.menu.MenuEngineLink
 
 /** Process scope: a recreated Activity and the service share a single entry point. */
 internal open class DotoriApplication : Application() {
@@ -24,6 +30,11 @@ internal open class DotoriApplication : Application() {
         private set
     var activeSource by mutableStateOf<GuideSource?>(null)
         private set
+    var interrupted by mutableStateOf(false)
+        private set
+    var protecting by mutableStateOf(false)
+        private set
+    val canReadScreen get() = connected && activeSource != null && !interrupted
     private var complete: (() -> Unit)? = null
     // Identity changes even when a new request uses the same entry point.
     val guideIdentity: Any? get() = complete.takeIf { connected && activeSource != null }
@@ -45,11 +56,31 @@ internal open class DotoriApplication : Application() {
         target: C1Target, expected: RailFrame, show: (Position.Highlight) -> Unit, hide: () -> Unit,
     ): Position = tracker?.showHighlight(target, expected, show, hide) ?: Position.Hold.STALE
 
-    fun serviceChanged(reader: SafeRailReader?) {
+    private var createMenu: (() -> GuideMenuSession)? = null
+    var menu: GuideMenuSession? = null
+        private set
+    var menuAction: MenuEngineLink<*>? = null
+    private val preferences by lazy { getSharedPreferences("guide", MODE_PRIVATE) }
+    var soundOn by mutableStateOf(false)
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        soundOn = preferences.getBoolean("sound", false)
+    }
+
+    fun changeSound(enabled: Boolean) {
+        soundOn = enabled
+        if (!enabled) menu?.silence()
+        preferences.edit { putBoolean("sound", enabled) }
+    }
+
+    fun serviceChanged(reader: SafeRailReader?, factory: (() -> GuideMenuSession)? = null) {
         closeGuide()
+        createMenu = factory
         connected = reader != null
         tracker = reader?.let {
-            RailScreenTracker({ connected && activeSource != null }, it::readScreen) { screen ->
+            RailScreenTracker({ canReadScreen }, it::readScreen) { screen ->
                 railScreen = screen
             }
         }
@@ -65,19 +96,54 @@ internal open class DotoriApplication : Application() {
         connected && runtime.dispatch(source) { event, finish ->
             complete = finish
             activeSource = event
+            menu = createMenu?.invoke()
+            menu?.stepChanged("202", getString(R.string.text_hint))
         }
 
-    /**
-     * 안내 중 토리 버튼을 누르면 306 열기 요청이 여기로 온다(3.2.1.1).
-     * 306 화면(3.2.1.3)은 이 값이 늘어나는 것을 보고 메뉴를 연다. 안내 중이 아니면 받지 않는다.
-     */
-    var menuRequests by mutableStateOf(0)
+    /** 202에서 마이크가 재생 음성을 다시 듣지 않도록 입력부터 글자로 전환한다. */
+    var cancelListening: (() -> Unit)? = null
+    var menuRequests by mutableIntStateOf(0)
         private set
 
     fun requestMenu(): Boolean {
         if (!GuideMenu.accepts(connected, activeSource)) return false
+        if (input.step is InputStep.Listen) {
+            cancelListening?.invoke()
+            input.moveTo(input.flow.chooseTyping())
+            menu?.stepChanged("203", getString(R.string.menu_input_help))
+        }
+        if (menu?.open() != true) return false
         menuRequests += 1
         return true
+    }
+
+    fun handleMenu(effect: GuideEffect) {
+        when (effect) {
+            GuideEffect.Interrupted -> {
+                interrupted = true
+                cancelListening?.invoke()
+                tracker?.clear()
+            }
+            GuideEffect.Resumed -> interrupted = false
+            is GuideEffect.Waiting -> {
+                protecting = true
+                cancelListening?.invoke()
+                tracker?.clear()
+            }
+            GuideEffect.WaitingOver -> protecting = false
+            else -> Unit
+        }
+        val handler = menuAction
+        if (handler != null) handler(effect)
+        else if (effect is GuideEffect.OpenExplain) menu?.explainCurrent()
+        else if (effect == GuideEffect.OpenEdit) {
+            goal = null
+            input.flow.begin(false, false)
+            input.moveTo(input.flow.chooseTyping())
+            menu?.stepChanged("203", getString(R.string.menu_input_help))
+            MainActivity.openFromTori(this)
+        }
+        if (effect == GuideEffect.Closed) closeGuide()
     }
 
     /**
@@ -91,16 +157,23 @@ internal open class DotoriApplication : Application() {
     val input = InputSession()
 
     fun submitGoal(text: String, mode: InputMode): Boolean {
-        if (!connected || activeSource == null || goal != null) return false
+        if (!canReadScreen || menu?.waiting == true || goal != null) return false
         goal = Goal(text, mode)
+        menu?.stepChanged("request", getString(R.string.guide_ready))
         return true
     }
 
     fun closeGuide() {
+        menu?.dispose()
+        menu = null
+        menuAction = null
+        cancelListening?.invoke()
         tracker?.clear()
         complete?.invoke()
         complete = null
         activeSource = null
+        interrupted = false
+        protecting = false
         goal = null
         input.clear()
     }

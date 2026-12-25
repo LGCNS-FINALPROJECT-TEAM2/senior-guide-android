@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -29,6 +30,7 @@ import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 @Composable
 internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
     val context = LocalContext.current
+    val inputHelp = stringResource(R.string.menu_input_help)
     val speech = remember { SpeechInput(context.applicationContext) }
     // 입력 단계는 앱에 둔다. 회전 · 글자 크기 변경으로 화면이 다시 만들어져도 이어진다(#30 리뷰 ②).
     val input = app.input
@@ -51,6 +53,7 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
             }
             is InputStep.Type -> {
                 speech.cancel()
+                app.menu?.stepChanged("203", inputHelp)
                 input.moveTo(next)
             }
         }
@@ -59,7 +62,7 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
     fun begin(micGranted: Boolean) = go(flow.begin(micGranted, speech.isAvailable()))
 
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (app.activeSource != null) begin(granted)
+        if (app.canReadScreen && !app.protecting && input.step == null) begin(granted)
     }
 
     // 안내가 끝나면 입력도 처음으로 돌린다.
@@ -75,8 +78,10 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
     }
     // 202에 들어갈 때마다 한 번 듣는다. 화면이 다시 만들어지면 같은 202를 다시 듣는다(실패로 세지 않음).
     LaunchedEffect(input.attempt) {
-        if (input.step !is InputStep.Listen) return@LaunchedEffect
+        if (input.step !is InputStep.Listen || !app.canReadScreen || app.protecting) return@LaunchedEffect
+        app.menu?.silence()
         speech.listen { event ->
+            if (input.step !is InputStep.Listen || app.activeSource == null) return@listen
             when (event) {
                 SpeechEvent.Ready -> if (voice != VoiceState.RETRY) voice = VoiceState.READY
                 SpeechEvent.Speaking -> voice = VoiceState.SPEAKING
@@ -88,7 +93,14 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
             }
         }
     }
-    DisposableEffect(Unit) { onDispose { speech.cancel() } }
+    DisposableEffect(app) {
+        val cancel = { speech.cancel() }
+        app.cancelListening = cancel
+        onDispose {
+            if (app.cancelListening === cancel) app.cancelListening = null
+            speech.cancel()
+        }
+    }
 
     DotoriTheme {
         HomeScreen(
@@ -103,6 +115,11 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
             }),
         ) {
             val current = step
+            if (app.connected) {
+                TextButton(onClick = { app.changeSound(!app.soundOn) }) {
+                    Text(stringResource(if (app.soundOn) R.string.menu_sound_on else R.string.menu_sound_off))
+                }
+            }
             when {
                 !app.connected -> Button(onClick = {
                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -118,6 +135,7 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
                 )
                 current is InputStep.Type -> TextInputBar(
                     reason = current.reason,
+                    enabled = !app.interrupted && !app.protecting,
                     canUseMic = context.hasMic() && speech.isAvailable(),
                     onSend = { go(flow.typed(it)) },
                     onMic = { go(flow.begin(context.hasMic(), speech.isAvailable())) },
