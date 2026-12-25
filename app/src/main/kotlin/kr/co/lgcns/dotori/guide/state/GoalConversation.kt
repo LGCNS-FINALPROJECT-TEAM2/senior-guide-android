@@ -123,7 +123,11 @@ class GoalConversation {
         // 원래 동작과 사유를 그대로 다음 처리기로 넘긴다. 취소는 종료, 확인 거절은 세션을 두고 진행만 멈춘다.
         else -> when (val action = GuideResponseInterpreter.intent(r)) {
             // 안내를 이어 가라는 GUIDE도 넘긴다. 받을 목표인지는 GoalKeeper가 이미 정했다.
-            is GuideAction.Notify -> GoalStep.PassOn(action)
+            is GuideAction.Notify -> when {
+                j.verdict != GoalVerdict.BROKEN -> GoalStep.PassOn(action)
+                action.notices.isNotEmpty() -> GoalStep.PassOn(action.copy(goal = null))
+                else -> GoalStep.Hold(j.verdict, keeper.goal)
+            }
             is GuideAction.Done, is GuideAction.Stop -> GoalStep.PassOn(action, r.notices)
             else -> when (j.verdict) {
                 // 첫 응답에 goal이 없으면 비교할 목표도 없다. 질문은 그대로 보여 준다(07 빈 목표).

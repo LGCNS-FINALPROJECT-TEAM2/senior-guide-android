@@ -1,0 +1,182 @@
+package kr.co.lgcns.dotori
+
+import kr.co.lgcns.dotori.data.route.*
+import kr.co.lgcns.dotori.guide.menu.ScrollDirection
+import kr.co.lgcns.dotori.perception.resolver.LocalLabel
+import kr.co.lgcns.dotori.perception.resolver.RailTargets
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class KorailTrialTest {
+    private val target = buildJsonObject {
+        put("package", "com.korail.talk")
+        put("task", "book_ticket")
+        putJsonObject("slots") { put("arrival","대전"); put("date","2026-12-24") }
+    }
+    private fun route() = requireNotNull(KorailTrial.create(KorailV6.map, target))
+    private fun frame(ui: List<UiText>) = RailTargets(1, PixelBox(0,0,1080,2400), emptyList(),
+        labels = ui.mapIndexed { i, item ->
+            LocalLabel(item.text, PixelBox(2,i*42,220,i*42+38).takeIf { item.role == "BUTTON" })
+        })
+    @Test fun throughSeatWithManualDateTap() {
+        val r = route()
+        fun see(ui: List<UiText>) = r.next(frame(ui))
+        val first = requireNotNull(see(home("부산",other)))
+        assertEquals("e03b-arrival", first.id)
+        assertNotNull(first.target)
+        assertTrue(first.keep.size >= 3)
+        assertEquals("e03d-scroll-station", see(station("도착역","수원"))?.id)
+        assertEquals("e03c-pick-arrival", see(station("도착역","대전","서대전"))?.id)
+        assertEquals("e04-date",see(home(date=other))?.id)
+        assertEquals("e05-pick-date",see(date)?.id)
+        r.clicked(b("12월 24일 (목)"))
+        assertEquals("e05b-date-done",see(date)?.id)
+        assertEquals("e08-search",see(home())?.id)
+        assertEquals("e09-pick-train",see(trains)?.id)
+        assertEquals("e09b-seat-select",see(sheet)?.id)
+        assertEquals("e10a-pick-seat",see(seats)?.id)
+        assertNull(see(reserved))
+        assertNull(see(payment))
+    }
+    @Test fun preserveOpenAppGoalForMapOnly() {
+        val response = kr.co.lgcns.dotori.guide.response.GuideResponseInterpreter.intent(
+            """{"sessionId":"s","requestId":"r","utteranceId":"u","status":"OPEN_APP","app":{"package":"com.korail.talk"},"goal":$target}"""
+        ).action as kr.co.lgcns.dotori.guide.response.GuideAction.OpenApp
+        assertNotNull(KorailTrial.create(KorailV6.map, response.goal))
+    }
+
+    @Test fun stationScrollUsesTheMapDirection() {
+        val r = route()
+        r.next(frame(home("부산", other)))
+        assertEquals(ScrollDirection.DOWN, r.next(frame(station("도착역", "수원")))?.direction)
+        assertNull(r.next(frame(station("도착역", "대전")))?.direction)
+    }
+
+    @Test fun onlyUnexpectedNavigationAfterASeparateTapCountsAsDeparture() {
+        val r = route()
+        assertEquals("e03b-arrival", r.next(frame(home("부산", other)))?.id)
+        r.otherClick()
+        r.next(frame(home("부산", other)))
+        assertFalse(r.offTrack)
+        r.next(frame(date))
+        assertTrue(r.offTrack)
+
+        val expected = route()
+        expected.next(frame(home("부산", other)))
+        expected.otherClick()
+        expected.next(frame(station("도착역", "대전")))
+        assertFalse(expected.offTrack)
+    }
+    @Test fun departureFirstAndNoQuickBooking() {
+        val data = buildJsonObject { put("departure","부산"); put("arrival","대전"); put("date","2026-12-24") }
+        val r = requireNotNull(KorailTrial.create(KorailV6.map, JsonObject(target + ("slots" to data))))
+        assertEquals("e02-departure",r.next(frame(home()))?.id)
+        assertNull(r.next(frame(sheet.filterNot { it.text == "좌석 선택" }))?.target)
+    }
+    @Test fun stationSuffixOnlyAsFallbackAndNeverChangeGoal() {
+        val slots = buildJsonObject { put("arrival", "대전역"); put("date","2026-12-24") }
+        val goal = JsonObject(target + ("slots" to slots))
+        for (names in listOf(listOf("서대전","대전"), listOf("대전","대전역"))) {
+            val r = requireNotNull(KorailTrial.create(KorailV6.map, goal))
+            r.next(frame(home("부산", other)))
+            val station = frame(station("도착역", *names.toTypedArray()))
+            val step = requireNotNull(r.next(station))
+            assertEquals("e03c-pick-arrival", step.id)
+            assertEquals(station.labels.last().button, step.target)
+            assertEquals("대전역", goal["slots"]!!.jsonObject["arrival"]!!.jsonPrimitive.content)
+        }
+    }
+
+    @Test fun coverAndScrollDiscardDateTargetUntilVisibleAgain() {
+        val r = route()
+        r.next(frame(home(date=other)))
+        val calendar = frame(date)
+        val day = calendar.labels.first { it.text == "12월 24일 (목)" }.button!!
+        assertEquals(day, r.next(calendar)?.target)
+        assertNull(r.next(calendar.copy(covers = listOf(day))))
+        assertNull(r.next(calendar.copy(scrolling = true)))
+        assertEquals(day, r.next(calendar)?.target)
+    }
+
+    @Test fun homeSwapIsNeverTheArrivalTarget() {
+        val r = route()
+        val home = frame(home("부산",other))
+        val step = requireNotNull(r.next(home))
+        assertEquals(home.labels[5].button, step.target)
+        assertTrue(home.labels[4].button!!.area() in step.keep)
+        assertTrue(home.labels[6].button!!.area() in step.keep)
+        assertNull(r.next(home.copy(covers = listOf(step.target!!))))
+    }
+
+    @Test fun blockedPaymentAndNoDepartureNeverCreateBookingHighlight() {
+        val r = route()
+        assertNull(r.next(frame(payment)))
+        assertTrue(r.waiting)
+        assertNull(r.next(frame(payment)))
+        assertTrue(r.waiting)
+    }
+
+    @Test fun restoreTrainPromptWhenScrollingCollapsesItsHeader() {
+        val r = route()
+        val initial = requireNotNull(r.next(frame(trains)))
+        assertNull(r.next(frame(compactTrains).copy(scrolling = true)))
+        repeat(2) {
+            val restored = requireNotNull(r.next(frame(compactTrains)))
+            assertEquals(initial.id, restored.id)
+            assertEquals(initial.say, restored.say)
+            assertNull(restored.target)
+        }
+    }
+
+    @Test fun doNotRestoreTrainPromptWithoutSameWindowAndCompactHeader() {
+        val incomplete = route()
+        assertNotNull(incomplete.next(frame(trains)))
+        assertNull(incomplete.next(frame(compactTrains.filterNot { it.text == "새로고침" })))
+
+        val changedWindow = route()
+        assertNotNull(changedWindow.next(frame(trains)))
+        assertNull(changedWindow.next(frame(compactTrains).copy(window = 2)))
+
+        assertNull(route().next(frame(compactTrains)))
+    }
+
+    @Test fun noSyntheticGoalOrMap() {
+        assertNull(KorailTrial.create(null,target))
+        assertNull(KorailTrial.create(KorailV6.map,null))
+        assertNull(KorailTrial.create(KorailV6.map,JsonObject(target - "slots")))
+    }
+    @Test fun noStaleTargetOrBooking() {
+        val r = route()
+        r.next(frame(home("부산",other)))
+        assertNull(r.next(frame(unknown)))
+        assertNull(r.next(frame(payment)))
+        assertNull(r.next(frame(reserved)))
+    }
+    private val other = "2026년 12월 30일 (수) 15:20"
+    private var snapshot = 0
+
+    private fun b(text: String) = UiText("BUTTON", text)
+    private fun t(text: String) = UiText("TEXT", text)
+
+    private fun home(arrival: String? = "대전", date: String? = "2026년 12월 24일 (목) 15:20", departure: String = "서울") = listOf(
+        t("어디로 떠나볼까요?"), b("열차 조회"), b("장바구니"), b("출발역 $departure"), b("출발역 도착역 바꾸기"),
+        b("도착역 ${arrival.orEmpty()}"), b("가는날 ${date.orEmpty()}"), b("인원, 어른 1명"), b("좌석 일반석"),
+    )
+    private fun station(title: String, vararg names: String) = listOf(t("$title 선택"), b("닫기")) + names.map { b(it) }
+    private fun calendar(month: String, vararg days: String) =
+        listOf(t("가는날 선택"), t(month), b("선택 완료"), t("시간대 선택"), b("이전달"), b("다음달"), b("오후 2시")) + days.map { b(it) }
+    private val date = calendar("2026년 12월", "12월 4일 (금)", "12월 24일 (목)", "12월 25일 (금)")
+    private val passenger = listOf(t("인원 선택"), t("어른"), t("경로"), t("어린이"), b("선택 완료"))
+    private val trains = listOf(b("이전날"), b("다음날"), b("조회옵션"), b("새로고침"))
+    private val compactTrains = listOf(b("이전"), t("서울 출발, 대전 도착"), b("수정"), b("새로고침"), b("장바구니"))
+    private val sheet = trains + listOf(b("좌석 선택"), b("바로 예매"), b("운행 정보"), b("일반실"))
+    private val seats = listOf(t("좌석 선택"), t("순방향"), t("창측"), t("내측"), b("예매"), b("닫기"))
+    private val reserved = listOf(t("승차권 예약이 완료되었습니다"), b("결제"))
+    private val payment = listOf(t("결제할 티켓"))
+    private val paid = listOf(t("결제 완료"))
+    private val loading = listOf(t("·"))
+    private val unknown = List(12) { b("메뉴 $it") }
+
+}

@@ -33,6 +33,9 @@
     <string name="text_mic">말로 하기</string>
     <string name="goal_sent">「%1$s」라고 전했어요.</string>
     <string name="answer_by_voice">직접 말하기</string>
+    <string name="reserve_mic_permission">마이크 권한이 필요해요. 지금은 버튼으로 선택해 주세요.</string>
+    <string name="reserve_mic_retry">음성으로 선택하지 못했어요. 다시 말하거나 버튼을 눌러 주세요.</string>
+    <string name="reserve_mic_unavailable">기기에서 음성을 인식할 수 없어요. 버튼으로 선택해 주세요.</string>
     <!-- 204 · 206 시작 카드 (3.4.1.2). 화면 명세 확정본 204 · 206 문구, 학습 안내는 12/22 확정 문구 -->
     <string name="start_confirm_title">%1$s, 맞으세요?</string>
     <string name="start_edit_title">무엇을 바꿀까요?</string>

@@ -75,6 +75,7 @@ internal data class Connectome(
         val important: Boolean? = null,
         val confirm: Boolean = false,
         val status: String = "",
+        @SerialName("scroll") val scrollDirection: String? = null,
     ) {
         val isActive: Boolean get() = status == ACTIVE
     }

@@ -74,7 +74,7 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
     }
     // 토리 버튼으로 열렸으면 바로 듣기 시작(권한이 없으면 묻지 않고 203).
     LaunchedEffect(toriEntry) {
-        if (toriEntry > 0 && app.activeSource == GuideSource.TORI && step == null) begin(context.hasMic())
+        if (toriEntry > 0 && app.activeSource == GuideSource.TORI && step == null && app.goal == null) begin(context.hasMic())
     }
     // 202에 들어갈 때마다 한 번 듣는다. 화면이 다시 만들어지면 같은 202를 다시 듣는다(실패로 세지 않음).
     LaunchedEffect(input.attempt) {
@@ -103,6 +103,7 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
     }
 
     DotoriTheme {
+        if (app.activeSource != null) app.GuideControls()
         HomeScreen(
             state = HomeUiState.initial(
                 isDebug = BuildConfig.DEBUG,

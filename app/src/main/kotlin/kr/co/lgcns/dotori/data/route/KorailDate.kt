@@ -13,6 +13,7 @@ import java.time.format.DateTimeParseException
 internal object KorailDate {
 
     private val DAY = Regex("(?:([0-9]{4})\\s*년\\s*)?(?<![0-9])([0-9]{1,2})\\s*월\\s*([0-9]{1,2})\\s*일")
+    private val WEEKDAY = Regex("\\([월화수목금토일]\\)")
     private val HEADER = Regex("([0-9]{4})\\s*년\\s*([0-9]{1,2})\\s*월")
 
     /** 목표 날짜. 형식이 다르거나 없는 날짜면 null이다. */
@@ -38,6 +39,13 @@ internal object KorailDate {
         val (year, month, day) = DAY.find(value)?.destructured ?: return null
         if (year.isEmpty()) return null
         return year.toInt() == goal.year && month.toInt() == goal.monthValue && day.toInt() == goal.dayOfMonth
+    }
+
+    /** 홈 가는날 칸을 카드에 쓸 글자로 바꾼다. 「2026년 12월 24일 (목) 15:20」 → 「12월 24일(목)」. 시각은 조회 기준이라 뺀다. 못 읽으면 null이다. */
+    fun cardDay(value: String): String? {
+        val day = DAY.find(value) ?: return null
+        val weekday = WEEKDAY.find(value, day.range.last)?.value.orEmpty()
+        return "${day.groupValues[2].toInt()}월 ${day.groupValues[3].toInt()}일$weekday"
     }
 
     /** 달력 칸 글자가 목표의 월 · 일인지. 날짜 칸이 아니면 null이다(시간대 버튼 등). */

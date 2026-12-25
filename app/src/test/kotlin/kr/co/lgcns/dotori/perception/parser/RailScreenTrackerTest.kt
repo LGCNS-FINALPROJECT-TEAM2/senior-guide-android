@@ -2,7 +2,10 @@ package kr.co.lgcns.dotori.perception.parser
 
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.perception.bounds.Position
+import kr.co.lgcns.dotori.perception.privacy.PayloadValidator
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
+import kr.co.lgcns.dotori.perception.privacy.homeFrame
+import kr.co.lgcns.dotori.perception.resolver.LocalLabel
 import kr.co.lgcns.dotori.perception.privacy.isStationTitle
 import kr.co.lgcns.dotori.perception.resolver.PositionSamples
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
@@ -17,6 +20,76 @@ class RailScreenTrackerTest {
     private val tracker = RailScreenTracker({ active }, { reads++; input }) { state = it }
     private val from = C1Target(3)
     private fun update() = checkNotNull(tracker.changed(PrivacyGuard.RAIL))
+
+    @Test fun labelsAreLocalForBothWireContracts() {
+        val original = PositionSamples.screen
+        val local = original.copy(labels = listOf(LocalLabel("local-only-36", PositionSamples.parent)))
+        val expected = requireNotNull(original.homeFrame())
+        val actual = requireNotNull(local.homeFrame())
+        for (contract in PayloadValidator.Contract.entries) {
+            assertEquals(PayloadValidator.screen(expected, contract), PayloadValidator.screen(actual, contract))
+        }
+        assertFalse(local.toString().contains("local-only-36"))
+    }
+
+    @Test fun onlyFreshScreensReachLocalGuideAndOnlyHomeReachesTransport() {
+        val seen = mutableListOf<RailTargets?>()
+        var homes = 0
+        tracker.onStable = { seen.add(it) }
+        fun schedule() = checkNotNull(tracker.changed(PrivacyGuard.RAIL) { homes++ })
+        val stale = schedule()
+        schedule().invoke()
+        input = PositionSamples.screen.copy(station = true)
+        schedule().invoke()
+        stale()
+        assertEquals(listOf(PositionSamples.screen, input), seen)
+        assertEquals(1, homes)
+        tracker.changed(PrivacyGuard.RAIL) { tracker.clear() }?.let {
+            input = PositionSamples.screen
+            it()
+        }
+        assertEquals(2, seen.size)
+    }
+
+    @Test fun onlyTheLatestHomePublishesARequestFrame() {
+        val frames = mutableListOf<kr.co.lgcns.dotori.perception.privacy.RailFrame>()
+        fun schedule() = checkNotNull(tracker.changed(PrivacyGuard.RAIL) { frames.add(it) })
+        val stale = schedule()
+        schedule().invoke()
+        stale()
+        assertEquals(1, reads)
+        val frame = frames.single()
+        assertEquals(Position.Highlight(PositionSamples.parent), tracker.resolve(from, frame))
+        input = PositionSamples.screen.copy(station = true)
+        schedule().invoke()
+        assertEquals(RailScreen.STATION, state)
+        assertEquals(1, frames.size)
+        assertEquals(Position.Hold.STALE, tracker.resolve(from, frame))
+    }
+
+    @Test fun onlyLatestBoundsOnActiveWindowCanResumeFirstRequest() {
+        val frames = mutableListOf<kr.co.lgcns.dotori.perception.privacy.RailFrame>()
+        val id = PositionSamples.screen.window
+        fun schedule(activeId: Int) =
+            tracker.windowChanged(id, true, false, { frames.add(it) }) { activeId }!!
+        val initial = tracker.changed(PrivacyGuard.RAIL, id) { frames.add(it) }!!
+        schedule(id + 1).invoke()
+        val stale = schedule(id)
+        val latest = schedule(id)
+        initial()
+        stale()
+        assertEquals(0, reads)
+        latest()
+        assertEquals(1, reads)
+        val first = frames.single()
+        tracker.showBubble(first, {}, {})
+        assertEquals(1, frames.size)
+        input = PositionSamples.screen.copy(station = true)
+        schedule(id).invoke()
+        assertEquals(RailScreen.STATION, state)
+        assertEquals(1, frames.size)
+        assertEquals(Position.Hold.STALE, tracker.resolve(from, first))
+    }
 
     private fun bounds(id: Int, current: Int? = id) =
         tracker.windowChanged(id, boundsChanged = true, removed = false) { current }

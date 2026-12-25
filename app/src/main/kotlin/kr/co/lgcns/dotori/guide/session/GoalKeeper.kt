@@ -4,7 +4,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kr.co.lgcns.dotori.guide.response.C1Ask
 import kr.co.lgcns.dotori.guide.response.C1IntentResponse
 import kr.co.lgcns.dotori.guide.response.GuideAction
@@ -92,6 +91,7 @@ class GoalKeeper {
 
     /** 안내 중인 목표. 안내 중 고친 값을 「아니요」로 물리면 서버가 이 목표를 돌려보낸다(C1 0.18.0) */
     private var running: GuideGoal? = null
+    private var openedWithoutGoal: String? = null
 
     private val history = mutableListOf<GoalJudgement>()
 
@@ -106,14 +106,16 @@ class GoalKeeper {
     fun accept(r: C1IntentResponse): GoalJudgement {
         val sameSession = session == null || session == r.sessionId
         val newUtterance = r.utteranceId !in handled
+        // 일반 해석기는 다른 앱 실행을 거절한다. 목표 비교에서는 같은 불일치를 BROKEN으로 보류한다.
         val action = GuideResponseInterpreter.intent(r)
+        val appMismatch = GuideResponseInterpreter.openAppMismatch(r)
 
         val judgement = when {
-            !sameSession || action is GuideAction.Reject || isUnknownAsk(action) ->
+            !sameSession || (action is GuideAction.Reject && !appMismatch) || isUnknownAsk(action) ->
                 skip(r, sameSession, newUtterance, GoalVerdict.REJECTED)
             !newUtterance -> skip(r, sameSession, newUtterance = false, GoalVerdict.DUPLICATE)
             action is GuideAction.Wait -> skip(r, sameSession, newUtterance, GoalVerdict.WAITING)
-            else -> compare(r, action)
+            else -> compare(r, action, appMismatch)
         }
         history += judgement
         return judgement
@@ -125,7 +127,7 @@ class GoalKeeper {
     private fun skip(r: C1IntentResponse, sameSession: Boolean, newUtterance: Boolean, verdict: GoalVerdict) =
         GoalJudgement(r.utteranceId, pending, sameSession, newUtterance, verdict = verdict, applied = false)
 
-    private fun compare(r: C1IntentResponse, action: GuideAction): GoalJudgement {
+    private fun compare(r: C1IntentResponse, action: GuideAction, appMismatch: Boolean): GoalJudgement {
         val asked = pending
         val before = goal?.values.orEmpty()
         val after = GuideGoal.from(r.goal)
@@ -138,15 +140,14 @@ class GoalKeeper {
 
         val isNotice = action is GuideAction.Notify
 
-        // 확인한 목표 앱과 실제로 열 앱이 달라도 목표 비교만으로는 통과한다. 따로 막는다.
-        val appMismatch = action is GuideAction.OpenApp &&
-            (now[PACKAGE] as? JsonPrimitive)?.contentOrNull != action.packageName
-
         // CHANGED는 값이 바뀌었다는 뜻이다. 사용자가 요청한 변경과 일치하는지까지 보장하지 않는다.
         // 여러 조건이 함께 바뀌었다는 이유만으로 막지 않는다(#38 리뷰 ③).
         val verdict = when {
             after == null -> GoalVerdict.UNVERIFIED
             // 안내를 이어 가라는 응답은 새 목표를 만들지 않는다. 지금 목표이거나 안내하던 목표로 돌아갈 때만 받는다.
+            // 목표 없이 앱을 연 이전 서버 응답은 같은 앱의 첫 재개 응답에서만 목표를 채울 수 있다.
+            isNotice && r.notices.isEmpty() && goal == null && openedWithoutGoal != null &&
+                now[PACKAGE] == JsonPrimitive(openedWithoutGoal) -> GoalVerdict.CHANGED
             isNotice -> when (after) {
                 goal -> GoalVerdict.KEPT
                 running -> GoalVerdict.CHANGED
@@ -161,6 +162,8 @@ class GoalKeeper {
 
         session = r.sessionId
         handled += r.utteranceId
+        if (action is GuideAction.OpenApp && after == null && goal == null) openedWithoutGoal = action.packageName
+        else if (after != null || action !is GuideAction.Notify) openedWithoutGoal = null
         if (verdict == GoalVerdict.KEPT || verdict == GoalVerdict.CHANGED) goal = after
         // 알림이 없는 GUIDE는 안내 중 수정에 「네」 · 「아니요」로 답한 결과다. 그때부터 그 목표로 안내한다.
         val accepted = verdict == GoalVerdict.KEPT || verdict == GoalVerdict.CHANGED
