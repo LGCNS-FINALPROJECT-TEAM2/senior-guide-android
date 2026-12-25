@@ -1,6 +1,6 @@
 package kr.co.lgcns.dotori.data.remote
 
-import kr.co.lgcns.dotori.guide.engine.ScrollResult
+import kr.co.lgcns.dotori.perception.scroll.toScrollResult
 import kr.co.lgcns.dotori.guide.engine.ServerScroll
 import kr.co.lgcns.dotori.perception.scroll.ScrollOutcome
 import java.io.IOException
@@ -9,6 +9,8 @@ import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.BuildConfig
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.session.GuideCloseGate
+import kr.co.lgcns.dotori.guide.state.GoalConversation
+import kr.co.lgcns.dotori.guide.state.GoalStep
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.privacy.*
 import okhttp3.*
@@ -82,9 +84,16 @@ internal class GuideSession(
     // The server owns the session goal. Do not echo arbitrary response fields into a screen payload.
     var currentGoal: JsonObject? = null
         private set
+    private val conversation = GoalConversation()
+    private var held = false
+    var pendingQuestion: GuideAction.Ask? = null
+        private set
     private var pending: Pending? = null
     private var call: Cancelable? = null
-    private var busyRetry: (() -> Unit)? = null
+    // The timer must not capture a request body or frame after navigation.
+    private class PausedRetry(val polling: Boolean, var ready: Boolean = false)
+    private var pausedRetry: PausedRetry? = null
+    val needsFreshHome: Boolean get() = pausedRetry != null && pending == null
     private var closed = false
     private val gate = GuideCloseGate()
     private val retry = WaitRetry(timer, { request ->
@@ -99,7 +108,7 @@ internal class GuideSession(
     })
 
     fun guideIntent(text: String, type: GuideInput, installed: Set<String>): Boolean {
-        if (closed || pending != null || text.isBlank() || text.length > 500) return false
+        if (closed || pending != null || pausedRetry != null || text.isBlank() || text.length > 500) return false
         val fields = buildJsonObject {
             putJsonArray("installedApps") { supportedPackages.filter { it in installed }.forEach { add(it) } }
             putJsonObject("input") {
@@ -136,14 +145,9 @@ internal class GuideSession(
     // Only the instruction that owned this settled read can authorize a report.
     fun finishScroll(turn: ScrollTurn, outcome: ScrollOutcome, frame: RailFrame?, env: RailEnvironment?): Boolean {
         if (scrollTurn !== turn) return false
-        val result = when (outcome) {
-            is ScrollOutcome.ListChanged -> ScrollResult.ListChanged(outcome.snapshotId)
-            ScrollOutcome.NoMovement -> ScrollResult.NoMove
-            else -> ScrollResult.Unusable
-        }
         if (frame != null && frame.window == turn.window && env != null &&
             serverScroll.order(turn.snapshotId, turn.requestId)) {
-            val request = serverScroll.result(turn.snapshotId, result)
+            val request = serverScroll.result(turn.snapshotId, outcome.toScrollResult())
             if (request != null) {
                 return guideAfterScroll(turn, request.snapshotId, request.requestId, request.stuck, frame, env)
             }
@@ -159,7 +163,8 @@ internal class GuideSession(
     private fun nextScreen(
         frame: RailFrame, env: RailEnvironment, snapshotId: String, requestId: String, scrollStuck: String?,
     ): Boolean {
-        if (closed || session == null || pending != null || env.versionName.isBlank() || env.versionCode <= 0) return false
+        if (closed || held || pendingQuestion != null || session == null || pending != null || pausedRetry != null ||
+            env.versionName.isBlank() || env.versionCode <= 0) return false
         if (currentGoal?.get("package")?.jsonPrimitive?.content?.let { it != PrivacyGuard.RAIL } == true) return false
         // Use the current window measured for this frame, not the maximum display size.
         val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return false
@@ -207,14 +212,21 @@ internal class GuideSession(
                 if (item.scrollStuck != null && it is IOException && it !is HttpFailure) {
                     val paused = item.copy()
                     pending = paused
-                    busyRetry = { send(paused.copy(), waiting) }
+                    pausedRetry = PausedRetry(waiting, ready = true)
                     failed(null)
                     if (pending === paused && !closed) retryAvailable(true)
                     return@receive
                 }
                 return@receive fail(error)
             }
-            val reply = if (next) GuideResponseInterpreter.next(raw) else GuideResponseInterpreter.intent(raw)
+            val reply = if (next) GuideResponseInterpreter.next(raw) else {
+                val intent = GuideResponseInterpreter.decodeIntent(raw) ?: return@receive fail(null)
+                if (intent.requestId != requestId || intent.utteranceId != item.key ||
+                    intent.sessionId.isBlank() || intent.sessionId.length > 64 ||
+                    session != null && session != intent.sessionId) return@receive fail(null)
+                val action = acceptIntent(intent) ?: return@receive fail(null)
+                InterpretedResponse(requestId, item.key, action)
+            }
             if (reply.requestId != requestId || reply.key != item.key || reply.action is GuideAction.Reject)
                 return@receive fail(null)
             // The resolver also knows child ids, but this request advertised parents only.
@@ -224,10 +236,10 @@ internal class GuideSession(
                 if (control == null || !target.text.isNullOrBlank() && target.text != control.label)
                     return@receive fail(null)
             }
-            val returned = Json.parseToJsonElement(raw).jsonObject["sessionId"]?.jsonPrimitive?.contentOrNull
-            if ((!next && returned.isNullOrBlank()) || (returned != null &&
-                    (returned.length !in 1..64 || session != null && session != returned))) return@receive fail(null)
-            if (session == null) session = returned
+            if (next) {
+                val returned = Json.parseToJsonElement(raw).jsonObject["sessionId"]?.jsonPrimitive?.contentOrNull
+                if (returned != null && returned != session) return@receive fail(null)
+            }
             when {
                 waiting -> retry.onResponse(requestId, reply)
                 reply.action is GuideAction.Wait -> {
@@ -239,17 +251,39 @@ internal class GuideSession(
         }
     }
 
+    private fun acceptIntent(intent: C1IntentResponse): GuideAction? {
+        val step = conversation.receive(intent)
+        if (step is GoalStep.Ignore || step is GoalStep.Hold) {
+            held = true
+            return null
+        }
+        session = intent.sessionId
+        val action = if (step is GoalStep.PassOn) step.action else GuideResponseInterpreter.intent(intent)
+        if (action is GuideAction.Wait) return action
+        if (action is GuideAction.Ask) {
+            pendingQuestion = action
+            val prefix = intent.notices.joinToString("\n") { it.text }
+            return if (prefix.isBlank()) action else action.copy(ask = action.ask.copy(text = prefix + "\n" + action.ask.text))
+        }
+        if (conversation.prompt == null) pendingQuestion = null
+        // An informational notice may echo the proposed edit before the user confirms it.
+        if (pendingQuestion != null && action is GuideAction.Notify) return action.copy(goal = null)
+        if (action is GuideAction.OpenApp || action is GuideAction.Notify && action.goal != null) held = false
+        return action
+    }
+
     // 503은 기존 요청을 사용자가 다시 보낸다. WAIT처럼 새 번호를 발급하지 않는다.
     private fun offerRetry(item: Pending, waiting: Boolean, error: GuideHttpError) {
         // 같은 번호로 재전송해도 이전 호출의 콜백은 참조 비교로 걸러낸다.
-        val paused = item.copy()
-        pending = paused
+        pending = item.copy()
+        val delay = PausedRetry(waiting)
+        pausedRetry = delay
         val seconds = error.retryAfterSeconds ?: 10L
         if (seconds <= Long.MAX_VALUE / 1000) {
             call = timer.schedule(seconds * 1000) {
-                if (pending !== paused || closed) return@schedule
+                if (pausedRetry !== delay || delay.ready || closed) return@schedule
                 call = null
-                busyRetry = { send(paused.copy(), waiting) }
+                delay.ready = true
                 retryAvailable(true)
             }
         }
@@ -257,18 +291,25 @@ internal class GuideSession(
     }
 
     fun retryBusy(): Boolean {
-        val resend = busyRetry ?: return false
+        val delay = pausedRetry?.takeIf { it.ready } ?: return false
         val owner = pending ?: return false
         clearBusyRetry()
         if (closed || pending !== owner) return false
-        resend()
+        send(owner.copy(), delay.polling)
         return true
     }
 
+    /** Explicit user action only. The caller must collect a new, stable home. */
+    fun takeFreshHomeRetry(): Boolean {
+        if (closed || !needsFreshHome || pausedRetry?.ready != true) return false
+        clearBusyRetry()
+        return !closed
+    }
+
     private fun clearBusyRetry() {
-        if (busyRetry == null) return
-        busyRetry = null
-        retryAvailable(false)
+        val old = pausedRetry ?: return
+        pausedRetry = null
+        if (old.ready) retryAvailable(false)
     }
 
     private fun finish(action: GuideAction) {
@@ -281,12 +322,7 @@ internal class GuideSession(
         if (action is GuideAction.OpenApp && item.kind == RetryKind.INTENT) {
             currentGoal = action.goal
         }
-        if (action is GuideAction.Notify && action.goal != null) {
-            val previous = currentGoal
-            if (previous != null && (previous["package"] != action.goal["package"] ||
-                    previous["task"] != action.goal["task"])) return fail(null)
-            currentGoal = action.goal
-        }
+        if (action is GuideAction.Notify && action.goal != null) currentGoal = action.goal
         if (GuideResponseInterpreter.consentRevoked(action)) {
             // 서버가 이미 종료했다. UI의 닫기 콜백보다 먼저 후속 송신을 막는다.
             closed = true
@@ -307,10 +343,16 @@ internal class GuideSession(
 
     fun screenChanged() {
         scrollTurn = null
-        if (pending?.kind != RetryKind.NEXT) return
+        val old = pending ?: return
+        if (old.kind != RetryKind.NEXT) return
         pending = null
-        clearBusyRetry()
         retry.onScreenChanged()
+        // Preserve Retry-After only for a 503 on the home route, never a scroll report.
+        if (pausedRetry != null && old.scrollStuck == null) {
+            if (pausedRetry?.ready == true) retryAvailable(true)
+            return
+        }
+        clearBusyRetry()
         call?.cancel()
         call = null
     }

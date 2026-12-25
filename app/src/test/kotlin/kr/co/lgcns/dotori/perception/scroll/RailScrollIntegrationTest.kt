@@ -1,6 +1,9 @@
 package kr.co.lgcns.dotori.perception.scroll
 
 import kr.co.lgcns.dotori.guide.response.C1Target
+import kr.co.lgcns.dotori.guide.engine.ContinuousGuide
+import kr.co.lgcns.dotori.guide.engine.ScrollRequest
+import kr.co.lgcns.dotori.guide.engine.ScrollResult
 import kr.co.lgcns.dotori.guide.wait.Cancelable
 import kr.co.lgcns.dotori.guide.wait.RetryTimer
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
@@ -312,8 +315,7 @@ class RailScrollIntegrationTest {
         advance(1)
         jobs.forEach { it.run() }
         assertEquals(1, reads)
-        val report = checkNotNull(outcomes.single().report("old"))
-        assertEquals("NONE", report.stuck)
+        val report = outcomes.single().toScrollResult() as ScrollResult.ListChanged
         assertNotEquals("old", report.snapshotId)
     }
 
@@ -330,7 +332,7 @@ class RailScrollIntegrationTest {
         beginList()
         screen = listPage("좌석 선택", "예매", "1호차 3A", box = PixelBox(5, 20, 50, 60))
         advance(400)
-        assertEquals(ScrollReport("old", "NO_MOVE"), outcomes.single().report("old"))
+        assertSame(ScrollResult.NoMove, outcomes.single().toScrollResult())
     }
 
     @Test fun reorderedStationsPreserveMultiplicityAndDirection() {
@@ -343,7 +345,7 @@ class RailScrollIntegrationTest {
         screen = listPage("출발역 선택", "서울", "서울", "대전")
         advance(200)
         assertTrue(outcomes.last() is ScrollOutcome.ScreenChanged)
-        assertNull(outcomes.last().report("old"))
+        assertSame(ScrollResult.Unusable, outcomes.last().toScrollResult())
     }
 
     @Test fun unreadableCoveredOrDifferentScreenNeverReportsEndOfList() {
@@ -355,7 +357,7 @@ class RailScrollIntegrationTest {
             beginList()
             screen = after
             advance(200)
-            assertNull(outcomes.single().report("old"))
+            assertSame(ScrollResult.Unusable, outcomes.single().toScrollResult())
             outcomes.clear()
         }
     }
@@ -373,7 +375,83 @@ class RailScrollIntegrationTest {
         screen = listPage("좌석 선택", "예매", "4B")
         advance(200)
         assertTrue(outcomes.isEmpty())
-        assertNull(ScrollOutcome.LocalOnly.report("old"))
+        assertSame(ScrollResult.Unusable, ScrollOutcome.LocalOnly.toScrollResult())
+    }
+
+    private val requests = mutableListOf<ScrollRequest>()
+    private var issued = 0
+    private val guide = ContinuousGuide(newRequestId = { "next-${++issued}" }) { null }
+        .apply { check(start("book_ticket", emptyMap())) }
+
+    private fun observeList(snapshot: String = "old", order: String = "order", waitForGesture: Boolean = false): Boolean {
+        val before = checkNotNull(tracker.readScrollList())
+        assertNull(tracker.latestHome)
+        return tracker.observeServerScroll(before, snapshot, order, guide, waitForGesture, requests::add)
+    }
+
+    @Test fun settledTrainListReachesGuideExactlyOnceWithEngineRequestId() {
+        screen = listPage("조회옵션", "새로고침", "KTX 101", "KTX 103")
+        assertTrue(observeList(waitForGesture = true))
+        reads = 0
+        advance(900)
+        assertTrue(requests.isEmpty())
+        scroll()
+        advance(140)
+        scroll()
+        screen = listPage("조회옵션", "새로고침", "KTX 103", "KTX 105")
+        advance(199)
+        assertEquals(0, reads)
+        assertTrue(requests.isEmpty())
+        advance(1)
+        jobs.forEach { it.run() }
+        assertEquals(1, reads)
+        val next = requests.single()
+        assertNotEquals("old", next.snapshotId)
+        assertEquals("next-1", next.requestId)
+        assertEquals("NONE", next.stuck)
+        assertFalse(observeList())
+        assertEquals(1, issued)
+    }
+
+    @Test fun seatCoordinatesOnlyProduceNoMoveAndDoNotRepeat() {
+        screen = listPage("좌석 선택", "예매", "3A")
+        assertTrue(observeList())
+        screen = listPage("좌석 선택", "예매", "3A", box = PixelBox(20, 220, 80, 280))
+        advance(200)
+        assertEquals(ScrollRequest("old", "next-1", "NO_MOVE"), requests.single())
+        assertFalse(observeList(order = "second"))
+        scroll()
+        screen = listPage("좌석 선택", "예매", "4B")
+        advance(200)
+        assertEquals(1, issued)
+    }
+
+    @Test fun stationOrderCannotSurviveWindowChangeOrCancellation() {
+        screen = listPage("도착역 선택", "서울", "대전")
+        assertTrue(observeList())
+        screen = listPage("도착역 선택", "대전", "부산", window = 8)
+        advance(200)
+        assertNull(guide.onScrolled("old", ScrollResult.NoMove))
+        assertTrue(observeList("new", "second"))
+        tracker.clear()
+        jobs.forEach { it.run() }
+        assertNull(guide.onScrolled("new", ScrollResult.NoMove))
+        assertTrue(requests.isEmpty())
+        assertEquals(0, issued)
+    }
+
+    @Test fun waitingOrUnreadableListDoesNotGenerateNoMove() {
+        screen = listPage("조회옵션", "새로고침", "KTX 101")
+        assertTrue(observeList())
+        tracker.setGuideWaiting(true)
+        advance(200)
+        tracker.setGuideWaiting(false)
+        assertNull(guide.onScrolled("old", ScrollResult.NoMove))
+        assertTrue(observeList("next", "second"))
+        screen = null
+        advance(200)
+        assertTrue(requests.isEmpty())
+        assertEquals(0, issued)
     }
 
     @Test fun serverMovementUsesVisibleKeysAndNeverReplaysOldDisplay() {

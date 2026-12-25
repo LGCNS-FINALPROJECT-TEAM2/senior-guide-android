@@ -36,10 +36,15 @@ internal class FirstHomeRequest(
         val env = environment() ?: return invalidate()
         if (current?.frame === frame && current?.env == env) return
         invalidate()
+        scheduleCheck(frame, env, finalCheck = false)
+    }
+
+    private fun scheduleCheck(frame: RailFrame, env: RailEnvironment, finalCheck: Boolean) {
+        // A new identity also rejects a late callback from the preceding check.
         val candidate = Candidate(frame, env)
         current = candidate
-        // A launch animation can move all six valid buttons again over 200 ms later.
-        pending = timer.schedule(350L) {
+        // On device all six buttons moved at 366 ms, just after the first 350 ms check.
+        pending = timer.schedule(if (finalCheck) 150L else 350L) {
             if (current !== candidate || !waiting) return@schedule
             pending = null
             val latest = read()
@@ -47,6 +52,10 @@ internal class FirstHomeRequest(
             if (latest !== frame || device != env) {
                 invalidate()
                 if (latest != null && device != null) ready(latest)
+                return@schedule
+            }
+            if (!finalCheck) {
+                scheduleCheck(frame, env, finalCheck = true)
                 return@schedule
             }
             waiting = false

@@ -91,6 +91,7 @@ class GoalKeeper {
 
     /** 안내 중인 목표. 안내 중 고친 값을 「아니요」로 물리면 서버가 이 목표를 돌려보낸다(C1 0.18.0) */
     private var running: GuideGoal? = null
+    private var openedWithoutGoal: String? = null
 
     private val history = mutableListOf<GoalJudgement>()
 
@@ -144,6 +145,9 @@ class GoalKeeper {
         val verdict = when {
             after == null -> GoalVerdict.UNVERIFIED
             // 안내를 이어 가라는 응답은 새 목표를 만들지 않는다. 지금 목표이거나 안내하던 목표로 돌아갈 때만 받는다.
+            // 목표 없이 앱을 연 이전 서버 응답은 같은 앱의 첫 재개 응답에서만 목표를 채울 수 있다.
+            isNotice && r.notices.isEmpty() && goal == null && openedWithoutGoal != null &&
+                now[PACKAGE] == JsonPrimitive(openedWithoutGoal) -> GoalVerdict.CHANGED
             isNotice -> when (after) {
                 goal -> GoalVerdict.KEPT
                 running -> GoalVerdict.CHANGED
@@ -158,6 +162,8 @@ class GoalKeeper {
 
         session = r.sessionId
         handled += r.utteranceId
+        if (action is GuideAction.OpenApp && after == null && goal == null) openedWithoutGoal = action.packageName
+        else if (after != null || action !is GuideAction.Notify) openedWithoutGoal = null
         if (verdict == GoalVerdict.KEPT || verdict == GoalVerdict.CHANGED) goal = after
         // 알림이 없는 GUIDE는 안내 중 수정에 「네」 · 「아니요」로 답한 결과다. 그때부터 그 목표로 안내한다.
         val accepted = verdict == GoalVerdict.KEPT || verdict == GoalVerdict.CHANGED

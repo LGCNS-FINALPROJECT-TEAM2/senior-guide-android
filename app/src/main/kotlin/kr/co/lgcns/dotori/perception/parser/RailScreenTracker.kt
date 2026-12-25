@@ -1,6 +1,8 @@
 package kr.co.lgcns.dotori.perception.parser
 
 import kr.co.lgcns.dotori.guide.response.C1Target
+import kr.co.lgcns.dotori.guide.engine.ContinuousGuide
+import kr.co.lgcns.dotori.guide.engine.ScrollRequest
 import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
@@ -36,6 +38,8 @@ internal class RailScreenTracker(
     private var waiting = false
     private var normalRead: Cancelable? = null
     private var serverResult: ((ScrollOutcome) -> Unit)? = null
+    private var listGuide: ContinuousGuide? = null
+    private var pendingGesture: (() -> Unit)? = null
     private var lastScreen = RailScreen.NONE
     private var visibleList: ScrollFrame? = null
     // Keep the validated screen marker even if ScrollTracker rejects the previous position.
@@ -61,17 +65,19 @@ internal class RailScreenTracker(
         invalidateFrame()
     }
 
-    // WAIT invalidates presentation only. Keep the frame, scroll timer and server callback.
+    // WAIT keeps the frame and read timer, but a pending list order must not issue next.
     // Leaving WAIT permits a new guide but never replays the previous binding.
     fun setGuideWaiting(value: Boolean) {
         waiting = value
         if (value) {
+            cancelListOrder()
             restore = null
             invalidateDisplay()
         }
     }
 
     private fun invalidateFrame() {
+        cancelListOrder()
         normalRead?.cancel()
         normalRead = null
         if (scroll.scrolling) onMoving(false)
@@ -105,6 +111,11 @@ internal class RailScreenTracker(
         }
         if (trackedWindow != window) clear()
         railWindow = window
+        pendingGesture?.let { begin ->
+            pendingGesture = null
+            begin()
+            return true
+        }
         // Local gestures never issue a request or replace the engine's snapshot ID.
         scroll.begin(ScrollSource.LOCAL, "local", visibleList ?: frame(window, lastScreen, current))
         return true
@@ -125,12 +136,47 @@ internal class RailScreenTracker(
         return visibleList
     }
 
+    private fun cancelListOrder() {
+        pendingGesture = null
+        listGuide?.cancelScroll()
+        listGuide = null
+    }
+
+    // List screens have no home payload. Return only the engine's decision to the order owner.
+    fun observeServerScroll(
+        expected: ScrollFrame, snapshotId: String, requestId: String,
+        guide: ContinuousGuide, waitForGesture: Boolean, onRequest: (ScrollRequest) -> Unit,
+    ): Boolean {
+        if (requestId.isBlank() || !canObserve(expected, snapshotId)) return false
+        if (!guide.onScrollOrder(snapshotId, requestId)) return false
+        listGuide = guide
+        railWindow = expected.windowId
+        val begin = {
+            beginList(expected, snapshotId) { outcome ->
+                if (listGuide !== guide) return@beginList
+                listGuide = null
+                guide.onScrolled(snapshotId, outcome.toScrollResult())?.let(onRequest)
+            }
+        }
+        // A USER instruction can remain visible for longer than the 200 ms settling time.
+        if (waitForGesture) pendingGesture = begin else begin()
+        return true
+    }
+
+    private fun canObserve(expected: ScrollFrame, snapshotId: String) =
+        active() && !waiting && listGuide == null && visibleList === expected &&
+            snapshotId.isNotBlank() && !scroll.scrolling
+
     fun observeServerScroll(expected: ScrollFrame, snapshotId: String, result: (ScrollOutcome) -> Unit): Boolean {
-        if (!active() || visibleList !== expected || snapshotId.isBlank() || scroll.scrolling) return false
+        if (!canObserve(expected, snapshotId)) return false
+        beginList(expected, snapshotId, result)
+        return true
+    }
+
+    private fun beginList(expected: ScrollFrame, snapshotId: String, result: (ScrollOutcome) -> Unit) {
         railWindow = expected.windowId
         serverResult = result
         scroll.begin(ScrollSource.SERVER, snapshotId, expected)
-        return true
     }
 
     private fun frame(window: Int, screen: RailScreen, home: RailFrame?) =
@@ -202,6 +248,7 @@ internal class RailScreenTracker(
             }
         }
         if (ticket == generation && active()) notify?.invoke(outcome)
+        else if (ticket == generation) cancelListOrder()
     }
 
     fun changed(
@@ -247,6 +294,7 @@ internal class RailScreenTracker(
     }
 
     private fun accept(targets: RailTargets?) {
+        if (pendingGesture != null && visibleList !== targets?.visibleList) cancelListOrder()
         keepClear = targets?.swapBounds.orEmpty()
         visibleList = targets?.visibleList?.takeIf {
             !targets.scrolling && it.windowId == targets.window && it.keys.isNotEmpty()

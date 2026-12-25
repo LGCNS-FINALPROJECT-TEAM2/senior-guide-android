@@ -42,8 +42,10 @@ object GuideResponseInterpreter {
         return InterpretedResponse(response.requestId, response.snapshotId, next(response))
     }
 
+    internal fun decodeIntent(body: String): C1IntentResponse? = decode<C1IntentResponse>(body)
+
     fun intent(body: String): InterpretedResponse {
-        val response = decode<C1IntentResponse>(body) ?: return unreadable(body)
+        val response = decodeIntent(body) ?: return unreadable(body)
         return InterpretedResponse(response.requestId, response.utteranceId, intent(response))
     }
 

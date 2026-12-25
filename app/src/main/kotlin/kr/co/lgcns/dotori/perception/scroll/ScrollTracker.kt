@@ -1,6 +1,7 @@
 package kr.co.lgcns.dotori.perception.scroll
 
 import java.util.UUID
+import kr.co.lgcns.dotori.guide.engine.ScrollResult
 import kr.co.lgcns.dotori.guide.wait.Cancelable
 import kr.co.lgcns.dotori.guide.wait.RetryTimer
 
@@ -28,13 +29,11 @@ internal sealed interface ScrollOutcome {
     data object Unavailable : ScrollOutcome
 }
 
-/** Only these two decisions may trigger next. The caller owns requestId and transport retries. */
-internal data class ScrollReport(val snapshotId: String, val stuck: String)
-
-internal fun ScrollOutcome.report(previousId: String): ScrollReport? = when (this) {
-    is ScrollOutcome.ListChanged -> ScrollReport(snapshotId, "NONE")
-    ScrollOutcome.NoMovement -> ScrollReport(previousId, "NO_MOVE")
-    ScrollOutcome.LocalOnly, is ScrollOutcome.ScreenChanged, ScrollOutcome.Unavailable -> null
+/** Only the guide engine assigns the request ID and decides whether to send next. */
+internal fun ScrollOutcome.toScrollResult(): ScrollResult = when (this) {
+    is ScrollOutcome.ListChanged -> ScrollResult.ListChanged(snapshotId)
+    ScrollOutcome.NoMovement -> ScrollResult.NoMove
+    ScrollOutcome.LocalOnly, is ScrollOutcome.ScreenChanged, ScrollOutcome.Unavailable -> ScrollResult.Unusable
 }
 
 /** T는 한 번 읽은 좌표 판정 결과다. 필수 버튼이 없으면 null로 두고 표시를 복원하지 않는다. */

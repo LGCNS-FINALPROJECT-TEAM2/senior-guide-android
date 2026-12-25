@@ -10,8 +10,8 @@ import kr.co.lgcns.dotori.perception.parser.RailScreenTracker
 import kr.co.lgcns.dotori.guide.wait.RetryTimer
 import kr.co.lgcns.dotori.perception.scroll.ScrollOutcome
 import kr.co.lgcns.dotori.perception.scroll.ScrollFrame
-import kr.co.lgcns.dotori.perception.scroll.ScrollReport
-import kr.co.lgcns.dotori.perception.scroll.report
+import kr.co.lgcns.dotori.guide.engine.ContinuousGuide
+import kr.co.lgcns.dotori.guide.engine.ScrollRequest
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -104,9 +104,12 @@ internal open class DotoriApplication : Application() {
 
     fun readScrollList(): ScrollFrame? = tracker?.readScrollList()
 
-    // Capture with readScrollList before the gesture, then register once. Null means no next.
-    fun observeServerScroll(expected: ScrollFrame, snapshotId: String, result: (ScrollReport?) -> Unit) =
-        tracker?.observeServerScroll(expected, snapshotId) { result(it.report(snapshotId)) } == true
+    // For USER orders the accessibility service starts the timer on the first real scroll.
+    // When a gesture has already been executed, measure even if no event arrived.
+    fun observeServerScroll(
+        expected: ScrollFrame, snapshotId: String, requestId: String,
+        guide: ContinuousGuide, waitForGesture: Boolean, onRequest: (ScrollRequest) -> Unit,
+    ) = tracker?.observeServerScroll(expected, snapshotId, requestId, guide, waitForGesture, onRequest) == true
 
     fun windowChanged(id: Int, boundsChanged: Boolean, removed: Boolean, activeWindow: () -> Int?): (() -> Unit)? {
         if (boundsChanged && !removed && id == trackedRailWindow && samePendingHome(id)) return null
