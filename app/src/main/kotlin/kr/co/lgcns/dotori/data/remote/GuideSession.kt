@@ -1,0 +1,383 @@
+package kr.co.lgcns.dotori.data.remote
+
+import kr.co.lgcns.dotori.perception.scroll.toScrollResult
+import kr.co.lgcns.dotori.guide.engine.ServerScroll
+import kr.co.lgcns.dotori.perception.scroll.ScrollOutcome
+import java.io.IOException
+import java.util.UUID
+import kotlinx.serialization.json.*
+import kr.co.lgcns.dotori.BuildConfig
+import kr.co.lgcns.dotori.guide.response.*
+import kr.co.lgcns.dotori.guide.session.GuideCloseGate
+import kr.co.lgcns.dotori.guide.state.GoalConversation
+import kr.co.lgcns.dotori.guide.state.GoalStep
+import kr.co.lgcns.dotori.guide.wait.*
+import kr.co.lgcns.dotori.perception.privacy.*
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+
+internal enum class GuideInput { TEXT, VOICE, BUTTON }
+internal val supportedPackages = setOf(PrivacyGuard.RAIL, "com.sampleapp")
+
+internal data class RailEnvironment(
+    val versionName: String, val versionCode: Long,
+    val fontScale: Float, val screenW: Int, val screenH: Int,
+)
+
+internal fun interface GuideSender {
+    fun send(request: Request, receive: (Result<String>) -> Unit): Cancelable
+}
+
+internal class HttpFailure(val error: GuideHttpError) : IOException()
+
+internal fun Response.guideBody(): String {
+    if (!isSuccessful) {
+        val body = if (code == 503) try {
+            peekBody(65537).bytes().takeIf { it.size <= 65536 }?.decodeToString()
+        } catch (_: IOException) {
+            null // 본문이 잘려도 HTTP 상태와 재시도 헤더는 전달한다.
+        } else null
+        throw HttpFailure(GuideResponseInterpreter.httpError(code, body, header("Retry-After")))
+    }
+    val bytes = peekBody(65537).bytes()
+    require(bytes.size <= 65536)
+    return bytes.decodeToString(throwOnInvalidSequence = true)
+}
+
+internal fun httpSender(dispatch: (() -> Unit) -> Unit) = GuideSender { request, receive ->
+    val call = GuideTransport.client.newCall(request)
+    call.enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) = dispatch { receive(Result.failure(e)) }
+        override fun onResponse(call: Call, response: Response) {
+            val result = runCatching { response.use { it.guideBody() } }
+            dispatch { receive(result) }
+        }
+    })
+    Cancelable { call.cancel() }
+}
+
+/** One server instruction. Identity also distinguishes an old callback from a later instruction. */
+internal class ScrollTurn(val snapshotId: String, val requestId: String, val window: Int)
+
+/** One explicit guide, owned on the main thread. Only a pending next can retain a frame. */
+internal class GuideSession(
+    private val connection: GuideTransport.Connection,
+    private val sender: GuideSender,
+    private val timer: RetryTimer,
+    private val result: (GuideAction, RailFrame?) -> Unit,
+    private val failed: (GuideHttpError?) -> Unit,
+    private val ended: (Boolean) -> Unit,
+    private val retryAvailable: (Boolean) -> Unit,
+    // Explicit Debug opt-in for servers supporting the scroll result contract.
+    private val scrollReportsEnabled: Boolean = false,
+    private val onWait: () -> Unit = {},
+) {
+    private data class Pending(
+        val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
+        val requestId: String, val scrollStuck: String? = null,
+    )
+    private val serverScroll = ServerScroll(::id)
+    var scrollTurn: ScrollTurn? = null
+        private set
+    private var session: String? = null
+    // The server owns the session goal. Do not echo arbitrary response fields into a screen payload.
+    var currentGoal: JsonObject? = null
+        private set
+    private val conversation = GoalConversation()
+    private var held = false
+    var pendingQuestion: GuideAction.Ask? = null
+        private set
+    private var pending: Pending? = null
+    private var call: Cancelable? = null
+    // The timer must not capture a request body or frame after navigation.
+    private class PausedRetry(val polling: Boolean, var ready: Boolean = false)
+    private var pausedRetry: PausedRetry? = null
+    val needsFreshHome: Boolean get() = pausedRetry != null && pending == null
+    private var closed = false
+    private val gate = GuideCloseGate()
+    private val retry = WaitRetry(timer, { request ->
+        // Keep the utterance id but invalidate callbacks from every previous poll.
+        pending?.let { send(it.copy(requestId = request.requestId), waiting = true) }
+    }, object : RetryListener {
+        override fun onWaiting(say: String?) = onWait()
+        override fun onResult(action: GuideAction) = finish(action)
+        override fun onProblem(detail: String) = fail(null)
+        override fun onAskAgainOnNewScreen() = Unit
+        override fun onStopped() = Unit
+    })
+
+    fun guideIntent(text: String, type: GuideInput, installed: Set<String>): Boolean {
+        if (closed || pending != null || pausedRetry != null || text.isBlank() || text.length > 500) return false
+        val fields = buildJsonObject {
+            putJsonArray("installedApps") { supportedPackages.filter { it in installed }.forEach { add(it) } }
+            putJsonObject("input") {
+                put("type", type.name)
+                put(if (type == GuideInput.BUTTON) "value" else "text", text)
+            }
+        }
+        scrollTurn = null
+        send(Pending(RetryKind.INTENT, id(), fields, null, requestId = id()))
+        return true
+    }
+
+    fun guideNext(frame: RailFrame, env: RailEnvironment): Boolean =
+        nextScreen(frame, env, snapshotId = id(), requestId = id(), scrollStuck = null)
+
+    // #64 owns the result request ID. Never replace it with a transport-generated ID.
+    fun guideAfterScroll(
+        turn: ScrollTurn, snapshotId: String, requestId: String, stuck: String,
+        frame: RailFrame, env: RailEnvironment,
+    ): Boolean {
+        if (!scrollReportsEnabled || scrollTurn !== turn) return false
+        scrollTurn = null
+        if (requestId.isBlank() || requestId.length > 64 || requestId == turn.requestId) return false
+        if (frame.window != turn.window || frame.window < 0 || snapshotId.isBlank() || snapshotId.length > 64)
+            return false
+        when (stuck) {
+            "NONE" -> if (snapshotId == turn.snapshotId) return false
+            "NO_MOVE" -> if (snapshotId != turn.snapshotId) return false
+            else -> return false
+        }
+        return nextScreen(frame, env, snapshotId, requestId, stuck)
+    }
+
+    // Only the instruction that owned this settled read can authorize a report.
+    fun finishScroll(turn: ScrollTurn, outcome: ScrollOutcome, frame: RailFrame?, env: RailEnvironment?): Boolean {
+        if (scrollTurn !== turn) return false
+        if (frame != null && frame.window == turn.window && env != null &&
+            serverScroll.order(turn.snapshotId, turn.requestId)) {
+            val request = serverScroll.result(turn.snapshotId, outcome.toScrollResult())
+            if (request != null) {
+                return guideAfterScroll(turn, request.snapshotId, request.requestId, request.stuck, frame, env)
+            }
+        }
+        cancelScroll(turn)
+        return false
+    }
+
+    fun cancelScroll(turn: ScrollTurn) {
+        if (scrollTurn === turn) scrollTurn = null
+    }
+
+    private fun nextScreen(
+        frame: RailFrame, env: RailEnvironment, snapshotId: String, requestId: String, scrollStuck: String?,
+    ): Boolean {
+        if (closed || held || pendingQuestion != null || session == null || pending != null || pausedRetry != null ||
+            env.versionName.isBlank() || env.versionCode <= 0) return false
+        if (currentGoal?.get("package")?.jsonPrimitive?.content?.let { it != PrivacyGuard.RAIL } == true) return false
+        // Use the current window measured for this frame, not the maximum display size.
+        val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return false
+        if (!frame.valid(device.screenW, device.screenH)) return false
+        val fields = buildJsonObject {
+            putJsonObject("app") {
+                put("package", PrivacyGuard.RAIL)
+                put("versionName", env.versionName)
+                put("versionCode", env.versionCode)
+            }
+            put("device", device.toJson())
+            put("screen", PayloadValidator.screen(frame, PayloadValidator.Contract.BUTTONS_ONLY))
+        }
+        scrollTurn = null
+        send(Pending(RetryKind.NEXT, snapshotId, fields, frame, requestId, scrollStuck))
+        return true
+    }
+
+    private fun request(route: String, body: JsonObject): Request {
+        val json = body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        return connection.request(route, json).newBuilder()
+            .header("X-App-Version", BuildConfig.VERSION_CODE.toString()).build()
+    }
+
+    private fun send(item: Pending, waiting: Boolean = false) {
+        val requestId = item.requestId
+        pending = item
+        val next = item.kind == RetryKind.NEXT
+        val body = buildJsonObject {
+            put("sessionId", session)
+            put("requestId", requestId)
+            put(if (next) "snapshotId" else "utteranceId", item.key)
+            if (waiting || next) put("stuck", if (waiting) "WAITING" else item.scrollStuck ?: "NONE")
+            item.fields.forEach { (k, v) -> if (!waiting || k != "input") put(k, v) }
+        }
+        call = sender.send(request(if (next) "next" else "intent", body)) receive@{ response ->
+            if (pending !== item || closed) return@receive
+            call = null
+            val raw = response.getOrElse {
+                val error = (it as? HttpFailure)?.error
+                if (error?.serverBusy == true) {
+                    return@receive offerRetry(item, waiting, error)
+                }
+                // Lost response: retry only on explicit request, with the original IDs and frozen body.
+                if (item.scrollStuck != null && it is IOException && it !is HttpFailure) {
+                    val paused = item.copy()
+                    pending = paused
+                    pausedRetry = PausedRetry(waiting, ready = true)
+                    failed(null)
+                    if (pending === paused && !closed) retryAvailable(true)
+                    return@receive
+                }
+                return@receive fail(error)
+            }
+            val reply = if (next) GuideResponseInterpreter.next(raw) else {
+                val intent = GuideResponseInterpreter.decodeIntent(raw) ?: return@receive fail(null)
+                if (intent.requestId != requestId || intent.utteranceId != item.key ||
+                    intent.sessionId.isBlank() || intent.sessionId.length > 64 ||
+                    session != null && session != intent.sessionId) return@receive fail(null)
+                val action = acceptIntent(intent) ?: return@receive fail(null)
+                InterpretedResponse(requestId, item.key, action)
+            }
+            if (reply.requestId != requestId || reply.key != item.key || reply.action is GuideAction.Reject)
+                return@receive fail(null)
+            // The resolver also knows child ids, but this request advertised parents only.
+            val target = (reply.action as? GuideAction.Highlight)?.target
+            if (target != null) {
+                val control = item.frame?.buttons?.keys?.singleOrNull { it.idx == target.idx }
+                if (control == null || !target.text.isNullOrBlank() && target.text != control.label)
+                    return@receive fail(null)
+            }
+            if (next) {
+                val returned = Json.parseToJsonElement(raw).jsonObject["sessionId"]?.jsonPrimitive?.contentOrNull
+                if (returned != null && returned != session) return@receive fail(null)
+            }
+            when {
+                waiting -> retry.onResponse(requestId, reply)
+                reply.action is GuideAction.Wait -> {
+                    pending = item.copy()
+                    retry.begin(item.kind, requireNotNull(session), item.key, reply.action)
+                }
+                else -> finish(reply.action)
+            }
+        }
+    }
+
+    private fun acceptIntent(intent: C1IntentResponse): GuideAction? {
+        val step = conversation.receive(intent)
+        if (step is GoalStep.Ignore || step is GoalStep.Hold) {
+            held = true
+            return null
+        }
+        session = intent.sessionId
+        val action = if (step is GoalStep.PassOn) step.action else GuideResponseInterpreter.intent(intent)
+        if (action is GuideAction.Wait) return action
+        if (action is GuideAction.Ask) {
+            pendingQuestion = action
+            val prefix = intent.notices.joinToString("\n") { it.text }
+            return if (prefix.isBlank()) action else action.copy(ask = action.ask.copy(text = prefix + "\n" + action.ask.text))
+        }
+        if (conversation.prompt == null) pendingQuestion = null
+        // An informational notice may echo the proposed edit before the user confirms it.
+        if (pendingQuestion != null && action is GuideAction.Notify) return action.copy(goal = null)
+        if (action is GuideAction.OpenApp || action is GuideAction.Notify && action.goal != null) held = false
+        return action
+    }
+
+    // 503은 기존 요청을 사용자가 다시 보낸다. WAIT처럼 새 번호를 발급하지 않는다.
+    private fun offerRetry(item: Pending, waiting: Boolean, error: GuideHttpError) {
+        // 같은 번호로 재전송해도 이전 호출의 콜백은 참조 비교로 걸러낸다.
+        pending = item.copy()
+        val delay = PausedRetry(waiting)
+        pausedRetry = delay
+        val seconds = error.retryAfterSeconds ?: 10L
+        if (seconds <= Long.MAX_VALUE / 1000) {
+            call = timer.schedule(seconds * 1000) {
+                if (pausedRetry !== delay || delay.ready || closed) return@schedule
+                call = null
+                delay.ready = true
+                retryAvailable(true)
+            }
+        }
+        failed(error)
+    }
+
+    fun retryBusy(): Boolean {
+        val delay = pausedRetry?.takeIf { it.ready } ?: return false
+        val owner = pending ?: return false
+        clearBusyRetry()
+        if (closed || pending !== owner) return false
+        send(owner.copy(), delay.polling)
+        return true
+    }
+
+    /** Explicit user action only. The caller must collect a new, stable home. */
+    fun takeFreshHomeRetry(): Boolean {
+        if (closed || !needsFreshHome || pausedRetry?.ready != true) return false
+        clearBusyRetry()
+        return !closed
+    }
+
+    private fun clearBusyRetry() {
+        val old = pausedRetry ?: return
+        pausedRetry = null
+        if (old.ready) retryAvailable(false)
+    }
+
+    private fun finish(action: GuideAction) {
+        val item = pending ?: return
+        val frame = item.frame
+        if (action is GuideAction.Scroll && item.scrollStuck == "NO_MOVE") return fail(null)
+        if (scrollReportsEnabled && action is GuideAction.Scroll && frame != null && frame.window >= 0)
+            scrollTurn = ScrollTurn(item.key, item.requestId, frame.window)
+        pending = null
+        if (action is GuideAction.OpenApp && item.kind == RetryKind.INTENT) {
+            currentGoal = action.goal
+        }
+        if (action is GuideAction.Notify && action.goal != null) currentGoal = action.goal
+        if (GuideResponseInterpreter.consentRevoked(action)) {
+            // 서버가 이미 종료했다. UI의 닫기 콜백보다 먼저 후속 송신을 막는다.
+            closed = true
+            session = null
+            currentGoal = null
+            retry.cancel()
+            result(action, null)
+            return
+        }
+        result(action, frame)
+    }
+
+    private fun fail(error: GuideHttpError?) {
+        pending = null
+        retry.cancel()
+        failed(error)
+    }
+
+    fun screenChanged() {
+        scrollTurn = null
+        val old = pending ?: return
+        if (old.kind != RetryKind.NEXT) return
+        pending = null
+        retry.onScreenChanged()
+        // Preserve Retry-After only for a 503 on the home route, never a scroll report.
+        if (pausedRetry != null && old.scrollStuck == null) {
+            if (pausedRetry?.ready == true) retryAvailable(true)
+            return
+        }
+        clearBusyRetry()
+        call?.cancel()
+        call = null
+    }
+
+    fun guideEnd(completed: Boolean = false) {
+        scrollTurn = null
+        if (closed) return
+        closed = true
+        currentGoal = null
+        pending = null
+        clearBusyRetry()
+        retry.cancel()
+        call?.cancel()
+        call = null
+        val key = session ?: return
+        if (!gate.claim(GuideCloseGate.Event.CLOSE, key)) return
+        sender.send(request("end", buildJsonObject {
+            put("sessionId", key)
+            put("requestId", id())
+            put("endType", if (completed) "COMPLETED" else "USER_STOP")
+        })) { response ->
+            val reply = response.getOrNull()?.let { GuideResponseInterpreter.end(it) }
+            ended(reply?.key == key && reply.action is GuideAction.Done)
+        }
+    }
+
+    private fun id() = UUID.randomUUID().toString()
+}

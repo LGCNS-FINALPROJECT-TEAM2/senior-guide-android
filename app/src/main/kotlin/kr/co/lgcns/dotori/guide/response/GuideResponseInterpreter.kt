@@ -2,14 +2,35 @@ package kr.co.lgcns.dotori.guide.response
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+internal data class GuideHttpError(val status: Int, val code: String?, val retryAfterSeconds: Long?) {
+    val serverBusy: Boolean get() = status == 503 && code == "SERVER_BUSY"
+}
 
 /**
- * C1 0.11.0 안내 응답을 [GuideAction]으로 바꾼다.
+ * C1 안내 응답을 [GuideAction]으로 바꾼다. intent GUIDE는 0.18.0의 두 가지 형태를 지원한다.
  *
  * 원칙: 확실히 아는 모양만 실행 결과로 내보낸다. 모르는 값이나 계약과 다른 모양은 [GuideAction.Reject]로 돌려
  * 강조 · 음성 · 재조회를 하지 않게 한다. status를 먼저 보고, 그다음 reason을 본다.
  */
 object GuideResponseInterpreter {
+
+    /** C1 오류 응답은 WAIT와 별개다. 개발자용 메시지와 추적 번호는 보관하지 않는다. */
+    internal fun httpError(status: Int, body: String?, retryAfter: String?): GuideHttpError {
+        val root = try {
+            body?.let { Json.parseToJsonElement(it) as? JsonObject }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        val code = (root?.get("error") as? JsonObject)?.get("code") as? JsonPrimitive
+        val seconds = retryAfter?.trim()?.toLongOrNull()?.takeIf { it > 0 }
+        return GuideHttpError(status, code?.takeIf { it.isString }?.content, seconds)
+    }
+
+    internal fun consentRevoked(action: GuideAction): Boolean =
+        action is GuideAction.Stop && action.reason == NO_AI_CONSENT
 
     private val json = Json {
         // 서버가 칸을 더 보내도 읽기는 성공시킨다(새 버전 칸 · timing 등 측정용 칸).
@@ -21,8 +42,10 @@ object GuideResponseInterpreter {
         return InterpretedResponse(response.requestId, response.snapshotId, next(response))
     }
 
+    internal fun decodeIntent(body: String): C1IntentResponse? = decode<C1IntentResponse>(body)
+
     fun intent(body: String): InterpretedResponse {
-        val response = decode<C1IntentResponse>(body) ?: return unreadable(body)
+        val response = decodeIntent(body) ?: return unreadable(body)
         return InterpretedResponse(response.requestId, response.utteranceId, intent(response))
     }
 
@@ -66,25 +89,43 @@ object GuideResponseInterpreter {
     }
 
     fun intent(r: C1IntentResponse): GuideAction = when (r.status) {
-        // intent의 GUIDE는 안내 밖 말을 알리고 이어 가는 경우뿐이다.
-        GUIDE -> if (r.notices.isEmpty()) {
-            mismatch("intent의 GUIDE에는 notices가 필요")
-        } else {
-            GuideAction.Notify(r.notices)
-        }
+        GUIDE -> continueIntent(r)
         CONFIRM -> mismatch("intent는 CONFIRM을 주지 않음")
         NEED_IMAGE -> mismatch("intent는 NEED_IMAGE를 주지 않음")
         ASK -> if (r.ask == null) mismatch("ASK에는 ask가 필요") else GuideAction.Ask(r.ask, r.say, r.reason)
         OPEN_APP -> if (r.app == null) {
             mismatch("OPEN_APP에는 app이 필요")
         } else {
-            GuideAction.OpenApp(r.app.packageName, r.app.deeplink, r.say)
+            val goal = r.goal
+            if (goal != null && (!validGoal(goal) || openAppMismatch(r)))
+                mismatch("OPEN_APP 목표와 앱 정보 불일치")
+            else GuideAction.OpenApp(r.app.packageName, r.app.deeplink, r.say, goal)
         }
         PICK_BY_USER -> pickByUser(r.reason, r.say)
         WAIT -> waitAction(r.reason, r.retryAfterMs, r.say)
         STOP -> stop(r.reason, r.say, blocked = null)
         DONE -> GuideAction.Done(r.say, userCancelled = r.reason == USER_CANCELLED)
         else -> unknown("status", r.status)
+    }
+
+    internal fun openAppMismatch(r: C1IntentResponse): Boolean =
+        r.status == OPEN_APP && r.app != null && r.goal != null && validGoal(r.goal) &&
+            r.goal["package"] != JsonPrimitive(r.app.packageName)
+
+    private fun validGoal(goal: JsonObject): Boolean =
+        listOf("package", "task").all { field ->
+            val value = goal[field] as? JsonPrimitive
+            value != null && value.isString && value.content.isNotBlank()
+        } && ("slots" !in goal || goal["slots"] is JsonObject)
+
+    private fun continueIntent(r: C1IntentResponse): GuideAction {
+        val goal = r.goal
+        if (goal != null && !validGoal(goal)) return mismatch("GUIDE 목표 형식 오류")
+        if (r.notices.size > 5 || r.notices.any { it.text.isBlank() || it.text.length > 200 })
+            return mismatch("GUIDE 알림 개수 또는 문구 오류")
+        if (r.notices.isEmpty() && (goal == null || r.say.isNullOrBlank()))
+            return mismatch("알림 없는 intent GUIDE에는 goal과 say가 필요")
+        return GuideAction.Notify(r.notices, goal, r.say.takeIf { r.notices.isEmpty() })
     }
 
     private fun guide(r: C1NextResponse): GuideAction {

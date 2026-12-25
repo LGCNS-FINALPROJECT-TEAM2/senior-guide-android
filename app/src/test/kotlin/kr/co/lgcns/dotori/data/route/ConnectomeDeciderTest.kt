@@ -15,6 +15,12 @@ class ConnectomeDeciderTest {
     private val slots = mapOf("arrival" to "대전", "date" to "12월 24일", "date_say" to "24일", "date_ym" to "2026-12")
     private val book = GuideSession("book_ticket", slots)
 
+    @Test fun fillReplacesOnlyCompletePlaceholders() {
+        assertEquals("대전 24일 대전", ConnectomeDecider.fill("{arrival} {date_say} {arrival}", slots))
+        assertEquals("{arrival / date_say}", ConnectomeDecider.fill("{arrival / date_say}", slots))
+        assertEquals(null, ConnectomeDecider.fill("{arrival} {missing}", slots))
+    }
+
     private fun b(text: String) = UiText("BUTTON", text)
     private fun t(text: String) = UiText("TEXT", text)
 
