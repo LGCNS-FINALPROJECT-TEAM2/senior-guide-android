@@ -110,15 +110,21 @@ object BubblePlacement {
         keepClear: List<Box> = emptyList(),
         safeTop: Float = 0f,
         safeBottom: Float = 0f,
+        allowInteriorGap: Boolean = false,
     ): BubbleSpot {
         val width = bubbleWidth.coerceAtMost(screenWidth - 2 * margin)
         val left = ((screenWidth - width) / 2).coerceAtLeast(margin)
         val bottom = screenHeight - safeBottom - margin
         val top = safeTop + margin
-        val options = listOf(
+        val edges = listOf(
             Box(left, top, left + width, top + bubbleHeight),
             Box(left, bottom - bubbleHeight, left + width, bottom),
         )
+        // For scroll directions, try the gaps between controls when both screen edges are occupied.
+        val gaps = if (allowInteriorGap) keepClear.asSequence().map { it.bottom }.distinct().sorted()
+            .filter { it > top && it + bubbleHeight < bottom }
+            .map { Box(left, it, left + width, it + bubbleHeight) }.toList() else emptyList()
+        val options = edges + gaps
         fun covered(b: Box) = keepClear.sumOf { it.overlapArea(b).toDouble() }.toFloat()
         // 말풍선이 표시 가능한 높이(상태 표시줄 아래 ~ 내비게이션 바 위)보다 크면 보류한다.
         val fits = bubbleHeight <= bottom - top

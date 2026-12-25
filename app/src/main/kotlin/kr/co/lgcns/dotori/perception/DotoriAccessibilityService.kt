@@ -171,7 +171,8 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         }) {
             GuideMenuSession(
                 MenuOverlay(this),
-                HighlightOverlay(this, getSystemService(WindowManager::class.java), toriButton::avoid),
+                HighlightOverlay(this, getSystemService(WindowManager::class.java), toriButton::avoid,
+                    allowInteriorGap = true),
                 { app.soundOn },
                 app::handleMenu,
             )
@@ -202,6 +203,11 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         if (statusBar.ignore(this, event, app.trackedRailWindow)) return
         // An overlay redraw must not cancel a pending read of the underlying screen.
         if (event != null && isGuideOverlayEvent(event)) return
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.packageName?.toString()?.let { it != PrivacyGuard.RAIL } == true &&
+            activeWindow()?.let { it.id == event.windowId && it.type == AccessibilityWindowInfo.TYPE_APPLICATION } == true) {
+            app.menu?.stopDirection()
+        }
         app.bookingEvent(event?.packageName, event?.windowId ?: -1)
         if (event?.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             if (reader.localGuide && event.packageName?.toString() == PrivacyGuard.RAIL &&

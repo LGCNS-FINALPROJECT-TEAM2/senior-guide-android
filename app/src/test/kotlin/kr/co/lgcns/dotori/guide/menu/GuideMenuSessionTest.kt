@@ -103,6 +103,16 @@ class GuideMenuSessionTest {
         assertEquals(listOf("아래", "위"), ui.spoken.map { it.text })
     }
 
+    @Test fun repaintingTheSameListDoesNotCancelItsFirstDirectionOrRepeatIt() {
+        assertTrue(menu.scroll("station", "아래", ScrollDirection.DOWN))
+        menu.invalidateHighlight()
+        assertEquals("아래", ui.pending?.text)
+        assertTrue(menu.scroll("station", "아래", ScrollDirection.DOWN))
+        assertEquals(listOf("아래"), ui.spoken.map { it.text })
+        menu.stopDirection()
+        assertNull(ui.pending)
+    }
+
     @Test fun failedWindowDoesNotSpeakAndRetryWorks() {
         menu.stepChanged("a", "안내")
         ui.available = false

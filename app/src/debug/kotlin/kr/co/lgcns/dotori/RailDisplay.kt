@@ -91,6 +91,7 @@ internal class RailDisplay(
         }
         if (display == null) {
             hide()
+            if (current.event != null) menu()?.stopDirection()
         } else if (display.target == null) {
             clearTap()
             val activeMenu = menu()
@@ -206,7 +207,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             edge.id.startsWith("e10c") || edge.id == "e09c-quick-reserve" ||
             edge.from !in setOf("K0N_NOTICE","K1_MAIN","K2_STATION","K3_DATE","K4_PASSENGER",
                 "K4S_SEAT_TYPE","K5_TRAIN_LIST","K5S_TRAIN_SHEET","K6_RESERVE")) return null
-        val buttons = screen.labels.mapNotNull { it.button }.distinct().map { it.area() }
+        val buttons = screen.labels.mapNotNull { it.button }.distinct()
         val target = when {
             !step.highlight -> null
             edge.id == "e05-pick-date" -> {
@@ -221,7 +222,9 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             "PREVIOUS", "PREV" -> ScrollDirection.UP
             else -> null
         } else null
-        return Display(edge.id, step.say, target, buttons, direction)
+        // On a scroll screen, the full-window ancestor is not an individual control.
+        val keep = buttons.filterNot { direction != null && it.contains(screen.viewport) }.map { it.area() }
+        return Display(edge.id, step.say, target, keep, direction)
     }
 
     private fun isCompactTrainList(elements: List<UiText>): Boolean {

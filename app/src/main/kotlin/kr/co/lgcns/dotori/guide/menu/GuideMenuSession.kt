@@ -29,9 +29,10 @@ internal class GuideMenuSession(
     private var suspended = false
     private var released = false
     private var scrollBubble = false
-    private var readingHighlight = false
+    private enum class SpeechOwner { HIGHLIGHT, DIRECTION, CARD }
+    private var speechOwner: SpeechOwner? = null
     private val presenter = HighlightPresenter(display) { _, text ->
-        if (!scrollBubble && soundOn() && canGuide) speak(GuideEffect.Speak(null, text, false), highlight = true)
+        if (!scrollBubble && soundOn() && canGuide) speak(GuideEffect.Speak(null, text, false), SpeechOwner.HIGHLIGHT)
     }
     private val live get() = !released && !suspended && !flow.isClosed
     val canGuide get() = live && flow.allowsGuideSpeech && flow.openCard == null
@@ -69,13 +70,17 @@ internal class GuideMenuSession(
         stepChanged(id, text)
         scrollBubble = true
         val shown = try { presenter.showBubble(id, text, keepClear) } finally { scrollBubble = false }
-        if (shown && directions.shouldSpeak(id, direction)) speak(GuideEffect.Speak(null, text, false), highlight = true)
+        if (shown && directions.shouldSpeak(id, direction)) speak(GuideEffect.Speak(null, text, false), SpeechOwner.DIRECTION)
         return shown
     }
 
     fun invalidateHighlight() {
         presenter.hide()
-        if (readingHighlight) silence()
+        if (speechOwner == SpeechOwner.HIGHLIGHT) silence()
+    }
+
+    fun stopDirection() {
+        if (speechOwner == SpeechOwner.DIRECTION) silence()
     }
 
     fun offTrack() {
@@ -92,13 +97,13 @@ internal class GuideMenuSession(
         if (live && !flow.isInterrupted) flow.protectedLeft()
     }
 
-    private fun speak(event: GuideEffect.Speak, highlight: Boolean = false) {
-        readingHighlight = highlight
+    private fun speak(event: GuideEffect.Speak, owner: SpeechOwner = SpeechOwner.CARD) {
+        speechOwner = owner
         output.speak(event)
     }
 
     fun silence() {
-        readingHighlight = false
+        speechOwner = null
         output.stop()
     }
 

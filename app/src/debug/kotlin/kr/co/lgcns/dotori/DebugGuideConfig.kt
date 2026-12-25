@@ -163,6 +163,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         railReader?.localGuide = false
         display?.hide()
         menu?.invalidateHighlight()
+        if (action !is GuideAction.Scroll) menu?.stopDirection()
         if (action is GuideAction.Notify) {
             openRail = false
             val owner = session ?: return
@@ -299,6 +300,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         if (railReader?.localGuide != true || menu?.canGuide == false) return
         if (targets == null) {
             display?.hide()
+            menu?.invalidateHighlight()
             return
         }
         cards.targetAppShown()
