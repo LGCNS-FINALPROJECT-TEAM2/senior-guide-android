@@ -61,8 +61,6 @@ internal class RailDisplay(
         if (!hit.valid) return
         if (target.overlaps(hit)) {
             tapTarget?.second?.let { trial?.clicked(it) }
-        } else {
-            trial?.otherClick()
         }
     }
 
@@ -105,6 +103,7 @@ internal class RailDisplay(
             val area = display.target.area()
             if (presenter.show(display.id, area, display.say, display.keep - area, display.keep)) {
                 highlightedTarget = display.target
+                current.highlightShown()
                 menu()?.stepChanged(display.id, display.say)
                 // Only home field and date taps affect the route. Do not retain arbitrary labels.
                 val label = screen.labels.firstOrNull {
@@ -136,8 +135,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
     private val engine = ContinuousGuide { map }.apply { start("book_ticket", slots) }
     private var last: GuideTurn? = null
     private var lastWindow: Int? = null
-    private var otherClick: Connectome.Edge? = null
-    private var otherClickAt = 0L
+    private var displayedEdge: Connectome.Edge? = null
     var offTrack = false
         private set
     val waiting get() = last is GuideTurn.Wait || last == GuideTurn.WaitLogin
@@ -154,13 +152,11 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
     }
 
     fun clicked(button: UiText) {
-        otherClick = null
         engine.onTap(button)
     }
 
-    fun otherClick() {
-        otherClick = (last as? GuideTurn.Show)?.step?.edge
-        otherClickAt = System.nanoTime()
+    fun highlightShown() {
+        displayedEdge = (last as? GuideTurn.Show)?.step?.edge?.takeIf { it.action == "TAP" }
     }
 
     fun next(screen: RailTargets): Display? {
@@ -170,12 +166,12 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         val elements = screen.labels.map { UiText(if (it.button == null) "TEXT" else "BUTTON", it.text) }
         event = engine.onScreen(UUID.randomUUID().toString(), elements)
         val turn = event
-        otherClick?.let { edge ->
+        displayedEdge?.let { edge ->
             val screenKey = engine.screen
-            if (System.nanoTime() - otherClickAt > 1_500_000_000L) {
-                otherClick = null
+            if (turn == GuideTurn.WaitLogin || turn is GuideTurn.Confirm || turn is GuideTurn.Done) {
+                displayedEdge = null
             } else if (screenKey != null && screenKey != edge.from) {
-                otherClick = null
+                displayedEdge = null
                 offTrack = screenKey != edge.to && turn is GuideTurn.Show
             }
         }

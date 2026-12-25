@@ -29,8 +29,9 @@ internal class GuideMenuSession(
     private var suspended = false
     private var released = false
     private var scrollBubble = false
+    private var readingHighlight = false
     private val presenter = HighlightPresenter(display) { _, text ->
-        if (!scrollBubble && soundOn() && canGuide) output.speak(GuideEffect.Speak(null, text, false))
+        if (!scrollBubble && soundOn() && canGuide) speak(GuideEffect.Speak(null, text, false), highlight = true)
     }
     private val live get() = !released && !suspended && !flow.isClosed
     val canGuide get() = live && flow.allowsGuideSpeech && flow.openCard == null
@@ -46,7 +47,7 @@ internal class GuideMenuSession(
         if (!live || !flow.allowsGuideSpeech) return
         if (step != id || message != text) {
             flow.dismissMenu()
-            output.stop()
+            silence()
             if (step != id) directions.reset()
         }
         step = id
@@ -68,13 +69,13 @@ internal class GuideMenuSession(
         stepChanged(id, text)
         scrollBubble = true
         val shown = try { presenter.showBubble(id, text, keepClear) } finally { scrollBubble = false }
-        if (shown && directions.shouldSpeak(id, direction)) output.speak(GuideEffect.Speak(null, text, false))
+        if (shown && directions.shouldSpeak(id, direction)) speak(GuideEffect.Speak(null, text, false), highlight = true)
         return shown
     }
 
     fun invalidateHighlight() {
         presenter.hide()
-        if (canGuide) output.stop()
+        if (readingHighlight) silence()
     }
 
     fun offTrack() {
@@ -91,7 +92,15 @@ internal class GuideMenuSession(
         if (live && !flow.isInterrupted) flow.protectedLeft()
     }
 
-    fun silence() = output.stop()
+    private fun speak(event: GuideEffect.Speak, highlight: Boolean = false) {
+        readingHighlight = highlight
+        output.speak(event)
+    }
+
+    fun silence() {
+        readingHighlight = false
+        output.stop()
+    }
 
     fun explainCurrent() {
         if (canGuide) message?.let { output.explain(it) }
@@ -118,7 +127,7 @@ internal class GuideMenuSession(
 
     private fun clear() {
         visible = false
-        output.stop()
+        silence()
         output.hide()
         presenter.hide()
     }
@@ -136,13 +145,13 @@ internal class GuideMenuSession(
             GuideEffect.HideCard -> {
                 visible = false
                 output.hide()
-                output.stop()
+                silence()
             }
             is GuideEffect.Notice -> {
-                output.stop()
+                silence()
                 visible = output.notice(event.line)
             }
-            is GuideEffect.Speak -> if (live && (event.forced || visible && soundOn())) output.speak(event)
+            is GuideEffect.Speak -> if (live && (event.forced || visible && soundOn())) speak(event)
             else -> {
                 if (event is GuideEffect.Waiting || event == GuideEffect.Interrupted ||
                     event == GuideEffect.Closed || event == GuideEffect.WaitingOver) clear()

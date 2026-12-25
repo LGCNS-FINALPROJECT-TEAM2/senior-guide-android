@@ -57,6 +57,24 @@ class GuideMenuSessionTest {
         assertFalse(sound)
     }
 
+    @Test fun dismissingMenuWindowDoesNotCancelManualReplayBeforeSpeechStarts() {
+        sound = false
+        menu.stepChanged("203", "요청을 글로 써 주세요.")
+        assertTrue(menu.open())
+        ui.choose(GuideChoice.REPLAY)
+        menu.invalidateHighlight()
+        assertEquals(GuideEffect.Speak(null, "요청을 글로 써 주세요.", true), ui.pending)
+        assertEquals(1, ui.spoken.size)
+        assertFalse(sound)
+    }
+
+    @Test fun invalidatingTheHighlightStillCancelsItsOwnSpeech() {
+        assertTrue(menu.highlight("302", "출발역", box))
+        assertNotNull(ui.pending)
+        menu.invalidateHighlight()
+        assertNull(ui.pending)
+    }
+
     @Test fun writingAndOldCardInputs() {
         menu.stepChanged("a", "안내")
         menu.open()

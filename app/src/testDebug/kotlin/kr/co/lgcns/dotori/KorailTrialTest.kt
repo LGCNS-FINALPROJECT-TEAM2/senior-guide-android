@@ -54,10 +54,10 @@ class KorailTrialTest {
         assertNull(r.next(frame(station("도착역", "대전")))?.direction)
     }
 
-    @Test fun onlyUnexpectedNavigationAfterASeparateTapCountsAsDeparture() {
+    @Test fun onlyUnexpectedNavigationAfterAnActualHighlightCountsAsDeparture() {
         val r = route()
         assertEquals("e03b-arrival", r.next(frame(home("부산", other)))?.id)
-        r.otherClick()
+        r.highlightShown()
         r.next(frame(home("부산", other)))
         assertFalse(r.offTrack)
         r.next(frame(date))
@@ -65,9 +65,14 @@ class KorailTrialTest {
 
         val expected = route()
         expected.next(frame(home("부산", other)))
-        expected.otherClick()
+        expected.highlightShown()
         expected.next(frame(station("도착역", "대전")))
         assertFalse(expected.offTrack)
+
+        val unshown = route()
+        unshown.next(frame(home("부산", other)))
+        unshown.next(frame(date))
+        assertFalse(unshown.offTrack)
     }
     @Test fun departureFirstAndNoQuickBooking() {
         val data = buildJsonObject { put("departure","부산"); put("arrival","대전"); put("date","2026-12-24") }
