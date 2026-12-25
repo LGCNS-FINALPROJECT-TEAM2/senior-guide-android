@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import kr.co.lgcns.dotori.data.remote.*
 import kr.co.lgcns.dotori.data.route.ConnectomeLoad
 import kr.co.lgcns.dotori.data.route.ConnectomeLoader
+import kr.co.lgcns.dotori.guide.menu.GuideEffect
+import kr.co.lgcns.dotori.guide.menu.ScrollDirection
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
@@ -68,6 +70,7 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     override fun bookingEvent(owner: CharSequence?, window: Int) {
         val current = booking ?: return
+        if (menu?.canGuide == false) return
         if (owner != null && owner.toString() != PrivacyGuard.RAIL) return suspendBooking()
         handler.removeCallbacks(refreshBooking)
         if (owner == null || current.window != window) current.invalidate()
@@ -77,7 +80,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     private var display: RailDisplay? = null
     private fun renderer(): RailDisplay? {
         val service = guideService as? DotoriAccessibilityService ?: return null
-        return display ?: RailDisplay(service, speech).also { display = it }
+        return display ?: RailDisplay(service, speech, { menu }, { soundOn }).also { display = it }
     }
     private var useMap by mutableStateOf(false)
     private var reportScroll by mutableStateOf(false)
@@ -159,6 +162,8 @@ internal class DebugGuideConfig : DotoriApplication() {
         armed = null
         railReader?.localGuide = false
         display?.hide()
+        menu?.invalidateHighlight()
+        if (action !is GuideAction.Scroll) menu?.stopDirection()
         if (action is GuideAction.Notify) {
             openRail = false
             val owner = session ?: return
@@ -207,7 +212,11 @@ internal class DebugGuideConfig : DotoriApplication() {
                         Box(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
                     }
                     val area = it.bounds.area()
-                    visible = presenter.show("home-" + action.target.idx, area, line, (boxes - area) + swap, boxes + swap)
+                    val step = "home-" + action.target.idx
+                    if (menu?.canGuide != false) {
+                        visible = presenter.show(step, area, line, (boxes - area) + swap, boxes + swap)
+                        if (visible) menu?.stepChanged(step, line)
+                    }
                 }, view::hide)
                 if (visible) startBooking()
                 if (visible) "첫 안내 위치를 확인했습니다." else "현재 화면에서 위치를 확인할 수 없습니다."
@@ -218,17 +227,23 @@ internal class DebugGuideConfig : DotoriApplication() {
                 val boxes = frame.buttons.values.map { (l, t, r, b) ->
                     Box(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
                 }
-                showCurrentBubble(frame, { view.presenter.showBubble("direct", line, boxes) }, view::hide)
+                showCurrentBubble(frame, {
+                    if (menu?.canGuide != false && view.presenter.showBubble("direct", line, boxes)) {
+                        menu?.stepChanged("direct", line)
+                    }
+                }, view::hide)
                 line
             }
             action is GuideAction.Scroll && frame != null -> {
                 val line = action.say ?: if (action.forward) "아래로 스크롤해 주세요." else "위로 스크롤해 주세요."
-                val view = renderer() ?: return
+                val activeMenu = menu ?: return
                 val boxes = frame.buttons.values.map { (l, t, r, b) -> Box(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat()) }
                 var shown = false
                 showCurrentBubble(frame, {
-                    shown = view.presenter.showBubble("scroll", line, boxes + currentSwapBounds.map { it.area() })
-                }, view::hide)
+                    val direction = if (action.forward) ScrollDirection.DOWN else ScrollDirection.UP
+                    shown = activeMenu.scroll("scroll-${frame.window}", line, direction,
+                        boxes + currentSwapBounds.map { it.area() })
+                }, activeMenu::invalidateHighlight)
                 session?.let { active ->
                     active.scrollTurn?.let { turn ->
                         if (shown) armed = frame else active.cancelScroll(turn)
@@ -254,20 +269,49 @@ internal class DebugGuideConfig : DotoriApplication() {
         message = "요청 내용을 확인해 주세요."
     }
 
-    // Until the menu is connected, Tori returns to the current Debug controls, including Close.
     override fun requestMenu(): Boolean {
         if (!super.requestMenu()) return false
-        guideService?.let { MainActivity.openFromTori(it) }
+        display?.hide()
+        suspendBooking()
         return true
+    }
+
+    override fun onMenuEffect(effect: GuideEffect) {
+        when (effect) {
+            GuideEffect.Interrupted -> {
+                resetHome()
+                handler.removeCallbacks(reread)
+                display?.hide()
+                suspendBooking()
+            }
+            GuideEffect.Resumed -> if (railReader?.localGuide == true) {
+                val guide = guideIdentity
+                handler.postDelayed({
+                    if (guide === guideIdentity && menu?.canGuide == true) {
+                        railReader?.currentWindow()?.let { window ->
+                            // Rebind after the 503 overlay is gone so its removal cannot invalidate the restored hint.
+                            screenChanged(PrivacyGuard.RAIL, window)?.let(::scheduleRefresh)
+                        }
+                    }
+                }, 120L)
+            }
+            GuideEffect.Continued -> if (railReader?.localGuide == true) {
+                display?.continueFromHere()
+                handler.removeCallbacks(reread)
+                handler.post(reread)
+            }
+            else -> Unit
+        }
     }
 
     override val receivesGuideTaps = true
     override fun tap(bounds: android.graphics.Rect) { display?.tap(bounds) }
 
     override fun stable(targets: RailTargets?) {
-        if (railReader?.localGuide != true) return
+        if (railReader?.localGuide != true || menu?.canGuide == false) return
         if (targets == null) {
             display?.hide()
+            menu?.invalidateHighlight()
             return
         }
         cards.targetAppShown()
@@ -288,12 +332,20 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     private val reread = Runnable { stable(railReader?.readScreen()) }
 
+    override fun localHomeContent(owner: CharSequence?, window: Int, activeWindow: Int?): Boolean {
+        val tracked = trackedRailWindow ?: return false
+        if (activeWindow != tracked || display?.showsArrivalIn(tracked) != true) return false
+        if (window != tracked) return true
+        return owner?.toString() == PrivacyGuard.RAIL && refreshHomeContent(tracked)
+    }
+
     override fun moving(value: Boolean) {
         if (value) {
             display?.clearTap()
             handler.removeCallbacks(reread)
             handler.removeCallbacks(launchCheck)
             speech.cancelScreen()
+            menu?.invalidateHighlight()
             display?.presenter?.scrollStarted()
         } else display?.presenter?.scrollSettled()
     }
@@ -324,6 +376,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         setGuideWaiting(false)
         handler.removeCallbacks(reread)
         display?.hide()
+        menu?.invalidateHighlight()
         firstHome.invalidate()
         if (booking == null) session?.screenChanged()
     }

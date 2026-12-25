@@ -1,6 +1,8 @@
 package kr.co.lgcns.dotori.perception.parser
 
 import kr.co.lgcns.dotori.guide.response.C1Target
+import kr.co.lgcns.dotori.guide.wait.Cancelable
+import kr.co.lgcns.dotori.guide.wait.RetryTimer
 import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.privacy.PayloadValidator
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
@@ -89,6 +91,47 @@ class RailScreenTrackerTest {
         assertEquals(RailScreen.STATION, state)
         assertEquals(1, frames.size)
         assertEquals(Position.Hold.STALE, tracker.resolve(from, first))
+    }
+
+    @Test fun homeContentKeepsItsHintUntilOneFreshReadFindsAChangedScreen() {
+        val id = PositionSamples.screen.window
+        var pending: (() -> Unit)? = null
+        val timer = RetryTimer { _, action ->
+            check(pending == null)
+            pending = action
+            Cancelable { pending = null }
+        }
+        val owner = RailScreenTracker({ active }, { reads++; input }, timer) { state = it }
+        owner.changed(PrivacyGuard.RAIL, id)!!.invoke()
+        val home = checkNotNull(owner.latestHome)
+        var hidden = 0
+        assertTrue(owner.showBubble(home, {}, { hidden++ }))
+        val initialReads = reads
+        fun runPending() {
+            val task = checkNotNull(pending)
+            pending = null
+            task()
+        }
+
+        assertFalse(owner.refreshHomeContent(id + 1) {})
+        assertTrue(owner.refreshHomeContent(id) {})
+        assertTrue(owner.refreshHomeContent(id) {})
+        assertEquals(initialReads, reads)
+        assertEquals(0, hidden)
+        runPending()
+        assertEquals(initialReads + 1, reads)
+        assertEquals(0, hidden)
+
+        input = PositionSamples.screen.copy(station = true)
+        assertTrue(owner.refreshHomeContent(id) {})
+        runPending()
+        assertEquals(RailScreen.STATION, state)
+        assertEquals(1, hidden)
+
+        assertTrue(owner.refreshHomeContent(id) {})
+        owner.changed("example.other", id + 1)
+        assertNull(pending)
+        assertFalse(owner.refreshHomeContent(id) {})
     }
 
     private fun bounds(id: Int, current: Int? = id) =

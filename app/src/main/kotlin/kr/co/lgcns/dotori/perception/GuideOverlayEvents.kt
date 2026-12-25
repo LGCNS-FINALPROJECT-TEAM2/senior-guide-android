@@ -14,7 +14,7 @@ internal class GuideOverlayEvents {
         if (removed) return missing && prior?.first == rail
         if (missing) return false
         val name = title?.toString() ?: return false
-        if (name !in setOf("DotoriToriButton", "DotoriHighlight", "DotoriBubble", "DotoriBooking")) return false
+        if (name !in setOf("DotoriToriButton", "DotoriHighlight", "DotoriBubble", "DotoriBooking", "DotoriMenu")) return false
         windows[name] = rail to id
         return true
     }

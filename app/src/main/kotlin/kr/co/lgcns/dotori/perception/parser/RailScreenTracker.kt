@@ -97,7 +97,17 @@ internal class RailScreenTracker(
     fun scheduleRefresh(update: () -> Unit) {
         if (scroll.scrolling || !active()) return
         normalRead?.cancel()
-        normalRead = timer.schedule(80L, update)
+        normalRead = timer.schedule(80L) {
+            normalRead = null
+            update()
+        }
+    }
+
+    /** Content in the active home window needs a fresh read without hiding the verified hint first. */
+    fun refreshHomeContent(window: Int, onHome: (RailFrame) -> Unit): Boolean {
+        if (!active() || scroll.scrolling || railWindow != window) return false
+        if (normalRead == null) scheduleRefresh(pendingRead(onHome))
+        return true
     }
 
     // A content event accompanying a scroll must neither shorten nor restart the 200 ms wait.

@@ -1,6 +1,7 @@
 package kr.co.lgcns.dotori
 
 import kr.co.lgcns.dotori.data.route.*
+import kr.co.lgcns.dotori.guide.menu.ScrollDirection
 import kr.co.lgcns.dotori.perception.resolver.LocalLabel
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
@@ -44,6 +45,41 @@ class KorailTrialTest {
             """{"sessionId":"s","requestId":"r","utteranceId":"u","status":"OPEN_APP","app":{"package":"com.korail.talk"},"goal":$target}"""
         ).action as kr.co.lgcns.dotori.guide.response.GuideAction.OpenApp
         assertNotNull(KorailTrial.create(KorailV6.map, response.goal))
+    }
+
+    @Test fun stationScrollUsesTheMapDirection() {
+        val r = route()
+        r.next(frame(home("부산", other)))
+        assertEquals(ScrollDirection.DOWN, r.next(frame(station("도착역", "수원")))?.direction)
+        assertNull(r.next(frame(station("도착역", "대전")))?.direction)
+    }
+
+    @Test fun onlyUnexpectedNavigationAfterAnActualHighlightCountsAsDeparture() {
+        val r = route()
+        assertEquals("e03b-arrival", r.next(frame(home("부산", other)))?.id)
+        r.highlightShown()
+        r.next(frame(home("부산", other)))
+        assertFalse(r.offTrack)
+        r.next(frame(date))
+        assertTrue(r.offTrack)
+        assertNull(r.next(frame(date)))
+        assertEquals("e03b-arrival", r.next(frame(home("부산", other)))?.id)
+        r.highlightShown()
+        r.next(frame(date))
+        assertTrue(r.offTrack)
+        r.continueFromHere()
+        assertEquals("e05-pick-date", r.next(frame(date))?.id)
+
+        val expected = route()
+        expected.next(frame(home("부산", other)))
+        expected.highlightShown()
+        expected.next(frame(station("도착역", "대전")))
+        assertFalse(expected.offTrack)
+
+        val unshown = route()
+        unshown.next(frame(home("부산", other)))
+        unshown.next(frame(date))
+        assertFalse(unshown.offTrack)
     }
     @Test fun departureFirstAndNoQuickBooking() {
         val data = buildJsonObject { put("departure","부산"); put("arrival","대전"); put("date","2026-12-24") }
