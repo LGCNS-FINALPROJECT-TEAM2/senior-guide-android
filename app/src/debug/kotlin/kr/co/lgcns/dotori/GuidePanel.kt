@@ -10,11 +10,34 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import kr.co.lgcns.dotori.data.remote.GuideInput
+import kr.co.lgcns.dotori.guide.start.StartDate
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import java.time.LocalDate
+
+/** Only confirmed slots belong on a start card. The original request can predate an edit. */
+internal fun railCardValues(goal: JsonObject?, today: LocalDate = LocalDate.now()): String? {
+    val slots = goal?.get("slots") as? JsonObject ?: return null
+    fun text(key: String) = (slots[key] as? JsonPrimitive)?.takeIf { it.isString }
+        ?.content?.trim()?.takeIf { it.isNotEmpty() }
+    val date = text("date")
+    val day = date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val count = (slots["passengers"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
+    return StartDate.values(listOf(
+        text("departure")?.let { "$it 출발" },
+        text("arrival")?.let { "$it 도착" },
+        date.takeIf { day == null },
+        text("time"),
+        count?.let { "${it}명" },
+    ), day, today)
+}
 
 @Composable
 internal fun GuidePanel(
     useMap: Boolean, chooseMap: (Boolean) -> Unit,
-    message: String, accepting: Boolean, options: List<String>, card: kr.co.lgcns.dotori.guide.start.StartCard?, goal: DotoriApplication.Goal, setup: Boolean, edit: () -> Unit,
+    message: String, accepting: Boolean, options: List<String>, card: kr.co.lgcns.dotori.guide.start.StartCard?,
+    cardValues: String?, goal: DotoriApplication.Goal, setup: Boolean, edit: () -> Unit,
     close: () -> Unit, retry: (() -> Unit)?, send: (String, String, String, GuideInput) -> Unit, launch: () -> Unit,
 ) {
     var base by remember { mutableStateOf("") }
@@ -52,7 +75,7 @@ internal fun GuidePanel(
                     }
                 }
                 if (card != null) kr.co.lgcns.dotori.ui.start.StartCardView(
-                    card, goal.text, "코레일톡", goal.text, false,
+                    card, "기차표 예매", "코레일톡", cardValues, false,
                     onChoice = { if (it == kr.co.lgcns.dotori.ui.component.Choice.Primary) launch() else edit() },
                     onClose = close,
                 )

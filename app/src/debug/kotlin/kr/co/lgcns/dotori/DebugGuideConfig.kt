@@ -34,7 +34,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         handler.postDelayed(task, ms)
         Cancelable { handler.removeCallbacks(task) }
     }
-    private val speech = DebugGuideSpeech(this, handler)
+    private val speech = DebugGuideSpeech(this, handler).let { GuideSpeech(it::read, it::cancel) }
     private var session: GuideSession? = null
     private var cards = StartCardFlow()
     private var display: RailDisplay? = null
@@ -58,6 +58,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     private var options by mutableStateOf(emptyList<String>())
     private var accepting by mutableStateOf(true)
     private var openRail by mutableStateOf(false)
+    private var cardValues by mutableStateOf<String?>(null)
     private var canRetry by mutableStateOf(false)
 
     @Suppress("DEPRECATION")
@@ -92,7 +93,9 @@ internal class DebugGuideConfig : DotoriApplication() {
             } },
             retryAvailable = { ready ->
                 canRetry = ready
-                if (ready) message = "같은 요청을 다시 보낼 수 있습니다."
+                if (ready) message = if (session?.needsFreshHome == true)
+                    "화면이 바뀌었습니다. 다시 시도를 누르면 코레일톡 홈을 새로 확인합니다."
+                else "같은 요청을 다시 보낼 수 있습니다."
             },
         )
         return true
@@ -164,22 +167,22 @@ internal class DebugGuideConfig : DotoriApplication() {
                     }
                     val area = it.bounds.area()
                     visible = presenter.show("home-" + action.target.idx, area, line, (boxes - area) + swap, boxes + swap)
-                }, presenter::hide)
+                }, view::hide)
                 if (visible) "첫 안내 위치를 확인했습니다." else "현재 화면에서 위치를 확인할 수 없습니다."
             }
             action is GuideAction.PickByUser && frame != null -> {
                 val line = action.say ?: "직접 골라 주세요."
-                val presenter = renderer()?.presenter ?: return
+                val view = renderer() ?: return
                 val boxes = frame.buttons.values.map { (l, t, r, b) ->
                     Box(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
                 }
-                showCurrentBubble(frame, { presenter.showBubble("direct", line, boxes) }, presenter::hide)
+                showCurrentBubble(frame, { view.presenter.showBubble("direct", line, boxes) }, view::hide)
                 line
             }
             action is GuideAction.Scroll && frame != null -> {
                 val line = action.say ?: if (action.forward) "아래로 스크롤해 주세요." else "위로 스크롤해 주세요."
-                val presenter = renderer()?.presenter ?: return
-                showCurrentBubble(frame, { presenter.showBubble("scroll", line) }, presenter::hide)
+                val view = renderer() ?: return
+                showCurrentBubble(frame, { view.presenter.showBubble("scroll", line) }, view::hide)
                 line
             }
             action is GuideAction.Stop -> (action.say ?: "안내를 멈췄습니다.").also { speech.read(it) {} }
@@ -192,6 +195,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     private fun offerStart() {
+        cardValues = railCardValues(session?.currentGoal)
         val inRail = railReader?.currentWindow() != null
         cards.begin(inRail, false, if (installed(PrivacyGuard.RAIL) == null)
             AppInstall.NOT_INSTALLED else AppInstall.INSTALLED)
@@ -213,7 +217,6 @@ internal class DebugGuideConfig : DotoriApplication() {
         if (railReader?.localGuide != true) return
         if (targets == null) {
             display?.hide()
-            speech.cancel()
             return
         }
         cards.targetAppShown()
@@ -257,20 +260,30 @@ internal class DebugGuideConfig : DotoriApplication() {
             service.resources.configuration.fontScale, bounds.width(), bounds.height())
     }
 
+    private fun retryGuide() {
+        val owner = session ?: return
+        // The controls can become visible before the accessibility window event.
+        if (railReader?.currentWindow() == null) owner.screenChanged()
+        if (cards.isConfirmed && !useMap && owner.takeFreshHomeRetry()) {
+            message = "코레일톡 홈으로 돌아가면 안내를 계속합니다."
+            firstHome.start()
+        } else if (owner.retryBusy()) {
+            message = "응답을 기다리고 있습니다."
+        }
+    }
+
     @Composable
     override fun GuideControls() {
         val request = goal ?: return
         GuidePanel(useMap, { useMap = it },
-            message, accepting, options, cards.card.takeIf { openRail }, request, session == null,
+            message, accepting, options, cards.card.takeIf { openRail }, cardValues, request, session == null,
             edit = {
                 cards.edit()
                 openRail = false
                 accepting = true
                 message = "수정할 내용을 입력하세요."
             }, close = ::closeGuide,
-            retry = if (canRetry) ({
-                if (session?.retryBusy() == true) message = "응답을 기다리고 있습니다."
-            }) else null,
+            retry = if (canRetry) ::retryGuide else null,
             send = { base, token, text, type ->
                 if (session != null || begin(base, token)) submitGoal(text, type)
             },
@@ -298,6 +311,7 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     override fun closeGuide() {
         cards = StartCardFlow()
+        cardValues = null
         handler.removeCallbacks(reread)
         railReader?.localGuide = false
         display?.presenter?.close()

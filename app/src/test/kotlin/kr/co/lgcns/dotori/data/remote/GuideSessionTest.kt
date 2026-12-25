@@ -53,16 +53,22 @@ class GuideSessionTest {
         scrollReportsEnabled = enableScroll,
     )
     private var scheduled: (() -> Unit)? = null
+    private var homeDelay = 0L
     private val homeTimer = RetryTimer { ms, action ->
-        assertEquals(350L, ms)
+        homeDelay = ms
         assertNull(scheduled)
         scheduled = action
         Cancelable { if (scheduled === action) scheduled = null }
     }
-    private fun settleHome() {
+    private fun advanceHome(expectedDelay: Long) {
+        assertEquals(expectedDelay, homeDelay)
         val action = checkNotNull(scheduled)
         scheduled = null
         action()
+    }
+    private fun settleHome() {
+        advanceHome(350L)
+        advanceHome(150L)
     }
 
     private val env = RailEnvironment("6.0", 600, 1.3f, 1080, 2400)
@@ -606,6 +612,12 @@ class GuideSessionTest {
             assertEquals(GuideHttpError(503, "SERVER_BUSY", null), errors.last())
             assertEquals(10000L, delayMs)
             session.screenChanged()
+            assertFalse(session.guideNext(frame, env))
+            assertFalse(session.takeFreshHomeRetry())
+            val expire = checkNotNull(tick)
+            tick = null
+            expire()
+            assertTrue(session.takeFreshHomeRetry())
         }
         for (body in listOf("{", "x".repeat(65537), """{"error":"SERVER_BUSY"}""")) {
             session.guideNext(frame, env)
@@ -617,7 +629,98 @@ class GuideSessionTest {
         assertEquals(1, results.size)
     }
 
-    @Test fun navigationAndCloseInvalidateBusyRetriesBeforeAndAfterDelay() {
+    @Test fun screenChangeBeforeRetryDelayRequiresStableFreshHome() = verifyFreshHome(false)
+
+    @Test fun screenChangeAfterRetryDelayRequiresStableFreshHome() = verifyFreshHome(true)
+
+    private fun verifyFreshHome(afterDelay: Boolean) {
+        open()
+        val panel = ShadeReturn()
+        panel.home.start()
+        settleHome()
+        val old = sent.last()
+        old.http(503, """{"error":{"code":"SERVER_BUSY"}}""", "30")
+        panel.home.reset()
+        val timer = checkNotNull(tick)
+        assertEquals(30000L, delayMs)
+        if (afterDelay) timer()
+        panel.visible = false
+        panel.systemChange()
+        panel.systemChange()
+        assertEquals(afterDelay, canRetry)
+        if (!afterDelay) assertFalse(session.takeFreshHomeRetry())
+        assertFalse(session.guideNext(frame, env))
+        assertFalse(session.retryBusy())
+        timer()
+        assertTrue(canRetry)
+        assertEquals(2, sent.size)
+        assertTrue(session.takeFreshHomeRetry())
+        assertFalse(session.takeFreshHomeRetry())
+        panel.home.start()
+        assertNull(scheduled)
+        panel.visible = true
+        panel.tracker.changed(PrivacyGuard.RAIL, PositionSamples.screen.window, panel.home::ready)!!.invoke()
+        assertEquals(2, sent.size)
+        settleHome()
+        val fresh = sent.last()
+        assertEquals(3, sent.size)
+        assertEquals(old.body["sessionId"], fresh.body["sessionId"])
+        for (key in listOf("snapshotId", "requestId")) assertNotEquals(old.body[key], fresh.body[key])
+        timer()
+        old.guide()
+        assertFalse(canRetry)
+        assertEquals(1, results.size)
+        fresh.guide()
+        assertEquals(2, results.size)
+        assertNull(scheduled)
+    }
+
+    @Test fun busyPollAfterNavigationRestartsWithoutOldPoll() {
+        open()
+        assertTrue(session.guideNext(frame, env))
+        sent.last().waiting()
+        tick!!()
+        val poll = sent.last()
+        poll.http(503, """{"error":{"code":"SERVER_BUSY"}}""", "2")
+        session.screenChanged()
+        tick!!()
+        assertFalse(session.retryBusy())
+        assertTrue(session.takeFreshHomeRetry())
+        assertTrue(session.guideNext(frame, env))
+        assertEquals(4, sent.size)
+        assertNotEquals(poll.body["requestId"], sent.last().body["requestId"])
+        assertNotNull(sent.last().body["snapshotId"])
+        poll.guide()
+        assertEquals(1, results.size)
+        sent.last().guide()
+        assertEquals(2, results.size)
+    }
+
+    @Test fun closedHomeRetryCannotReappearWhenDelayExpires() {
+        open()
+        session.guideNext(frame, env)
+        sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", "2")
+        val timer = tick!!
+        session.screenChanged()
+        session.guideEnd()
+        timer()
+        assertFalse(canRetry)
+        assertFalse(session.takeFreshHomeRetry())
+        assertEquals(3, sent.size)
+    }
+
+    @Test fun busyScrollCannotBecomeAHomeRetry() {
+        val turn = startScroll()
+        assertTrue(session.guideAfterScroll(turn, "next", "engine-result", "NONE", frame, env))
+        sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", "2")
+        val timer = tick!!
+        session.screenChanged()
+        timer()
+        assertFalse(canRetry)
+        assertFalse(session.takeFreshHomeRetry())
+    }
+
+    @Test fun navigationInvalidatesOldBodyAndCloseCancelsIntentRetry() {
         open()
         for (ready in listOf(false, true)) {
             assertTrue(session.guideNext(frame, env))
@@ -626,8 +729,10 @@ class GuideSessionTest {
             if (ready) timer()
             session.screenChanged()
             timer()
-            assertFalse(canRetry)
+            assertTrue(canRetry)
             assertFalse(session.retryBusy())
+            assertTrue(session.takeFreshHomeRetry())
+            assertFalse(canRetry)
         }
         assertTrue(session.guideIntent("예매", GuideInput.TEXT, supportedPackages))
         sent.last().http(503, """{"error":{"code":"SERVER_BUSY"}}""", "2")
@@ -663,6 +768,44 @@ class GuideSessionTest {
         listOf(20 + offset, y, 250 + offset, y + 60)
     })
 
+    @Test fun boundsEventJustAfterFirstCheckSendsOnlySettledButtons() {
+        open()
+        var screen = sixButtons(24)
+        val home = FirstHomeRequest({ screen }, { env }, homeTimer, session::guideNext)
+        home.start()
+        advanceHome(350L)
+        assertEquals(1, sent.size)
+        val stale = checkNotNull(scheduled)
+        // Same window, all six coordinates move at 366 ms, before the final check.
+        screen = sixButtons(0)
+        assertFalse(home.unchanged(7))
+        home.invalidate()
+        session.screenChanged()
+        home.ready(screen)
+        stale()
+        advanceHome(350L)
+        home.checkCurrent()
+        assertEquals(1, sent.size)
+        advanceHome(150L)
+        assertEquals(listOf("intent", "next"), sent.map { it.request.url.pathSegments.last() })
+        assertEquals(PayloadValidator.screen(screen, PayloadValidator.Contract.BUTTONS_ONLY), sent.last().body["screen"])
+    }
+
+    @Test fun silentMovementDuringFinalCheckRestartsBothChecks() {
+        open()
+        var screen = sixButtons(24)
+        val home = FirstHomeRequest({ screen }, { env }, homeTimer, session::guideNext)
+        home.start()
+        advanceHome(350L)
+        screen = sixButtons(0)
+        advanceHome(150L)
+        assertEquals(1, sent.size)
+        settleHome()
+        assertEquals(2, sent.size)
+        sent.last().guide()
+        assertSame(screen, results.last().second)
+    }
+
     @Test fun movingLaunchBoundsSendOnlyFinalSixButtons() {
         open()
         var screen = sixButtons(24)
@@ -693,9 +836,9 @@ class GuideSessionTest {
         val home = FirstHomeRequest({ screen }, { device }, homeTimer, session::guideNext)
         home.start()
         screen = sixButtons(0)
-        settleHome()
+        advanceHome(350L)
         device = env.copy(fontScale = 1.5f)
-        settleHome()
+        advanceHome(350L)
         assertEquals(1, sent.size)
         settleHome()
         assertEquals(2, sent.size)
@@ -708,7 +851,7 @@ class GuideSessionTest {
         val home = FirstHomeRequest({ screen }, { env }, homeTimer, session::guideNext)
         home.start()
         screen = null
-        settleHome()
+        advanceHome(350L)
         assertNull(scheduled)
         screen = frame
         home.checkCurrent()

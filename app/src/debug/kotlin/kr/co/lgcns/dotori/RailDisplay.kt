@@ -8,6 +8,7 @@ import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.data.route.*
 import kr.co.lgcns.dotori.guide.engine.*
 import kr.co.lgcns.dotori.guide.highlight.HighlightPresenter
+import kr.co.lgcns.dotori.guide.highlight.HighlightDisplay
 import kr.co.lgcns.dotori.interaction.overlay.Box
 import kr.co.lgcns.dotori.interaction.overlay.HighlightOverlay
 import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
@@ -17,13 +18,22 @@ import kr.co.lgcns.dotori.perception.resolver.RailTargets
 
 internal fun PixelBox.area() = Box(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
 
-internal class RailDisplay(service: DotoriAccessibilityService, private val speech: DebugGuideSpeech) {
-    val presenter = HighlightPresenter(HighlightOverlay(service,
-        service.getSystemService(WindowManager::class.java), service::avoid)) { _, line -> speech.read(line) {} }
-    private val map by lazy {
-        (ConnectomeLoader.loadInstalled(service, "connectome/ok01-korail-map_v6.json",
-            PrivacyGuard.RAIL) as? ConnectomeLoad.Ready)?.map
-    }
+internal class RailDisplay(
+    overlay: HighlightDisplay,
+    private val speech: GuideSpeech,
+    loadMap: () -> Connectome?,
+) {
+    constructor(service: DotoriAccessibilityService, speech: GuideSpeech) : this(
+        HighlightOverlay(service, service.getSystemService(WindowManager::class.java), service::avoid),
+        speech,
+        {
+            (ConnectomeLoader.loadInstalled(service, "connectome/ok01-korail-map_v6.json",
+                PrivacyGuard.RAIL) as? ConnectomeLoad.Ready)?.map
+        },
+    )
+
+    val presenter = HighlightPresenter(overlay) { _, line -> speech.readScreen(line) }
+    private val map by lazy(loadMap)
     private var trial: KorailTrial? = null
     private var tapTarget: Pair<PixelBox, UiText>? = null
 
@@ -44,19 +54,18 @@ internal class RailDisplay(service: DotoriAccessibilityService, private val spee
     fun hide() {
         clearTap()
         presenter.hide()
+        speech.cancelScreen()
     }
 
     fun render(screen: RailTargets?): GuideTurn? {
         val current = trial ?: return null
         if (screen == null || screen.scrolling || screen.labels.isEmpty()) {
             hide()
-            speech.cancel()
             return null
         }
         val display = current.next(screen)
         if (display == null) {
             hide()
-            speech.cancel()
         } else if (display.target == null) {
             clearTap()
             presenter.showBubble(display.id, display.say, display.keep)
