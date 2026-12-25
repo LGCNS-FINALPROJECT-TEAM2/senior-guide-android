@@ -108,6 +108,9 @@ internal object KorailHome {
         val values = read(fields, elements)
         val unread = if (session.homeReread) ConnectomeStep.Reason.ASK_HOME else ConnectomeStep.Reason.REREAD_HOME
         for (field in HomeField.entries) {
+            if (field in session.toPick) {
+                return ConnectomeDecider.Pick.Edge(fields[field] ?: return ConnectomeDecider.Pick.No(ConnectomeStep.Reason.NO_EDGE))
+            }
             // 출발역을 말하지 않았으면 비교하지 않고 조회 전에 읽어만 드린다.
             val slot = field.slot
                 ?: field.spokenSlot.takeIf { field == HomeField.DEPARTURE && !session.slots[it].isNullOrBlank() }
