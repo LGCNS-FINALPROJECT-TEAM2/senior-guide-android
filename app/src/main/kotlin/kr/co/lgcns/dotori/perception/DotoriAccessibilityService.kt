@@ -225,6 +225,11 @@ internal class DotoriAccessibilityService : AccessibilityService() {
                 scrolled = event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED,
                 content = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             )) return
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && reader.localGuide &&
+            app.localHomeContent(event.packageName, event.windowId, activeWindow()?.id)) return
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && reader.localGuide &&
+            event.packageName?.toString()?.let { it != PrivacyGuard.RAIL } == true &&
+            app.localHomeContent(event.packageName, event.windowId, activeAbove(event.windowId))) return
         // Never retain the event or inspect its text. Other packages only invalidate.
         val update = if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && event.packageName == null) {
             val changes = event.windowChanges
@@ -238,6 +243,16 @@ internal class DotoriAccessibilityService : AccessibilityService() {
             app.screenChanged(event?.packageName, event?.windowId ?: -1)
         }
         if (update != null) app.scheduleRefresh(update)
+    }
+
+    // A background notification can emit WINDOW_STATE_CHANGED without opening a window above the active app.
+    private fun activeAbove(windowId: Int): Int? {
+        if (windowId < 0) return null
+        val snapshot = try { windows } catch (_: SecurityException) { return null }
+        val active = snapshot.singleOrNull { it.isActive } ?: return null
+        if (active.type != AccessibilityWindowInfo.TYPE_APPLICATION || !active.isFocused || active.id == windowId) return null
+        val changed = snapshot.firstOrNull { it.id == windowId }
+        return active.id.takeIf { changed == null || changed.layer < active.layer }
     }
 
     private fun isGuideOverlayEvent(event: AccessibilityEvent): Boolean {

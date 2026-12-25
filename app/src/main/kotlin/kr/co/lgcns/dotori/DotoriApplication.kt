@@ -134,6 +134,10 @@ internal open class DotoriApplication : Application() {
 
     fun scheduleRefresh(update: () -> Unit) = tracker?.scheduleRefresh(update)
 
+    internal open fun localHomeContent(owner: CharSequence?, window: Int, activeWindow: Int?) = false
+
+    protected fun refreshHomeContent(window: Int) = tracker?.refreshHomeContent(window, ::onHomeReady) == true
+
     // 3.5.1.3 calls this once after the server-directed gesture. No network work here.
     fun observeServerScroll(expected: RailFrame, snapshotId: String, result: (ScrollOutcome) -> Unit) =
         tracker?.observeServerScroll(expected, snapshotId, result) == true

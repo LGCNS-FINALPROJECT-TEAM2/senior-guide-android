@@ -332,6 +332,13 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     private val reread = Runnable { stable(railReader?.readScreen()) }
 
+    override fun localHomeContent(owner: CharSequence?, window: Int, activeWindow: Int?): Boolean {
+        val tracked = trackedRailWindow ?: return false
+        if (activeWindow != tracked || display?.showsArrivalIn(tracked) != true) return false
+        if (window != tracked) return true
+        return owner?.toString() == PrivacyGuard.RAIL && refreshHomeContent(tracked)
+    }
+
     override fun moving(value: Boolean) {
         if (value) {
             display?.clearTap()

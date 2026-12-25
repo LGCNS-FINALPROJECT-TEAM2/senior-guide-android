@@ -47,6 +47,9 @@ internal class RailDisplay(
     private var trial: KorailTrial? = null
     private var tapTarget: Pair<PixelBox, UiText>? = null
     private var highlightedTarget: PixelBox? = null
+    private var arrivalWindow: Int? = null
+
+    fun showsArrivalIn(window: Int) = arrivalWindow == window && presenter.isShowing
 
     fun start(goal: JsonObject?): Boolean {
         hide()
@@ -67,6 +70,7 @@ internal class RailDisplay(
     fun clearTap() {
         tapTarget = null
         highlightedTarget = null
+        arrivalWindow = null
     }
 
     fun continueFromHere() = trial?.continueFromHere()
@@ -102,10 +106,12 @@ internal class RailDisplay(
                 menu()?.stepChanged(display.id, display.say)
             }
         } else {
+            if (arrivalWindow != null && !display.isArrival) speech.cancelScreen()
             clearTap()
             val area = display.target.area()
             if (presenter.show(display.id, area, display.say, display.keep - area, display.keep)) {
                 highlightedTarget = display.target
+                if (display.isArrival) arrivalWindow = screen.window
                 current.highlightShown()
                 menu()?.stepChanged(display.id, display.say)
                 // Only home field and date taps affect the route. Do not retain arbitrary labels.
@@ -134,7 +140,9 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
     data class Display(
         val id: String, val say: String, val target: PixelBox?, val keep: List<Box>,
         val direction: ScrollDirection? = null,
-    )
+    ) {
+        val isArrival get() = id == "e03b-arrival"
+    }
     private val engine = ContinuousGuide { map }.apply { start("book_ticket", slots) }
     private var last: GuideTurn? = null
     private var lastWindow: Int? = null
