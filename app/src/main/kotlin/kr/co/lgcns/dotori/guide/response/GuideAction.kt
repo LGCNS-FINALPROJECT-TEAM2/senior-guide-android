@@ -27,7 +27,9 @@ sealed interface GuideAction {
     data class Ask(val ask: C1Ask, val say: String?, val reason: String?) : GuideAction
 
     /** 앱을 열거나 목표 앱으로 돌아간다. */
-    data class OpenApp(val packageName: String, val deeplink: String?, val say: String?) : GuideAction
+    data class OpenApp(
+        val packageName: String, val deeplink: String?, val say: String?, val goal: JsonObject? = null,
+    ) : GuideAction
 
     /**
      * 강조 없이 직접 고르게 한다. 서버는 후보를 주지 않는다. 커넥톰의 고르기(열차 · 좌석 개별 강조)와는 다른 것이다.

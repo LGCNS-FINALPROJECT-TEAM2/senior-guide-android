@@ -1,12 +1,19 @@
 package kr.co.lgcns.dotori.data.remote
 
+import kr.co.lgcns.dotori.perception.scroll.toScrollResult
+import kr.co.lgcns.dotori.guide.engine.ServerScroll
+import kr.co.lgcns.dotori.perception.scroll.ScrollOutcome
 import java.io.IOException
 import java.util.UUID
 import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.BuildConfig
-import kr.co.lgcns.dotori.guide.engine.*
+import kr.co.lgcns.dotori.guide.engine.ConfirmCommand
+import kr.co.lgcns.dotori.guide.engine.ConfirmRequest
+import kr.co.lgcns.dotori.guide.engine.ContinuousGuide
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.session.GuideCloseGate
+import kr.co.lgcns.dotori.guide.state.GoalConversation
+import kr.co.lgcns.dotori.guide.state.GoalStep
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.privacy.*
 import okhttp3.*
@@ -53,6 +60,9 @@ internal fun httpSender(dispatch: (() -> Unit) -> Unit) = GuideSender { request,
     Cancelable { call.cancel() }
 }
 
+/** One server instruction. Identity also distinguishes an old callback from a later instruction. */
+internal class ScrollTurn(val snapshotId: String, val requestId: String, val window: Int)
+
 /** One explicit guide, owned on the main thread. Only a pending next can retain a frame. */
 internal class GuideSession(
     private val connection: GuideTransport.Connection,
@@ -62,26 +72,49 @@ internal class GuideSession(
     private val failed: (GuideHttpError?) -> Unit,
     private val ended: (Boolean) -> Unit,
     private val retryAvailable: (Boolean) -> Unit,
+    // Explicit Debug opt-in for servers supporting the scroll result contract.
+    private val scrollReportsEnabled: Boolean = false,
+    private val onWait: () -> Unit = {},
 ) {
     private data class Pending(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
-        val booking: BookingFlow? = null,
+        val requestId: String, val scrollStuck: String? = null, val booking: BookingFlow? = null,
     )
+    private val serverScroll = ServerScroll(::id)
+    var scrollTurn: ScrollTurn? = null
+        private set
     private var flow: BookingFlow? = null
+    val bookingSlots: Map<String, String>?
+        get() {
+            val goal = currentGoal ?: return null
+            if ((goal["task"] as? JsonPrimitive)?.contentOrNull != "book_ticket" ||
+                (goal["package"] as? JsonPrimitive)?.contentOrNull != PrivacyGuard.RAIL) return null
+            val slots = goal["slots"] as? JsonObject
+            return listOf("arrival", "departure", "date", "passengers", "seat_class").mapNotNull { key ->
+                (slots?.get(key) as? JsonPrimitive)?.contentOrNull?.let { key to it }
+            }.toMap()
+        }
     private var session: String? = null
     // The server owns the session goal. Do not echo arbitrary response fields into a screen payload.
     var currentGoal: JsonObject? = null
         private set
+    private val conversation = GoalConversation()
+    private var held = false
+    var pendingQuestion: GuideAction.Ask? = null
+        private set
     private var pending: Pending? = null
     private var call: Cancelable? = null
-    private var busyRetry: (() -> Unit)? = null
+    // The timer must not capture a request body or frame after navigation.
+    private class PausedRetry(val polling: Boolean, var ready: Boolean = false)
+    private var pausedRetry: PausedRetry? = null
+    val needsFreshHome: Boolean get() = pausedRetry != null && pending == null
     private var closed = false
     private val gate = GuideCloseGate()
     private val retry = WaitRetry(timer, { request ->
         // Keep the utterance id but invalidate callbacks from every previous poll.
-        pending?.let { send(it.copy(), request.requestId, waiting = true) }
+        pending?.let { send(it.copy(requestId = request.requestId), waiting = true) }
     }, object : RetryListener {
-        override fun onWaiting(say: String?) = Unit
+        override fun onWaiting(say: String?) = onWait()
         override fun onResult(action: GuideAction) = finish(action)
         override fun onProblem(detail: String) = fail(null)
         override fun onAskAgainOnNewScreen() = Unit
@@ -89,7 +122,7 @@ internal class GuideSession(
     })
 
     fun guideIntent(text: String, type: GuideInput, installed: Set<String>): Boolean {
-        if (closed || pending != null || text.isBlank() || text.length > 500) return false
+        if (closed || pending != null || pausedRetry != null || text.isBlank() || text.length > 500) return false
         detachBooking()
         val fields = buildJsonObject {
             putJsonArray("installedApps") { supportedPackages.filter { it in installed }.forEach { add(it) } }
@@ -98,65 +131,120 @@ internal class GuideSession(
                 put(if (type == GuideInput.BUTTON) "value" else "text", text)
             }
         }
-        send(Pending(RetryKind.INTENT, id(), fields, null))
+        scrollTurn = null
+        send(Pending(RetryKind.INTENT, id(), fields, null, requestId = id()))
         return true
     }
 
-    fun guideNext(frame: RailFrame, env: RailEnvironment): Boolean {
-        if (flow != null || !canSend(env) || !frame.valid(env.screenW, env.screenH)) return false
-        val screen = PayloadValidator.screen(frame, PayloadValidator.Contract.BUTTONS_ONLY)
-        val fields = nextFields(env, screen, null) ?: return false
-        send(Pending(RetryKind.NEXT, id(), fields, frame))
-        return true
+    fun guideNext(frame: RailFrame, env: RailEnvironment): Boolean =
+        nextScreen(frame, env, snapshotId = id(), requestId = id(), scrollStuck = null)
+
+    // #64 owns the result request ID. Never replace it with a transport-generated ID.
+    fun guideAfterScroll(
+        turn: ScrollTurn, snapshotId: String, requestId: String, stuck: String,
+        frame: RailFrame, env: RailEnvironment,
+    ): Boolean {
+        if (!scrollReportsEnabled || scrollTurn !== turn) return false
+        scrollTurn = null
+        if (requestId.isBlank() || requestId.length > 64 || requestId == turn.requestId) return false
+        if (frame.window != turn.window || frame.window < 0 || snapshotId.isBlank() || snapshotId.length > 64)
+            return false
+        when (stuck) {
+            "NONE" -> if (snapshotId == turn.snapshotId) return false
+            "NO_MOVE" -> if (snapshotId != turn.snapshotId) return false
+            else -> return false
+        }
+        return nextScreen(frame, env, snapshotId, requestId, stuck)
     }
 
-    /** Hand off the active session to the continuous guide. Only this flow owns 313 requests. */
-    fun bindBooking(
-        guide: ContinuousGuide, read: () -> BookingScreen?, emit: (ConfirmCommand) -> Unit,
-    ): BookingFlow? {
-        if (closed || session == null || pending != null || flow != null || !guide.isGuiding) return null
-        return BookingFlow(guide, timer, read, emit, ::sendBooking, ::cancelNext, ::id).also { flow = it }
+    // Only the instruction that owned this settled read can authorize a report.
+    fun finishScroll(turn: ScrollTurn, outcome: ScrollOutcome, frame: RailFrame?, env: RailEnvironment?): Boolean {
+        if (scrollTurn !== turn) return false
+        if (frame != null && frame.window == turn.window && env != null &&
+            serverScroll.order(turn.snapshotId, turn.requestId)) {
+            val request = serverScroll.result(turn.snapshotId, outcome.toScrollResult())
+            if (request != null) {
+                return guideAfterScroll(turn, request.snapshotId, request.requestId, request.stuck, frame, env)
+            }
+        }
+        cancelScroll(turn)
+        return false
     }
 
-    private fun detachBooking() {
-        val old = flow
-        flow = null
-        old?.stop()
+    fun cancelScroll(turn: ScrollTurn) {
+        if (scrollTurn === turn) scrollTurn = null
     }
 
-    private fun canSend(env: RailEnvironment) = !closed && session != null && pending == null &&
-        env.versionName.isNotBlank() && env.versionCode > 0 &&
-        currentGoal?.get("package")?.jsonPrimitive?.content?.let { it != PrivacyGuard.RAIL } != true
-
-    private fun sendBooking(owner: BookingFlow, request: ConfirmRequest, screen: BookingScreen): Boolean {
-        if (owner !== flow || !canSend(screen.env)) return false
-        val fields = nextFields(screen.env, screen.payload() ?: return false, request) ?: return false
-        val item = Pending(RetryKind.NEXT, request.snapshotId, fields, null, owner)
-        send(item, request.requestId)
-        return true
-    }
-
-    private fun nextFields(env: RailEnvironment, screen: JsonObject, request: ConfirmRequest?): JsonObject? {
-        val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return null
-        return buildJsonObject {
+    private fun nextScreen(
+        frame: RailFrame, env: RailEnvironment, snapshotId: String, requestId: String, scrollStuck: String?,
+    ): Boolean {
+        if (closed || held || flow != null || pendingQuestion != null || session == null || pending != null || pausedRetry != null ||
+            env.versionName.isBlank() || env.versionCode <= 0) return false
+        if (currentGoal?.get("package")?.jsonPrimitive?.content?.let { it != PrivacyGuard.RAIL } == true) return false
+        // Use the current window measured for this frame, not the maximum display size.
+        val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return false
+        if (!frame.valid(device.screenW, device.screenH)) return false
+        val fields = buildJsonObject {
             putJsonObject("app") {
                 put("package", PrivacyGuard.RAIL)
                 put("versionName", env.versionName)
                 put("versionCode", env.versionCode)
             }
             put("device", device.toJson())
-            put("screen", screen)
-            if (request != null) {
-                put("stuck", request.stuck)
-                if (request.answer != null) {
-                    require(request.stuck == "NONE" && request.answer in setOf("YES", "NO"))
-                    putJsonObject("confirmation") {
-                        put("confirmId", requireNotNull(request.confirmId))
-                        put("answer", request.answer)
-                    }
+            put("screen", PayloadValidator.screen(frame, PayloadValidator.Contract.BUTTONS_ONLY))
+        }
+        scrollTurn = null
+        send(Pending(RetryKind.NEXT, snapshotId, fields, frame, requestId, scrollStuck))
+        return true
+    }
+
+    fun bindBooking(
+        guide: ContinuousGuide, read: () -> BookingScreen?, emit: (ConfirmCommand) -> Unit,
+    ): BookingFlow? {
+        if (closed || held || pendingQuestion != null || session == null || pending != null ||
+            pausedRetry != null || flow != null || !guide.isGuiding) return null
+        return BookingFlow(guide, timer, read, emit, ::sendBooking, ::cancelBookingRequest, ::id)
+            .also { flow = it }
+    }
+
+    private fun detachBooking() {
+        val owner = flow
+        flow = null
+        owner?.stop()
+    }
+
+    private fun cancelBookingRequest() {
+        if (pending?.booking == null) return
+        pending = null
+        call?.cancel()
+        call = null
+    }
+
+    private fun sendBooking(owner: BookingFlow, request: ConfirmRequest, screen: BookingScreen): Boolean {
+        if (owner !== flow || closed || held || pendingQuestion != null || session == null || pending != null ||
+            pausedRetry != null) return false
+        val env = screen.env
+        if (env.versionName.isBlank() || env.versionCode <= 0) return false
+        val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return false
+        val payload = screen.payload() ?: return false
+        val fields = buildJsonObject {
+            putJsonObject("app") {
+                put("package", PrivacyGuard.RAIL)
+                put("versionName", env.versionName)
+                put("versionCode", env.versionCode)
+            }
+            put("device", device.toJson())
+            put("screen", payload)
+            put("stuck", request.stuck)
+            if (request.answer != null) {
+                putJsonObject("confirmation") {
+                    put("confirmId", requireNotNull(request.confirmId))
+                    put("answer", request.answer)
                 }
             }
         }
+        send(Pending(RetryKind.NEXT, request.snapshotId, fields, null, request.requestId, booking = owner))
+        return true
     }
 
     private fun request(route: String, body: JsonObject): Request {
@@ -165,14 +253,15 @@ internal class GuideSession(
             .header("X-App-Version", BuildConfig.VERSION_CODE.toString()).build()
     }
 
-    private fun send(item: Pending, requestId: String = id(), waiting: Boolean = false) {
+    private fun send(item: Pending, waiting: Boolean = false) {
+        val requestId = item.requestId
         pending = item
         val next = item.kind == RetryKind.NEXT
         val body = buildJsonObject {
             put("sessionId", session)
             put("requestId", requestId)
             put(if (next) "snapshotId" else "utteranceId", item.key)
-            if (item.booking == null && (waiting || next)) put("stuck", if (waiting) "WAITING" else "NONE")
+            if (item.booking == null && (waiting || next)) put("stuck", if (waiting) "WAITING" else item.scrollStuck ?: "NONE")
             item.fields.forEach { (k, v) -> if (!waiting || k != "input") put(k, v) }
         }
         call = sender.send(request(if (next) "next" else "intent", body)) receive@{ response ->
@@ -181,35 +270,50 @@ internal class GuideSession(
             val raw = response.getOrElse {
                 val error = (it as? HttpFailure)?.error
                 if (error?.serverBusy == true && item.booking == null) {
-                    return@receive offerRetry(item, requestId, waiting, error)
+                    return@receive offerRetry(item, waiting, error)
+                }
+                // Lost response: retry only on explicit request, with the original IDs and frozen body.
+                if (item.scrollStuck != null && it is IOException && it !is HttpFailure) {
+                    val paused = item.copy()
+                    pending = paused
+                    pausedRetry = PausedRetry(waiting, ready = true)
+                    failed(null)
+                    if (pending === paused && !closed) retryAvailable(true)
+                    return@receive
                 }
                 return@receive fail(error)
             }
-            val reply = if (next) GuideResponseInterpreter.next(raw) else GuideResponseInterpreter.intent(raw)
+            val reply = if (next) GuideResponseInterpreter.next(raw) else {
+                val intent = GuideResponseInterpreter.decodeIntent(raw) ?: return@receive fail(null)
+                if (intent.requestId != requestId || intent.utteranceId != item.key ||
+                    intent.sessionId.isBlank() || intent.sessionId.length > 64 ||
+                    session != null && session != intent.sessionId) return@receive fail(null)
+                val action = acceptIntent(intent) ?: return@receive fail(null)
+                InterpretedResponse(requestId, item.key, action)
+            }
             if (reply.requestId != requestId || reply.key != item.key || reply.action is GuideAction.Reject)
                 return@receive fail(null)
-            val action = reply.action
-            if (item.booking == null) {
-                if (action is GuideAction.ConfirmBeforeTap) return@receive fail(null)
-                if (action is GuideAction.Highlight) {
-                    if (action.tapPolicy == TapPolicy.CONFIRM_THEN_GUIDE || action.confirmedId != null)
-                        return@receive fail(null)
-                    val target = action.target
-                    val control = item.frame?.buttons?.keys?.singleOrNull { it.idx == target.idx }
-                    if (control == null || !target.text.isNullOrBlank() && target.text != control.label)
-                        return@receive fail(null)
-                }
+            // The resolver also knows child ids, but this request advertised parents only.
+            val highlight = reply.action as? GuideAction.Highlight
+            if (item.booking == null && (reply.action is GuideAction.ConfirmBeforeTap ||
+                    highlight?.tapPolicy == TapPolicy.CONFIRM_THEN_GUIDE || highlight?.confirmedId != null))
+                return@receive fail(null)
+            val target = highlight?.target
+            if (target != null && item.booking == null) {
+                val control = item.frame?.buttons?.keys?.singleOrNull { it.idx == target.idx }
+                if (control == null || !target.text.isNullOrBlank() && target.text != control.label)
+                    return@receive fail(null)
             }
-            val returned = Json.parseToJsonElement(raw).jsonObject["sessionId"]?.jsonPrimitive?.contentOrNull
-            if ((!next && returned.isNullOrBlank()) || (returned != null &&
-                    (returned.length !in 1..64 || session != null && session != returned))) return@receive fail(null)
-            if (session == null) session = returned
+            if (next) {
+                val returned = Json.parseToJsonElement(raw).jsonObject["sessionId"]?.jsonPrimitive?.contentOrNull
+                if (returned != null && returned != session) return@receive fail(null)
+            }
             if (item.booking != null) {
                 pending = null
+                val action = reply.action
                 if (GuideResponseInterpreter.consentRevoked(action) || action is GuideAction.Done) {
                     closed = true
                     session = null
-                    currentGoal = null
                     detachBooking()
                     result(action, null)
                 } else if (!item.booking.receive(reply)) {
@@ -228,17 +332,39 @@ internal class GuideSession(
         }
     }
 
+    private fun acceptIntent(intent: C1IntentResponse): GuideAction? {
+        val step = conversation.receive(intent)
+        if (step is GoalStep.Ignore || step is GoalStep.Hold) {
+            held = true
+            return null
+        }
+        session = intent.sessionId
+        val action = if (step is GoalStep.PassOn) step.action else GuideResponseInterpreter.intent(intent)
+        if (action is GuideAction.Wait) return action
+        if (action is GuideAction.Ask) {
+            pendingQuestion = action
+            val prefix = intent.notices.joinToString("\n") { it.text }
+            return if (prefix.isBlank()) action else action.copy(ask = action.ask.copy(text = prefix + "\n" + action.ask.text))
+        }
+        if (conversation.prompt == null) pendingQuestion = null
+        // An informational notice may echo the proposed edit before the user confirms it.
+        if (pendingQuestion != null && action is GuideAction.Notify) return action.copy(goal = null)
+        if (action is GuideAction.OpenApp || action is GuideAction.Notify && action.goal != null) held = false
+        return action
+    }
+
     // 503은 기존 요청을 사용자가 다시 보낸다. WAIT처럼 새 번호를 발급하지 않는다.
-    private fun offerRetry(item: Pending, requestId: String, waiting: Boolean, error: GuideHttpError) {
+    private fun offerRetry(item: Pending, waiting: Boolean, error: GuideHttpError) {
         // 같은 번호로 재전송해도 이전 호출의 콜백은 참조 비교로 걸러낸다.
-        val paused = item.copy()
-        pending = paused
+        pending = item.copy()
+        val delay = PausedRetry(waiting)
+        pausedRetry = delay
         val seconds = error.retryAfterSeconds ?: 10L
         if (seconds <= Long.MAX_VALUE / 1000) {
             call = timer.schedule(seconds * 1000) {
-                if (pending !== paused || closed) return@schedule
+                if (pausedRetry !== delay || delay.ready || closed) return@schedule
                 call = null
-                busyRetry = { send(paused.copy(), requestId, waiting) }
+                delay.ready = true
                 retryAvailable(true)
             }
         }
@@ -246,28 +372,38 @@ internal class GuideSession(
     }
 
     fun retryBusy(): Boolean {
-        val resend = busyRetry ?: return false
+        val delay = pausedRetry?.takeIf { it.ready } ?: return false
+        val owner = pending ?: return false
         clearBusyRetry()
-        resend()
+        if (closed || pending !== owner) return false
+        send(owner.copy(), delay.polling)
         return true
     }
 
+    /** Explicit user action only. The caller must collect a new, stable home. */
+    fun takeFreshHomeRetry(): Boolean {
+        if (closed || !needsFreshHome || pausedRetry?.ready != true) return false
+        clearBusyRetry()
+        return !closed
+    }
+
     private fun clearBusyRetry() {
-        if (busyRetry == null) return
-        busyRetry = null
-        retryAvailable(false)
+        val old = pausedRetry ?: return
+        pausedRetry = null
+        if (old.ready) retryAvailable(false)
     }
 
     private fun finish(action: GuideAction) {
         val item = pending ?: return
         val frame = item.frame
+        if (action is GuideAction.Scroll && item.scrollStuck == "NO_MOVE") return fail(null)
+        if (scrollReportsEnabled && action is GuideAction.Scroll && frame != null && frame.window >= 0)
+            scrollTurn = ScrollTurn(item.key, item.requestId, frame.window)
         pending = null
-        if (action is GuideAction.Notify && action.goal != null) {
-            val previous = currentGoal
-            if (previous != null && (previous["package"] != action.goal["package"] ||
-                    previous["task"] != action.goal["task"])) return fail(null)
+        if (action is GuideAction.OpenApp && item.kind == RetryKind.INTENT) {
             currentGoal = action.goal
         }
+        if (action is GuideAction.Notify && action.goal != null) currentGoal = action.goal
         if (GuideResponseInterpreter.consentRevoked(action)) {
             // 서버가 이미 종료했다. UI의 닫기 콜백보다 먼저 후속 송신을 막는다.
             closed = true
@@ -288,24 +424,28 @@ internal class GuideSession(
     }
 
     fun screenChanged() {
+        scrollTurn = null
         flow?.invalidate()
-        cancelNext()
-    }
-
-    private fun cancelNext() {
-        if (pending?.kind != RetryKind.NEXT) return
+        val old = pending ?: return
+        if (old.kind != RetryKind.NEXT) return
         pending = null
-        clearBusyRetry()
         retry.onScreenChanged()
+        // Preserve Retry-After only for a 503 on the home route, never a scroll report.
+        if (pausedRetry != null && old.scrollStuck == null) {
+            if (pausedRetry?.ready == true) retryAvailable(true)
+            return
+        }
+        clearBusyRetry()
         call?.cancel()
         call = null
     }
 
     fun guideEnd(completed: Boolean = false) {
+        scrollTurn = null
         if (closed) return
         closed = true
-        detachBooking()
         currentGoal = null
+        detachBooking()
         pending = null
         clearBusyRetry()
         retry.cancel()

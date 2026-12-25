@@ -16,6 +16,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.ContextCompat
 import kr.co.lgcns.dotori.DotoriApplication
 import kr.co.lgcns.dotori.GuideSource
+import kr.co.lgcns.dotori.MainActivity
+import kr.co.lgcns.dotori.guide.wait.Cancelable
+import kr.co.lgcns.dotori.guide.wait.RetryTimer
 import kr.co.lgcns.dotori.interaction.overlay.OverlayEvent
 import kr.co.lgcns.dotori.interaction.overlay.TapGate
 import kr.co.lgcns.dotori.interaction.overlay.ToriButtonOverlay
@@ -40,7 +43,8 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     private val toriRouter by lazy {
         ToriTapRouter(
             isGuiding = { app.activeSource != null },
-            startRequest = { app.startGuide(GuideSource.TORI) },
+            // 3.2.1.2: 요청이 시작되면 202 말하기를 바로 연다(추가 터치 없음). 마이크가 꺼져 있으면 203.
+            startRequest = { app.startGuide(GuideSource.TORI).also { started -> if (started) MainActivity.openFromTori(this) } },
             openMenu = { app.requestMenu() },
             gate = TapGate(ToriTapRouter.REPEAT_TAP_MS) { SystemClock.uptimeMillis() },
         )
@@ -48,7 +52,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     private val toriButton by lazy { ToriButtonOverlay(this) { toriRouter.onEvent(OverlayEvent.ToriTapped) } }
 
     private val refresh = Handler(Looper.getMainLooper())
-    private val eventToken = Any()
+    fun avoid(areas: List<kr.co.lgcns.dotori.interaction.overlay.Box>) = toriButton.avoid(areas)
     private val overlays = GuideOverlayEvents()
     private val statusBar = StatusBarEvents()
     // Window changes during unlock cancel ordinary reads. Keep one independent fallback.
@@ -65,17 +69,28 @@ internal class DotoriAccessibilityService : AccessibilityService() {
             !getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val window = unlock.takeWindow(app.guideIdentity, app.railScreen, unlocked, reader::currentWindow)
             ?: return@Runnable
-        refresh.removeCallbacksAndMessages(eventToken)
         app.screenChanged(PrivacyGuard.RAIL, window)?.invoke()
     }
     private val shade = ShadeRefresh()
     private val afterShade = Runnable {
         val unlocked = getSystemService(PowerManager::class.java).isInteractive &&
             !getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        val window = shade.takeWindow(app.guideIdentity, app.railScreen, unlocked) {
-            activeWindow()?.takeIf { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }?.id
+        val guide = app.guideIdentity
+        if (!unlocked || !shade.pending(guide) || app.railScreen != RailScreen.NONE) {
+            shade.clear()
+            return@Runnable
+        }
+        val active = activeWindow()
+        // A volume panel may outlast the timer. Wait for its next event, without polling.
+        if (active?.type == AccessibilityWindowInfo.TYPE_SYSTEM) return@Runnable
+        val window = shade.takeWindow(guide, app.railScreen, unlocked) {
+            active?.takeIf { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }?.id
         } ?: return@Runnable
-        if (reader.currentWindow() == window) app.screenChanged(PrivacyGuard.RAIL, window)?.invoke()
+        if (reader.currentWindow() != window) return@Runnable
+        app.screenChanged(PrivacyGuard.RAIL, window)?.invoke()
+        if (guide === app.guideIdentity && window == app.trackedRailWindow) {
+            shade.afterRead(guide, window, app.railScreen)
+        }
     }
 
     private fun activeWindow() = try {
@@ -88,10 +103,17 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         refresh.removeCallbacks(afterShade)
         val guide = app.guideIdentity
         val stateChange = event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val home = app.trackedRailWindow.takeIf { app.railScreen == RailScreen.HOME }
         when {
             event == null || unlock.awaiting(guide) -> shade.clear()
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && event.packageName == null -> {
+                val changes = event.windowChanges
+                shade.windowChanged(guide, home, event.windowId,
+                    added = changes and AccessibilityEvent.WINDOWS_CHANGE_ADDED != 0,
+                    boundsChanged = changes and AccessibilityEvent.WINDOWS_CHANGE_BOUNDS != 0,
+                    removed = changes and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0)
+            }
             event.packageName?.toString() == "com.android.systemui" -> {
-                val home = app.trackedRailWindow.takeIf { app.railScreen == RailScreen.HOME }
                 val panel = stateChange && activeWindow()?.let {
                     it.id == event.windowId && it.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
                         Rect().also(it::getBoundsInScreen).height() > resources.displayMetrics.heightPixels / 2
@@ -115,6 +137,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
                     overlays.clear()
                     statusBar.clear()
                     shade.clear()
+                    app.suspendBooking()
                     unlock.screenOff(app.guideIdentity)
                     app.screenChanged(null, -1)
                 }
@@ -125,7 +148,14 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        app.serviceChanged(reader, this)
+        app.serviceChanged(reader, this, RetryTimer { delay, action ->
+            val task = Runnable { action() }
+            refresh.postDelayed(task, delay)
+            Cancelable { refresh.removeCallbacks(task) }
+        })
+        if (app.receivesGuideTaps) {
+            serviceInfo = serviceInfo.apply { eventTypes = eventTypes or AccessibilityEvent.TYPE_VIEW_CLICKED }
+        }
         if (!listening) {
             val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
                 addAction(Intent.ACTION_SCREEN_ON)
@@ -149,11 +179,24 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         if (statusBar.ignore(this, event, app.trackedRailWindow)) return
         // An overlay redraw must not cancel a pending read of the underlying screen.
         if (event != null && isGuideOverlayEvent(event)) return
+        app.bookingEvent(event?.packageName, event?.windowId ?: -1)
+        if (event?.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            if (reader.localGuide && event.packageName?.toString() == PrivacyGuard.RAIL &&
+                event.windowId == app.trackedRailWindow && reader.currentWindow() == event.windowId) {
+                event.source?.takeIf { it.windowId == event.windowId && !it.isEditable && !it.isPassword }
+                    ?.let { app.tap(android.graphics.Rect().also(it::getBoundsInScreen)) }
+            }
+            return
+        }
         trackShade(event)
-        // Some phones only deliver system window events when the keyguard disappears.
+        // Keep system window recovery independent of the tracker's scroll timer.
         scheduleUnlockCheck()
-        refresh.removeCallbacksAndMessages(eventToken)
-        // Never retain the event or inspect its text/source. Other packages only invalidate.
+        if (event != null && app.routeScrollEvent(
+                event.packageName, event.windowId,
+                scrolled = event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED,
+                content = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            )) return
+        // Never retain the event or inspect its text. Other packages only invalidate.
         val update = if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && event.packageName == null) {
             val changes = event.windowChanges
             app.windowChanged(
@@ -165,12 +208,11 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         } else {
             app.screenChanged(event?.packageName, event?.windowId ?: -1)
         }
-        if (update == null) return
-        refresh.postDelayed({ update() }, eventToken, 80L)
+        if (update != null) app.scheduleRefresh(update)
     }
 
     private fun isGuideOverlayEvent(event: AccessibilityEvent): Boolean {
-        val rail = app.trackedRailWindow?.takeIf { it >= 0 } ?: return false
+        val rail = (app.bookingWindow ?: app.trackedRailWindow)?.takeIf { it >= 0 } ?: return false
         val id = event.windowId
         if (id < 0 || id == rail) return false
         val owner = event.packageName

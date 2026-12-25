@@ -5,6 +5,34 @@ import android.os.Handler
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 
+/** Screen changes may interrupt overlay directions, but never a question or a notice. */
+internal class GuideSpeech(
+    private val play: (String, () -> Unit) -> Unit,
+    private val stop: () -> Unit,
+) {
+    private var screenOwner: Any? = null
+
+    fun readScreen(message: String) {
+        val owner = Any()
+        screenOwner = owner
+        play(message) { if (screenOwner === owner) screenOwner = null }
+    }
+
+    fun read(message: String, resume: () -> Unit) {
+        screenOwner = null
+        play(message, resume)
+    }
+
+    fun cancelScreen() {
+        if (screenOwner != null) cancel()
+    }
+
+    fun cancel() {
+        screenOwner = null
+        stop()
+    }
+}
+
 /** Debug only. Keep the displayed message if a local Korean voice is unavailable. */
 internal class DebugGuideSpeech(private val context: Context, private val handler: Handler) {
     private var reader: TextToSpeech? = null

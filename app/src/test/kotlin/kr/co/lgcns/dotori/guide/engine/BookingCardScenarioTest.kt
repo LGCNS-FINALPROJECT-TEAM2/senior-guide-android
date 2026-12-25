@@ -70,9 +70,10 @@ class BookingCardScenarioTest {
     private fun ask(id: String) = reply(sent.last(), """"status":"CONFIRM","target":{"idx":7},"confirm":{"confirmId":"$id","say":"누를까요?","kind":"BOOK"}""")
     private fun allow(id: String) = reply(sent.last(), """"status":"GUIDE","target":{"idx":7},"tapPolicy":"CONFIRM_THEN_GUIDE","confirmedId":"$id"""")
 
-    private fun toSeats() {
+    /** [fromHome]이 false면 홈을 보지 않고 열차 목록에서 시작한다. 홈에서 본 값이 없어 빈칸을 채울 수 없다. */
+    private fun toSeats(fromHome: Boolean = true) {
         if (!inner.isGuiding) inner.start("book_ticket", mapOf("arrival" to "대전", "date" to "2026-12-24"))
-        listOf(home(), trains, sheet, seats).forEach { see(it) }
+        (if (fromHome) listOf(home(), trains, sheet, seats) else listOf(trains, sheet, seats)).forEach { see(it) }
         inner.onPicked()
         see(seats)
     }
@@ -106,7 +107,7 @@ class BookingCardScenarioTest {
             read.copy(departure = null), read.copy(arrival = null), read.copy(date = null),
             read.copy(time = null), read.copy(seat = null), read.copy(passengers = null),
         )
-        toSeats()
+        toSeats(fromHome = false)
         missing.forEachIndexed { i, value ->
             journey = value
             ask("d-$i")

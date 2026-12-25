@@ -3,6 +3,7 @@ package kr.co.lgcns.dotori.guide.engine
 import kr.co.lgcns.dotori.data.route.Connectome
 import kr.co.lgcns.dotori.data.route.ConnectomeLoader
 import kr.co.lgcns.dotori.data.route.ConnectomeStep
+import kr.co.lgcns.dotori.data.route.HomeField
 import kr.co.lgcns.dotori.data.route.KorailV6
 import kr.co.lgcns.dotori.data.route.UiText
 import kr.co.lgcns.dotori.data.route.string
@@ -587,6 +588,104 @@ class ContinuousGuideTest {
         // 쓸 커넥톰이 없어도 민감 화면은 서버에 묻지 않는다.
         assertTrue(guide(map = null).see(login) is GuideTurn.Wait)
         assertNull((guide(map = null).see(home()) as GuideTurn.AskServer).reason)
+    }
+
+    @Test
+    fun homeValuesAreKeptUntilTheyBecomeInvalid() {
+        val g = guide()
+        assertTrue(g.homeValues.isEmpty()) // 목표만 있고 화면에서 본 것은 없다.
+        g.see(home())
+        val seen = mapOf(
+            HomeField.DEPARTURE to "서울", HomeField.ARRIVAL to "대전", HomeField.DATE to "2026년 12월 24일 (목) 15:20",
+            HomeField.PASSENGERS to "어른 1명", HomeField.SEAT to "일반석",
+        )
+        // 뒤 화면 · 로딩 · 모르는 화면 · 로그인 칸을 거쳐도 그대로다.
+        listOf(trains, loading, unknown, listOf(t("로그인"), UiText("INPUT", "비밀번호", editable = true)), sheet, seats).forEach {
+            g.see(it)
+            assertEquals(seen, g.homeValues)
+        }
+        // 목록에서 날짜를 넘기면 날짜만 버린다.
+        g.see(trains)
+        g.onTap(b("다음날"))
+        assertEquals(seen - HomeField.DATE, g.homeValues)
+        // 홈을 다시 보면 새로 읽고, 못 읽은 칸은 옛 값을 쓰지 않는다.
+        g.see(home(departure = "수원").filterNot { it.text.startsWith("인원") })
+        assertEquals(seen - HomeField.PASSENGERS + (HomeField.DEPARTURE to "수원"), g.homeValues)
+        g.stop()
+        assertTrue(g.homeValues.isEmpty())
+    }
+
+    private var requests = 0
+    private fun scrolling() = ContinuousGuide(today = { LocalDate.of(2026, 12, 23) }, newRequestId = { "n${++requests}" }) { KorailV6.map }
+        .also { it.start("book_ticket", slots) }
+
+    @Test
+    fun changedListAsksOnceWithNewNumbers() {
+        val g = scrolling()
+        g.onScreen("a", unknown)
+        assertTrue(g.onScrollOrder("a", "r1"))
+        assertFalse(g.onScrollOrder("a", "r1")) // 같은 응답이 또 와도 두 번 넘기지 않는다.
+        assertEquals(ScrollRequest("b", "n1", "NONE"), g.onScrolled("a", ScrollResult.ListChanged("b")))
+        assertNull(g.onScrolled("a", ScrollResult.ListChanged("c")))
+        assertNull(g.onScrolled("a", ScrollResult.NoMove))
+        // 바뀐 화면을 읽어도 같은 화면을 또 묻지 않는다. 그다음 화면은 묻는다.
+        repeat(2) { assertNull(g.onScreen("b", unknown)) }
+        assertEquals("c", (g.onScreen("c", unknown) as GuideTurn.AskServer).snapshotId)
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun changedListReadFirstIsNotAskedTwice() {
+        val g = scrolling()
+        g.onScreen("a", unknown)
+        g.onScrollOrder("a", "r1")
+        assertEquals("b", (g.onScreen("b", unknown) as GuideTurn.AskServer).snapshotId)
+        assertNull(g.onScrolled("a", ScrollResult.ListChanged("b")))
+    }
+
+    @Test
+    fun sameListReportsNoMoveOnceAndStopsScrolling() {
+        val g = scrolling()
+        g.onScreen("a", unknown)
+        g.onScrollOrder("a", "r1")
+        assertEquals(ScrollRequest("a", "n1", "NO_MOVE"), g.onScrolled("a", ScrollResult.NoMove))
+        assertNull(g.onScrolled("a", ScrollResult.NoMove))
+        // 목록 끝을 알린 화면에 스크롤 지시가 또 와도 따르지 않는다.
+        assertFalse(g.onScrollOrder("a", "n1"))
+        assertNull(g.onScrolled("a", ScrollResult.NoMove))
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun fiveOrdersAreAllFollowedBecauseTheServerCounts() {
+        val g = scrolling()
+        g.onScreen("s0", unknown)
+        repeat(6) { i ->
+            assertTrue(g.onScrollOrder("s$i", "r$i"))
+            assertEquals("s${i + 1}", g.onScrolled("s$i", ScrollResult.ListChanged("s${i + 1}"))?.snapshotId)
+        }
+        assertEquals(6, requests)
+    }
+
+    @Test
+    fun nothingIsSentForOwnScrollScreenChangeStopOrUnknownResult() {
+        val results = listOf(ScrollResult.NoMove, ScrollResult.ListChanged("z"))
+        fun check(name: String, act: (ContinuousGuide) -> Unit) = results.forEach { result ->
+            val g = scrolling()
+            g.onScreen("a", trains)
+            act(g)
+            assertNull(name, g.onScrolled("a", result))
+        }
+        check("앱 자체 스크롤") { }
+        check("다른 화면") { it.onScrollOrder("a", "r1"); it.onScreen("b", home()) }
+        check("모르는 화면을 거쳐 다른 화면") { it.onScrollOrder("a", "r1"); it.onScreen("b", unknown); it.onScreen("c", home()) }
+        check("민감 화면") { it.onScrollOrder("a", "r1"); it.onScreen("b", listOf(t("로그인"), UiText("INPUT", "비밀번호", editable = true))) }
+        check("사용자 중단") { it.onScrollOrder("a", "r1"); it.cancelScroll() }
+        check("안내 끝") { it.onScrollOrder("a", "r1"); it.stop() }
+        check("판정 불가") { it.onScrollOrder("a", "r1"); assertNull(it.onScrolled("a", ScrollResult.Unusable)) }
+        check("지난 지시의 결과") { it.onScrollOrder("old", "r1") }
+        check("번호가 그대로인 변경") { it.onScrollOrder("a", "r1"); assertNull(it.onScrolled("a", ScrollResult.ListChanged("a"))) }
+        assertEquals(0, requests)
     }
 
     @Test
