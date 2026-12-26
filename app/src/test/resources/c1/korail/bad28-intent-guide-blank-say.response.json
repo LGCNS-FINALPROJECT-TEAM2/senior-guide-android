@@ -1,0 +1,17 @@
+{
+  "sessionId": "gs_8a1f",
+  "requestId": "6f0d2c1e-0043",
+  "utteranceId": "utt_0043",
+  "status": "GUIDE",
+  "goal": {
+    "package": "com.korail.talk",
+    "task": "book_ticket",
+    "slots": {
+      "departure": "서울",
+      "arrival": "부산",
+      "date": "2026-12-05",
+      "passengers": 2
+    }
+  },
+  "say": "   "
+}

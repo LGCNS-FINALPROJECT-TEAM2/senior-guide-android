@@ -413,6 +413,37 @@ class ConfirmingGuideTest {
     }
 
     @Test
+    fun lateApprovalAfterWaitDoesNotHighlightBeforePolling() {
+        toCard()
+        choose("c1", ConfirmChoice.APPROVE)
+        val yes = sent(see(seats))
+        val wait = reply(yes, """"status":"WAIT","reason":"AI_TIMEOUT","retryAfterMs":3000""").single() as ConfirmCommand.Wait
+
+        assertTrue(reply(yes, allow("c1")).isEmpty())
+        assertTrue(highlights.isEmpty())
+        assertEquals(yes, g.pending)
+
+        val retry = sent(run(g.askWaiting(wait.requestId)))
+        assertTrue(reply(yes, allow("c1")).isEmpty())
+        assertTrue(reply(retry, allow("c1")).single() is ConfirmCommand.Highlight)
+        assertTrue(reply(retry, allow("c1")).isEmpty())
+        assertEquals(1, highlights.size)
+    }
+
+    @Test
+    fun pollingBeforeWaitKeepsTheOriginalRequest() {
+        val first = toReserve()
+
+        assertTrue(run(g.askWaiting(first.requestId)).isEmpty())
+        assertEquals(first, g.pending)
+        assertTrue(reply(first, """"status":"WAIT","reason":"AI_TIMEOUT","retryAfterMs":3000""").single() is ConfirmCommand.Wait)
+        val retry = sent(run(g.askWaiting(first.requestId)))
+        assertNotEquals(first.requestId, retry.requestId)
+        assertTrue(run(g.askWaiting(retry.requestId)).isEmpty())
+        assertEquals(retry, g.pending)
+    }
+
+    @Test
     fun otherAnswersAndNoAnswerNeverHighlight() {
         val first = toReserve()
         assertEquals(first, g.pending) // 끊김 뒤에는 같은 요청을 다시 보낸다.
@@ -641,6 +672,17 @@ class ConfirmingGuideTest {
         assertEquals(0, noSent())
         // 고친 목표로 안내는 이어진다.
         assertEquals("e03b-arrival", edge(see(home())))
+    }
+
+    @Test
+    fun oldNoIsDroppedAfterLeavingWithTheSameSnapshotId() {
+        toCard()
+        choose("c1", ConfirmChoice.EDIT)
+
+        run(g.onScreen("s$snapshot", home()))
+        see(seats)
+
+        assertEquals(0, noSent())
     }
 
     @Test

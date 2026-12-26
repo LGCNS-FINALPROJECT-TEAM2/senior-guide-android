@@ -39,6 +39,7 @@ class HighlightOverlay(
     private val context: Context,
     private val windowManager: WindowManager,
     private val onArea: (List<Box>) -> Unit = {},
+    private val allowInteriorGap: Boolean = false,
 ) : HighlightDisplay {
     private val overlay = SingleOverlay<HighlightView>(
         add = { windowManager.addView(it, params()) },
@@ -62,7 +63,8 @@ class HighlightOverlay(
     ): Boolean = when (command) {
         is HighlightCommand.Show -> {
             overlay.hide()
-            val view = HighlightView(context, command.target, command.message, neighbors, keepClear, onArea)
+            val view = HighlightView(context, command.target, command.message, neighbors, keepClear, onArea,
+                allowInteriorGap)
             // 말풍선만 보일 때는 창을 띄우기 전에 놓을 자리를 본다. 자리가 없으면 화면에 아무것도 보이지 않으므로 실패로 돌려준다.
             // 창 추가 성공만으로 표시 성공 · 발화를 확정하지 않는다(12/24 석주님 리뷰 ②). 강조선이 있으면 말풍선만 생략하고 성공이다.
             val shown = view.aloneFits(windowManager) && overlay.show { view }
@@ -108,6 +110,7 @@ internal class HighlightView(
     private val neighbors: List<Box>,
     private val keepClear: List<Box>,
     private val onArea: (List<Box>) -> Unit = {},
+    private val allowInteriorGap: Boolean = false,
 ) : View(context) {
     private var lastArea: List<Box>? = null
 
@@ -154,12 +157,17 @@ internal class HighlightView(
             keepClear = keepClear + neighbors,
             safeTop = bars.top.toFloat(),
             safeBottom = bars.bottom.toFloat(),
+            allowInteriorGap = allowInteriorGap,
         ).clear
     }
 
     /** 확정본 4 · 5쪽: 폭은 화면의 90%까지, 글자 20sp · 줄 높이 30, 한 줄 54dp · 두 줄 84dp(위아래 여백 12dp). */
-    private fun bubbleTextWidth(screenWidth: Int, pad: Float, margin: Float): Int =
-        (minOf(screenWidth - 2 * margin, screenWidth * BUBBLE_MAX_WIDTH_RATIO) - 2 * pad).toInt().coerceAtLeast(1)
+    private fun bubbleTextWidth(screenWidth: Int, pad: Float, margin: Float): Int {
+        val maximum = (minOf(screenWidth - 2 * margin, screenWidth * BUBBLE_MAX_WIDTH_RATIO) - 2 * pad)
+            .toInt().coerceAtLeast(1)
+        if (!allowInteriorGap || target != null) return maximum
+        return kotlin.math.ceil(type.measureText(message)).toInt().coerceIn(1, maximum)
+    }
 
     private fun bubbleLayout(textWidth: Int): StaticLayout {
         val lineHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BUBBLE_LINE_SP, resources.displayMetrics)
@@ -219,6 +227,7 @@ internal class HighlightView(
             keepClear = avoid,
             safeTop = bars?.top?.toFloat() ?: 0f,
             safeBottom = bars?.bottom?.toFloat() ?: 0f,
+            allowInteriorGap = allowInteriorGap,
         ) else BubblePlacement.place(
             highlight = drawn!!.local(),
             bubbleWidth = textWidth + 2 * pad,

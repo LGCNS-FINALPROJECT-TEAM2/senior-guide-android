@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -148,6 +150,7 @@ fun DotoriCard(
  *
  * 주요 버튼을 쓸 수 없으면([primaryEnabled] false) 버튼을 흐리게 두고 [disabledReason]을 버튼 바로 위에 보인다(TalkBack도 읽음).
  * 이때 주요 버튼은 눌리지 않는다. 다시 쓸 수 있게 되면 이유를 지우고, 한 번 누르면 한 번만 부른다(12/23 석주님 리뷰 ③).
+ * 두 버튼이 같은 무게면(306 「다시 듣기」 · 「수정하기」) [emphasizePrimary]를 false로 둬 둘 다 테두리 버튼으로 그린다.
  */
 @Composable
 fun ChoiceButtons(
@@ -158,6 +161,7 @@ fun ChoiceButtons(
     resetKey: Any? = null,
     primaryEnabled: Boolean = true,
     disabledReason: String? = null,
+    emphasizePrimary: Boolean = true,
 ) {
     val gate = remember(resetKey) { SingleFire() }
     val minHeight = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp
@@ -198,7 +202,8 @@ fun ChoiceButtons(
                         modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = minHeight),
                         shape = shape,
                     ) { Text(secondaryText, style = label, textAlign = TextAlign.Center) }
-                    Button(
+                    PrimaryButton(
+                        emphasize = emphasizePrimary,
                         onClick = { choose(Choice.Primary) },
                         enabled = primaryEnabled,
                         modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = minHeight),
@@ -210,7 +215,8 @@ fun ChoiceButtons(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(DotoriTokens.STACKED_BUTTON_GAP_DP.dp),
                 ) {
-                    Button(
+                    PrimaryButton(
+                        emphasize = emphasizePrimary,
                         onClick = { choose(Choice.Primary) },
                         enabled = primaryEnabled,
                         modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
@@ -224,6 +230,23 @@ fun ChoiceButtons(
                 }
             }
         }
+    }
+}
+
+/** 채운 버튼 또는 테두리 버튼. 306처럼 두 버튼이 같은 무게면 테두리로 그린다. */
+@Composable
+private fun PrimaryButton(
+    emphasize: Boolean,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier,
+    shape: Shape,
+    content: @Composable RowScope.() -> Unit,
+) {
+    if (emphasize) {
+        Button(onClick = onClick, enabled = enabled, modifier = modifier, shape = shape, content = content)
+    } else {
+        OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier, shape = shape, content = content)
     }
 }
 

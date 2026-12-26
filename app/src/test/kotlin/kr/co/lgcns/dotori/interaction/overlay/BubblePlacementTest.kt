@@ -149,6 +149,15 @@ class BubblePlacementTest {
         assertFalse(BubblePlacement.alone(800f, 200f, 1080f, 2340f, 22f, listOf(all)).clear)
     }
 
+    @Test fun scrollBubbleUsesAnInteriorGapWithoutCoveringControls() {
+        val controls = listOf(Box(0f, 0f, 1080f, 400f), Box(0f, 650f, 1080f, 2340f))
+        assertFalse(BubblePlacement.alone(800f, 200f, 1080f, 2340f, 22f, controls).clear)
+        val spot = BubblePlacement.alone(800f, 200f, 1080f, 2340f, 22f, controls, allowInteriorGap = true)
+        assertTrue(spot.clear)
+        assertEquals(400f, spot.box.top, 0.01f)
+        assertTrue(controls.all { it.overlapArea(spot.box) == 0f })
+    }
+
     @Test fun aBubbleTallerThanTheUsableAreaIsHeld() {
         val target = Box(40f, 1000f, 1040f, 1130f)
         val spot = BubblePlacement.place(target, 800f, 2400f, 1080f, 2340f, 22f, 22f, 27f, 27f, 33f, safeTop = 63f, safeBottom = 66f)

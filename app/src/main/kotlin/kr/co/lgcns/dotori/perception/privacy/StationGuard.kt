@@ -2,6 +2,7 @@ package kr.co.lgcns.dotori.perception.privacy
 
 /** One traversal only. A search field can qualify for a marker, never a button payload. */
 internal class StationGuard(private val enabled: Boolean) {
+    private val evidence = ScreenEvidence()
     private var heading: String? = null
     private var searchSeen = false
     private var wrappedSearch = false
@@ -34,7 +35,7 @@ internal class StationGuard(private val enabled: Boolean) {
     }
 
     fun acceptLabel(label: String, standalone: Boolean, visible: Boolean = true): Boolean {
-        if (protectedLabel(label)) return false
+        if (protectedLabel(label) || evidence.blocked(label, !standalone)) return false
         if (!enabled || !visible) return true
         when (label.filterNot(Char::isWhitespace)) {
             "가까운역" -> nearbyTab = true

@@ -6,6 +6,9 @@
 
     <!-- 3.5.1.2: 내장 커넥톰을 쓰기 전에 코레일톡 versionName을 읽는다. Android 11부터 이름을 적은 앱만 보인다. -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <package android:name="com.korail.talk" />
     </queries>
 
