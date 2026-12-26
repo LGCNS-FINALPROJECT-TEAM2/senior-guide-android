@@ -119,13 +119,14 @@ internal class StoppableGuide(
         return if (request == asking) answered(request, action) else deliver(guide.onResponse(response))
     }
 
-    /** 끊김 · 429 · 503 뒤 같은 요청을 다시 보내도 되는지. 중단 · 민감 화면 · 새 화면 뒤에는 false다. */
+    /** 끊김 · 429 · 503 뒤 같은 요청을 다시 보내도 되는지. 일반 요청이 WAIT를 받으면 재조회만 허용한다. */
     fun maySendAgain(requestId: String): Boolean = current()?.requestId == requestId
 
-    /** WAIT 시간이 지났다. 기다리던 요청이 [requestId]가 아니면 보내지 않는다. */
+    /** WAIT 시간이 지났다. 아직 WAIT를 받지 않았거나 요청 번호가 달라졌으면 보내지 않는다. */
     fun askWaiting(requestId: String): List<RunCommand> {
-        val request = current()?.takeIf { it.requestId == requestId } ?: return emptyList()
+        val request = current(includeWaiting = true)?.takeIf { it.requestId == requestId } ?: return emptyList()
         if (request != asking) return deliver(guide.askWaiting(requestId))
+        if (!waiting) return emptyList()
         return listOf(send(ConfirmRequest(request.snapshotId, newRequestId(), stuck = "WAITING").also { ask(it) }))
     }
 
@@ -197,13 +198,12 @@ internal class StoppableGuide(
         return cleared.map(RunCommand::Do) + RunCommand.End(id)
     }
 
-    private fun current(): ConfirmRequest? =
-        if (phase != Phase.RUNNING || isProtected) null else asking ?: guide.pending
+    // WAIT를 받은 일반 요청의 번호는 재조회 타이머에서만 사용한다.
+    private fun current(includeWaiting: Boolean = false): ConfirmRequest? =
+        if (phase != Phase.RUNNING || isProtected || (waiting && !includeWaiting)) null else asking ?: guide.pending
 
     private fun answered(request: ConfirmRequest, action: GuideAction): List<RunCommand> {
         if (action is GuideAction.Wait) {
-            // 같은 요청의 WAIT가 또 와도 한 번만 기다린다.
-            if (waiting) return emptyList()
             waiting = true
             return listOf(RunCommand.Do(ConfirmCommand.Wait(request.requestId, action.retryAfterMs, action.say)))
         }

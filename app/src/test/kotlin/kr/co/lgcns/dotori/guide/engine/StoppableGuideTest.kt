@@ -399,6 +399,46 @@ class StoppableGuideTest {
     // ---------- 일반 질문 ----------
 
     @Test
+    fun generalRequestCannotPollBeforeWait() {
+        start()
+        val first = sent(see(unknown))
+
+        assertTrue(g.askWaiting(first.requestId).isEmpty())
+        assertTrue(g.maySendAgain(first.requestId))
+    }
+
+    @Test
+    fun generalWaitBlocksTransportRetryOfTheOriginalRequest() {
+        start()
+        val first = sent(see(unknown))
+        assertTrue(g.maySendAgain(first.requestId))
+        assertEquals(1, reply(first, wait).size)
+
+        assertFalse(g.maySendAgain(first.requestId))
+    }
+
+    @Test
+    fun generalWaitDropsLateHighlightBeforePolling() {
+        start()
+        val first = sent(see(unknown))
+        assertEquals(1, reply(first, wait).size)
+
+        assertTrue(reply(first, highlight, session = "gs_late").isEmpty())
+        assertEquals("gs_1", g.sessionId)
+    }
+
+    @Test
+    fun generalWaitDropsLateScrollBeforePolling() {
+        start()
+        val first = sent(see(unknown))
+        assertEquals(1, reply(first, wait).size)
+        val scroll = """"status":"GUIDE","source":"AI","scroll":{"dir":"NEXT","mode":"AUTO"}"""
+
+        assertTrue(reply(first, scroll).isEmpty())
+        assertTrue(g.onScrolled(first.snapshotId, ScrollResult.ListChanged("s2")).isEmpty())
+    }
+
+    @Test
     fun waitRetriesOnceAndScrollResultIsAnswered() {
         start()
         val first = sent(see(unknown))
@@ -406,6 +446,9 @@ class StoppableGuideTest {
         assertTrue(reply(first, wait).isEmpty())
         val again = sent(run(g.askWaiting(first.requestId)))
         assertEquals("WAITING" to first.snapshotId, again.stuck to again.snapshotId)
+        assertNotEquals(first.requestId, again.requestId)
+        assertTrue(g.askWaiting(first.requestId).isEmpty())
+        assertTrue(g.askWaiting(again.requestId).isEmpty())
         assertTrue(reply(first, highlight).isEmpty())
         val scroll = """"status":"GUIDE","source":"AI","scroll":{"dir":"NEXT","mode":"AUTO"}"""
         assertEquals(1, reply(again, scroll).size)
