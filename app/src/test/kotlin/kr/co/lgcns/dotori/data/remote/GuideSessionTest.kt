@@ -792,9 +792,12 @@ class GuideSessionTest {
         assertFalse(session.guideNext(frame, env))
     }
 
-    private fun open(type: GuideInput = GuideInput.TEXT) {
+    private fun open(type: GuideInput = GuideInput.TEXT, arrival: String? = null) {
         assertTrue(session.guideIntent("기차표 예매", type, setOf(PrivacyGuard.RAIL, "other.package")))
-        sent.last().reply("OPEN_APP") { putJsonObject("app") { put("package", PrivacyGuard.RAIL) } }
+        sent.last().reply("OPEN_APP") {
+            putJsonObject("app") { put("package", PrivacyGuard.RAIL) }
+            arrival?.let { railGoal(it) }
+        }
         assertTrue(results.last().first is GuideAction.OpenApp)
     }
 
@@ -1898,6 +1901,119 @@ class GuideSessionTest {
         late()
         assertEquals(3, sent.size)
         assertFalse(session.guideNext(frame, env))
+    }
+
+    @Test fun interruptDuringWaitKeepsTheSessionUntilClose() {
+        open()
+        assertTrue(session.guideNext(frame, env))
+        val old = sent.last()
+        old.waiting()
+        val latePoll = checkNotNull(tick)
+
+        session.interrupt()
+        session.interrupt()
+        assertNull(tick)
+        latePoll()
+        old.guide()
+        assertEquals(listOf("intent", "next"), sent.map { it.request.url.pathSegments.last() })
+        assertEquals(1, results.size)
+        assertFalse(session.guideNext(frame, env))
+        assertFalse(session.retryBusy())
+
+        session.guideEnd()
+        session.guideEnd()
+        val close = sent.last()
+        assertEquals(listOf("intent", "next", "end"), sent.map { it.request.url.pathSegments.last() })
+        assertEquals(old.body["sessionId"], close.body["sessionId"])
+        assertEquals(JsonPrimitive("USER_STOP"), close.body["endType"])
+        assertFalse(session.resume())
+    }
+
+    @Test fun resumeAfterInterruptSendsOneFreshScreenWithTheSameSessionAndGoal() {
+        open()
+        val goal = session.currentGoal
+        assertTrue(session.guideNext(frame, env))
+        val old = sent.last()
+        session.interrupt()
+        assertTrue(old.cancelled)
+        old.guide()
+        assertEquals(1, results.size)
+        assertEquals(goal, session.currentGoal)
+        assertTrue(session.resume())
+        assertFalse(session.resume())
+
+        val fresh = frame.copy(buttons = frame.buttons + (RailControl.DATE to listOf(10, 110, 300, 160)))
+        val collect = FirstHomeRequest({ fresh }, { env }, homeTimer, session::guideNext)
+        collect.start()
+        settleHome()
+        val resumed = sent.last()
+        assertEquals(listOf("intent", "next", "next"), sent.map { it.request.url.pathSegments.last() })
+        assertEquals(old.body["sessionId"], resumed.body["sessionId"])
+        assertNotEquals(old.body["requestId"], resumed.body["requestId"])
+        assertNotEquals(old.body["snapshotId"], resumed.body["snapshotId"])
+        assertNotEquals(old.body["screen"], resumed.body["screen"])
+        assertEquals(goal, session.currentGoal)
+        assertNull(resumed.body["goal"])
+        old.guide()
+        assertEquals(1, results.size)
+        resumed.guide()
+        assertSame(fresh, results.last().second)
+    }
+
+    @Test fun deviceProtectionCancelsWaitAndDiscardsLateResultsUntilFreshHome() {
+        open(arrival = "대전")
+        assertTrue(session.guideNext(frame, env))
+        val old = sent.last()
+        old.waiting()
+        val latePoll = checkNotNull(tick)
+
+        session.protectScreen(deviceDetected = true)
+        assertTrue(session.isProtected)
+        assertNull(tick)
+        latePoll()
+        old.guide()
+        assertProtectedRequestDidNotAdvance()
+
+        val fresh = frame.copy(buttons = frame.buttons + (RailControl.DATE to listOf(10, 110, 300, 160)))
+        assertProtectedRecovery(old, fresh)
+    }
+
+    @Test fun sensitiveStopRejectsItsOriginalWindowAndLateResponsesUntilFreshHome() {
+        open(arrival = "대전")
+        assertTrue(session.guideNext(frame, env))
+        val old = sent.last()
+        old.reply("STOP") { put("reason", "SENSITIVE_SCREEN") }
+        assertTrue(session.isProtected)
+        assertEquals("SENSITIVE_SCREEN", (results.removeAt(results.lastIndex).first as GuideAction.Stop).reason)
+        assertFalse(session.recoverProtection(frame))
+        old.guide()
+        assertProtectedRequestDidNotAdvance()
+
+        assertProtectedRecovery(old, frame.copy(window = frame.window + 1))
+    }
+
+    private fun assertProtectedRequestDidNotAdvance() {
+        assertFalse(session.guideNext(frame, env))
+        assertFalse(session.retryBusy())
+        assertEquals(listOf("intent", "next"), sent.map { it.request.url.pathSegments.last() })
+        assertEquals(1, results.size)
+    }
+
+    private fun assertProtectedRecovery(old: Sent, fresh: RailFrame) {
+        val goal = session.currentGoal
+        assertNotNull(goal)
+        assertTrue(session.recoverProtection(fresh))
+        assertFalse(session.isProtected)
+        assertTrue(session.guideNext(fresh, env))
+        val resumed = sent.last()
+        assertEquals(old.body["sessionId"], resumed.body["sessionId"])
+        assertNotEquals(old.body["requestId"], resumed.body["requestId"])
+        assertNotEquals(old.body["snapshotId"], resumed.body["snapshotId"])
+        assertEquals(goal, session.currentGoal)
+        old.guide()
+        assertEquals(1, results.size)
+        resumed.guide()
+        assertSame(fresh, results.last().second)
     }
 
     @Test fun mismatchedReplyNeverReachesRenderer() {

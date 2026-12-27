@@ -87,10 +87,29 @@ internal class ContinuousGuide(
     /** 방금 읽은 화면이 [current]인지. 모르는 화면 · 로딩 · 민감 화면이 떠 있으면 false이고, 그때 누른 것은 [current]에서 누른 것이 아니다. */
     private var onCurrent = false
 
+    /** 결제 버튼을 누른 뒤 아직 취소하지 않았는지. 카드사 화면을 거친 이번 결제와 이전 승차권을 나누는 근거다. */
+    private var payPressed = false
+
+    /** 지금 위치([current])를 떠나 등록되지 않은 화면이나 로그인 · 인증 화면을 봤는지. */
+    private var strayed = false
+
     val isGuiding: Boolean get() = session != null
+
+    /** 안내 중인 목표. 표시용 날짜 값은 뺀다. */
+    val goal: GuideGoalValues? get() = session?.let { s -> GuideGoalValues(s.feature, s.slots.filterKeys { !it.startsWith("date_") }) }
+
+    /** 방금 읽은 화면이 등록된 일반 화면이면 그 이름. 결제 · 로그인 · 로딩 · 모르는 화면이면 null이다. */
+    val normalScreen: String? get() = screen?.takeIf { map?.screen(it)?.sensitiveKind == null }
 
     /** 방금 읽은 화면의 이름. 하나로 못 정했거나 로딩 · 민감 화면이면 null이다. */
     var screen: String? = null
+        private set
+
+    /**
+     * 방금 읽은 화면이 화면 정보를 보내면 안 되는 곳(로그인 · 비밀번호 · 결제)이면 그 기다리기 명령. 로딩과 일반 화면이면 null이다.
+     * 같은 명령을 또 내지 않는 [onScreen]과 달리 화면마다 다시 정한다.
+     */
+    var sensitiveWait: GuideTurn? = null
         private set
 
     /** 전체 단계를 모르거나 안내 중이 아니면 null이다. null이면 바를 숨긴다. */
@@ -127,7 +146,10 @@ internal class ContinuousGuide(
         onCurrent = false
         returning = false
         screen = null
+        sensitiveWait = null
         homeValues = emptyMap()
+        payPressed = false
+        strayed = false
         scroll.clear()
         scrollScreen = null
         scrolledTo = null
@@ -157,6 +179,24 @@ internal class ContinuousGuide(
         if (changed.keys != setOf(SEAT)) returning = map?.let { homeOf(it, session) } != current
         last = null
         return true
+    }
+
+    /** 안내를 잠시 멈췄다(503). 목표는 남기고, 지금 화면에서 이어진다고 볼 근거를 모두 지운다. */
+    fun leave() {
+        current = null
+        screen = null
+        sensitiveWait = null
+        onCurrent = false
+        followed = false
+        tappedHome = null
+        month = null
+        last = null
+        payPressed = false
+        strayed = false
+        scroll.cancel()
+        scrollScreen = null
+        scrolledTo = null
+        forgetPick()
     }
 
     /** 같은 명령이라도 다음 화면에서 한 번 더 낸다. */
@@ -191,13 +231,16 @@ internal class ContinuousGuide(
     /** 넘기는 중에 사용자가 멈췄다. 안내는 이어지지만 이 스크롤의 결과로는 보내지 않는다. */
     fun cancelScroll() = scroll.cancel()
 
-    /** 사용자가 누른 버튼. 출발역 · 도착역 구분과 날짜를 골랐는지 볼 때만 쓴다. 다음 화면은 [onScreen]으로 받는다. */
+    /** 사용자가 누른 버튼으로 역, 날짜, 결제 진행 여부를 기록한다. 다음 화면은 [onScreen]으로 받는다. */
     fun onTap(button: UiText) {
         val session = session ?: return
         val map = map ?: return
+        // 카드사에서 취소하면 결제 화면을 다시 읽기 전에 이전 승차권을 열어도 완료로 보지 않는다.
+        if (payPressed && strayed && CANCEL_PAYMENT_BUTTON.matches(button.text)) payPressed = false
         // 열차 목록에서 날짜를 넘기면 홈에서 본 날짜는 더는 맞지 않는다. 나머지 값은 그대로 둔다.
         if (map.packageName == KorailHome.PACKAGE && DAY_MOVES.any { it in button.text }) homeValues = homeValues - HomeField.DATE
         val screen = current?.takeIf { onCurrent } ?: return
+        if (map.screen(screen)?.sensitiveKind == PAYMENT && PAY_BUTTON.matches(button.text)) payPressed = true
         val edges = map.usableEdges(screen, session.feature)
         if (map.packageName == KorailHome.PACKAGE && screen == homeOf(map, session)) {
             tappedHome = KorailHome.fieldEdges(edges).entries.singleOrNull { (field, edge) ->
@@ -231,6 +274,7 @@ internal class ContinuousGuide(
         if (!isGuiding) return null
         screen = null
         val turn = decide(snapshotId, elements, login)
+        sensitiveWait = turn.takeIf { it.isSensitive }
         // 넘기는 사이 다른 화면 · 로그인 · 결제로 갔다. 앞 화면의 스크롤 결과는 쓰지 않는다.
         if (scroll.isWaiting && (current != scrollScreen || turn is GuideTurn.Wait || turn == GuideTurn.WaitLogin)) scroll.cancel()
         // 말이나 첫 단계 표시만 다른 것은 같은 명령이다. 화면을 떠났다 오면 사이에 다른 명령이 있어 다시 낸다.
@@ -255,6 +299,9 @@ internal class ContinuousGuide(
         return turn
     }
 
+    private val GuideTurn.isSensitive: Boolean
+        get() = this == GuideTurn.WaitLogin || this is GuideTurn.Wait && (!step.sendScreen || step.reason == ConnectomeStep.WaitReason.SENSITIVE)
+
     private fun decide(snapshotId: String, elements: List<UiText>, login: LoginFacts): GuideTurn {
         val feature = requireNotNull(session).feature
         onCurrent = false
@@ -264,10 +311,14 @@ internal class ContinuousGuide(
                 val found = ScreenMatcher.identify(m, elements) as? ScreenMatch.Found
                 if (found != null && m.screen(found.key)?.sensitiveKind != null) enter(m, found.key, elements)
             }
-            if (!onCurrent) forgetPick()
+            if (!onCurrent) {
+                strayed = true
+                forgetPick()
+            }
             return GuideTurn.Wait(ConnectomeStep.Wait(null, null, null, false, ConnectomeStep.WaitReason.SENSITIVE))
         }
         if (LoginGate.mustWait(login)) {
+            strayed = true
             forgetPick()
             return GuideTurn.WaitLogin
         }
@@ -282,6 +333,7 @@ internal class ContinuousGuide(
             ScreenMatch.None -> {
                 // 결제 중 카드사 화면일 수 있어 지금 위치는 남기고, 고른 상태만 지운다.
                 forgetPick()
+                strayed = true
                 return GuideTurn.AskServer(snapshotId, ConnectomeStep.Reason.UNREGISTERED)
             }
         }
@@ -348,10 +400,19 @@ internal class ContinuousGuide(
         val home = homeOf(map, next)
         if (screen != current) {
             if (screen == home) tappedHome = null
-            followed = current?.let { from -> map.usableEdges(from, next.feature).any { it.to == screen } } == true
+            followed = current?.let { from ->
+                // 결제 화면 뒤에 모르는 화면을 거쳤으면 결제 버튼을 누른 때만 이어 온 것이다. 아니면 이전 승차권일 수 있다.
+                val paying = map.screen(from)?.sensitiveKind != PAYMENT || !strayed || payPressed
+                paying && map.usableEdges(from, next.feature).any { it.to == screen }
+            } == true
             next = next.copy(seen = next.seen + screen, pickDone = false, homeReread = false)
             current = screen
+            payPressed = false
+        } else if (strayed) {
+            // 결제를 그만두고 결제 화면으로 돌아왔다. 다시 눌러야 결제한 것이다.
+            payPressed = false
         }
+        strayed = false
         if (map.packageName == KorailHome.PACKAGE && screen == home) {
             val read = KorailHome.read(KorailHome.fieldEdges(map.usableEdges(screen, next.feature)), elements)
             homeValues = read.entries.mapNotNull { (field, value) -> value?.let { field to it } }.toMap()
@@ -412,6 +473,11 @@ internal class ContinuousGuide(
 
     private companion object {
         const val SEAT = "seat"
+        const val PAYMENT = "PAYMENT"
+
+        /** 버튼 글자 전체가 「59,800원 결제」 · 「결제하기」 · 「결제」일 때만이다. 「59,800원 결제 취소」 · 「결제 내역」 · 「결제 동의」는 아니다. 끝의 「, 버튼」은 접근성 글자라 뺀다. */
+        val PAY_BUTTON = Regex("""\s*([0-9][0-9,]*\s*원\s*)?결제(하기)?(,?\s*버튼)?\s*""")
+        val CANCEL_PAYMENT_BUTTON = Regex("""\s*(결제\s*)?취소(,?\s*버튼)?\s*""")
         val DAY_MOVES = listOf("이전날", "다음날")
         const val HOME_VALUE = "{${ConnectomeDecider.HOME_PREFIX}"
         const val CHANGE_CLAUSE = "바꾸시려면 그 칸을 누르고, "

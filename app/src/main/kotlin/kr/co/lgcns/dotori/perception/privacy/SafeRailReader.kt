@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import kr.co.lgcns.dotori.guide.menu.Protected
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.bounds.ScrollArea
@@ -37,19 +38,62 @@ internal class SafeRailReader(
     var localGuide = false
 
     private fun sensitive(node: AccessibilityNodeInfo) = PrivacyGuard.sensitive(
-        node.isEditable, node.isPassword, Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive
+        node.isEditable, node.isPassword, markedSensitive(node)
     )
 
-    private fun activeRoot(): AccessibilityNodeInfo? {
+    private fun markedSensitive(node: AccessibilityNodeInfo) =
+        Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive
+
+    private fun activeRailRoot(): AccessibilityNodeInfo? {
         val locked = service.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val interactive = service.getSystemService(PowerManager::class.java).isInteractive
         if (!connected() || locked || !interactive) return null
         val node = service.rootInActiveWindow ?: return null
-        if (node.packageName?.toString() != PrivacyGuard.RAIL) return null
         val window = node.window ?: return null
-        val blocked = window.type != AccessibilityWindowInfo.TYPE_APPLICATION ||
-            !window.isActive || sensitive(node) || window.title?.let { protectedLabel(it.toString()) } == true
-        return node.takeIf { PrivacyGuard.allows(node.packageName, connected(), locked, interactive, blocked) }
+        val blocked = window.type != AccessibilityWindowInfo.TYPE_APPLICATION || !window.isActive
+        return node.takeIf { PrivacyGuard.allows(it.packageName, connected(), locked, interactive, blocked) }
+    }
+
+    private fun activeRoot(): AccessibilityNodeInfo? = activeRailRoot()?.takeUnless {
+        sensitive(it) || it.window?.title?.let { title -> protectedLabel(title.toString()) } == true
+    }
+
+    /** Checks only local protection evidence. Never reads input values or descendants of an editable node. */
+    fun protectionKind(): Protected? = try {
+        detectProtection()
+    } catch (_: SecurityException) {
+        null
+    }
+
+    private fun detectProtection(): Protected? {
+        val root = activeRailRoot() ?: return null
+        fun kind(label: String): Protected {
+            val compact = label.filterNot(Char::isWhitespace)
+            return if (listOf("결제", "카드번호", "계좌번호", "송금").any { it in compact })
+                Protected.PAYMENT else Protected.LOGIN
+        }
+        root.window?.title?.toString()?.takeIf(::protectedLabel)?.let { return kind(it) }
+        val evidence = ScreenEvidence()
+        var remaining = 600
+        fun visit(node: AccessibilityNodeInfo, clickableAncestor: Boolean, depth: Int): Protected? {
+            if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return null
+            if (node.isVisibleToUser && (node.isPassword || markedSensitive(node))) return Protected.LOGIN
+            if (node.isEditable) return null
+            val button = clickableAncestor || node.isClickable
+            if (node.isVisibleToUser) {
+                for (value in listOfNotNull(node.text, node.contentDescription)) {
+                    val label = value.toString()
+                    if (protectedLabel(label)) return kind(label)
+                    if (evidence.blocked(label, button)) return Protected.PAYMENT
+                }
+            }
+            for (index in 0 until node.childCount) {
+                val child = node.getChild(index) ?: continue
+                visit(child, button, depth + 1)?.let { return it }
+            }
+            return null
+        }
+        return visit(root, false, 0)
     }
 
     fun currentWindow(): Int? = try { activeRoot()?.windowId } catch (_: SecurityException) { null }
