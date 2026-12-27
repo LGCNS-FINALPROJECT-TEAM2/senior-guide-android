@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">도토리</string>
     <string name="home_intro">스마트폰 사용을\n한 단계씩 도와드려요.</string>
     <string name="debug_version">개발용 빌드 %1$s</string>
@@ -167,4 +167,69 @@
     <string name="design_leave_doing">지우고 있어요</string>
     <string name="design_act_failed">처리하지 못했어요. 다시 눌러 주세요</string>
     <string name="design_wait_please">잠시만 기다려 주세요</string>
+    <!-- 디자인 12/28, 가입 입력과 약관(103 ~ 106) -->
+    <string name="design_phone_title">휴대폰 번호를 써 주세요</string>
+    <string name="design_phone">휴대폰 번호</string>
+    <string name="design_phone_hint" tools:ignore="TypographyDashes">010-1234-5678</string>
+    <string name="design_phone_send">인증번호 받기</string>
+    <string name="design_phone_invalid">번호를 다시 확인해 주세요</string>
+    <string name="design_phone_send_failed">문자를 보내지 못했어요. 다시 눌러 주세요</string>
+    <string name="design_phone_daily_limit">오늘은 문자를 더 보낼 수 없어요</string>
+    <string name="design_try_later">10분 뒤에 다시 해 주세요</string>
+    <string name="design_other_way">다른 방법으로</string>
+    <string name="design_code_title">문자로 받은 번호 6자리를 써 주세요</string>
+    <string name="design_code">인증번호 6자리</string>
+    <string name="design_code_written">%1$d자리 씀</string>
+    <string name="design_code_wrong">번호가 달라요. 다시 확인해 주세요</string>
+    <string name="design_code_expired">시간이 지났어요. 번호를 다시 받아 주세요</string>
+    <string name="design_code_offline">지금 연결이 안 돼요</string>
+    <string name="design_code_checking">확인하고 있어요</string>
+    <string name="design_code_left">%1$s 남음</string>
+    <string name="design_code_resend">다시 보내기</string>
+    <string name="design_code_resend_in">다시 보내기 %1$d초</string>
+    <string name="design_retry">다시 해 보기</string>
+    <string name="design_agree_title">약관에 동의해 주세요</string>
+    <string name="design_agree_all">모두 동의하기</string>
+    <string name="design_agree_required">필수</string>
+    <string name="design_agree_optional">선택</string>
+    <string name="design_agree_terms">이용약관</string>
+    <string name="design_agree_privacy">개인정보 수집\u00A0· 이용</string>
+    <string name="design_agree_age">만 14세 이상이에요</string>
+    <string name="design_agree_open">%1$s 내용 보기</string>
+    <string name="design_agree_missing">이 항목에 동의해야 쓸 수 있어요</string>
+    <string name="design_agree_note">선택 항목은 동의하지 않아도 쓸 수 있어요</string>
+    <string name="design_agree_next">동의하고 계속하기</string>
+    <string name="design_agree_failed">저장하지 못했어요. 다시 눌러 주세요</string>
+    <string name="design_agree">동의하기</string>
+    <string name="design_permission_step" tools:ignore="TypographyFractions">1 / 2</string>
+    <string name="design_permission_step_spoken">2단계 중 1단계</string>
+    <string name="design_permission_title">화면을 볼 수 있게 켜 주세요</string>
+    <string name="design_permission_off_title">아직 꺼져 있어요</string>
+    <string name="design_permission_off_body">켜야 누를 곳을 표시할 수 있어요</string>
+    <string name="design_permission_calm">누를 곳을 찾을 때만 써요. 비밀번호와 카드 번호는 보내지 않아요</string>
+    <string name="design_permission_open">설정 열기</string>
+    <string name="design_permission_open_failed">폰의 설정에서 접근성을 찾아 주세요</string>
+    <string name="design_step_first">1. 설정이 열리면\n%1$s</string>
+    <string name="design_step_next">%1$d. %2$s</string>
+    <string name="design_step_more">오른쪽 위 점 세 개를 누르세요</string>
+    <string name="design_step_restricted">제한된 설정 허용을 누르세요</string>
+    <string name="design_step_installed">설치된 앱을 누르세요</string>
+    <string name="design_step_dotori">도토리를 누르세요</string>
+    <string name="design_step_allow">스위치를 켜고 허용을 누르세요</string>
+    <!-- 순서 그림 속의 글. 안드로이드 설정 화면의 것이고 누르는 것이 아니다 -->
+    <string name="design_picture_app_info">애플리케이션 정보</string>
+    <string name="design_picture_notification">알림</string>
+    <string name="design_picture_notification_value">허용됨</string>
+    <string name="design_picture_microphone">마이크</string>
+    <string name="design_picture_restricted">제한된 설정 허용</string>
+    <string name="design_picture_accessibility">접근성</string>
+    <string name="design_picture_hearing">청각 보조</string>
+    <string name="design_picture_input">입력 및 동작</string>
+    <string name="design_picture_installed">설치된 앱</string>
+    <string name="design_picture_unused">사용 안 함</string>
+    <string name="design_picture_used">사용 중</string>
+    <string name="design_picture_shortcut">도토리 바로가기</string>
+    <string name="design_picture_ask">도토리에서 기기를 완전히 제어하도록 허용하시겠습니까?</string>
+    <string name="design_picture_allow">허용</string>
+    <string name="design_picture_deny">거부</string>
 </resources>

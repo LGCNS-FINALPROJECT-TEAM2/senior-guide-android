@@ -271,7 +271,7 @@ private fun CardContent(
 
 /** 카드 안 오른쪽 위의 닫기. */
 @Composable
-internal fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val colors = LocalDotoriColors.current
     val name = stringResource(R.string.start_close)
     PressSurface(
@@ -280,6 +280,7 @@ internal fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         pressedColor = Color.Transparent,
         contentColor = colors.sub,
         modifier = modifier.padding(DotoriTokens.CLOSE_INSET_DP.dp).size(DotoriTokens.MIN_TOUCH_TARGET_DP.dp).semantics { contentDescription = name },
+        enabled = enabled,
         shape = CircleShape,
     ) {
         Box(contentAlignment = Alignment.Center) {

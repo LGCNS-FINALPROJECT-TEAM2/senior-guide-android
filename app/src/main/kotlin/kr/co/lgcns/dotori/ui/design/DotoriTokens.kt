@@ -529,4 +529,80 @@ object DotoriTokens {
     // 안 된 까닭 한 줄
     const val ERROR_ICON_DP = 22f
     const val ERROR_GAP_DP = 8f
+
+    // 입력 화면(104 · 105). 위에서부터 제목, 까닭(번호나 안 된 까닭), 입력란이고 버튼은 키보드 바로 위에 붙는다
+    const val FORM_NOTE_TOP_DP = 4f
+    const val FORM_ERROR_TOP_DP = 10f
+    /** 입력란 위의 간격. 글자를 키워 자리가 모자라면 [FORM_FIELD_TOP_TIGHT_DP]까지 줄인다. */
+    const val FORM_FIELD_TOP_DP = 20f
+    const val FORM_FIELD_TOP_TIGHT_DP = 6f
+    // 작은 폰에서 글자까지 이만큼 키우면 버튼의 위아래도 줄이고 남은 시간을 뺀다. 키보드 위에 까닭과 입력란이 함께 보이게
+    const val FORM_TIGHT_SCALE = 1.5f
+    const val FORM_TIGHT_HEIGHT_DP = 700f
+    const val DOCK_GAP_TIGHT_DP = 4f
+    const val DOCK_BOTTOM_TIGHT_DP = 8f
+    /** 남은 시간이 있는 줄은 글이 작아 위를 덜 비운다. */
+    const val TIME_ROW_TOP_DP = 4f
+    /** 입력란의 글이 커지는 한도. 화면 폭에 곱한다. 폰 글자를 200%로 키워도 휴대폰 번호 13글자가 한 줄에 다 보이게. */
+    const val INPUT_MAX_TEXT_RATIO = 0.074f
+    const val INPUT_MAX_HINT_RATIO = 0.062f
+    const val INPUT_OFF_EDGE_DP = 1f
+    /** 비어 있을 때 커서와 예시 글 사이. */
+    const val INPUT_HINT_START_DP = 4f
+    /** 칸 오른쪽 끝의 지우기. 누르는 자리는 [MIN_TOUCH_TARGET_DP]다. */
+    const val INPUT_CLEAR_INSET_DP = 2f
+    const val INPUT_CLEAR_DP = 30f
+    const val INPUT_CLEAR_ICON_DP = 18f
+    /** 인증번호 칸의 커서. 실제 입력란은 보이지 않아 따로 그린다. */
+    const val CARET_WIDTH_DP = 2f
+    const val CARET_HEIGHT_EM = 1.15f
+    const val CARET_BLINK_MS = 550L
+    const val TIME_GAP_DP = 10f
+
+    // 약관 동의 시트(103)와 약관 전문(103.4 · 110.17)
+    const val AGREE_TOP_DP = 14f
+    const val AGREE_PADDING_X_DP = 14f
+    const val AGREE_PADDING_Y_DP = 6f
+    const val AGREE_ROW_PADDING_Y_DP = 4f
+    const val AGREE_GAP_DP = 12f
+    const val CHECKBOX_ICON_DP = 17f
+    /** 내용 보기 화살표가 시트 안쪽 여백으로 나가는 폭. */
+    const val AGREE_ARROW_OUT_DP = 12f
+    const val AGREE_MISSING_EDGE_DP = 2f
+    const val AGREE_MISSING_GAP_DP = 6f
+    const val AGREE_ERROR_BOTTOM_DP = 10f
+    const val AGREE_NOTE_TOP_DP = 16f
+    const val AGREE_NOTE_BOTTOM_DP = 8f
+    const val TERMS_FADE_DP = 30f
+    const val TERMS_SUMMARY_PADDING_DP = 16f
+    const val TERMS_SUMMARY_GAP_DP = 8f
+    const val TERMS_SUMMARY_BOTTOM_DP = 26f
+    const val TERMS_SUMMARY_DOT_DP = 4f
+    const val TERMS_SUMMARY_INDENT_DP = 14f
+    const val TERMS_TITLE_TOP_DP = 30f
+    const val TERMS_TITLE_BOTTOM_DP = 8f
+    const val TERMS_LINE_GAP_DP = 6f
+    const val TERMS_PARAGRAPH_GAP_DP = 10f
+    const val TERMS_INDENT_DP = 20f
+    const val TERMS_DOT_DP = 6f
+    const val TERMS_LINE_EM = 1.62f
+
+    // 접근성 안내(106)와 순서 그림. 그림은 폰의 설정 화면이라 색도 폰의 것이고, 도토리의 글자 크기를 따르지 않는다
+    const val PERMISSION_TITLE_TOP_DP = 14f
+    const val PERMISSION_SIDE_DP = 24f
+    const val PICTURE_TOP_DP = 20f
+    const val PICTURE_WIDTH_DP = 302f
+    const val PICTURE_HEIGHT_DP = 271f
+    const val PICTURE_MIN_HEIGHT_DP = 200f
+    const val PICTURE_FRAME_DP = 5f
+    const val PICTURE_FRAME_ARGB = 0xFF4A433D
+    const val PICTURE_FRAME_DARK_ARGB = 0xFF5A524B
+    const val PICTURE_CORNER_DP = 34f
+    const val PICTURE_FADE_DP = 26f
+    const val PICTURE_CAPTION_TOP_DP = 18f
+    const val PERMISSION_CALM_TOP_DP = 14f
+    /** 버튼 바로 위 글과 버튼 사이는 이것과 [DOCK_GAP_DP]를 더한 20이다. */
+    const val PERMISSION_CALM_BOTTOM_DP = 8f
+    /** 다음 장으로 넘어가기까지. 끝나면 처음부터 되풀이한다. */
+    const val PICTURE_STEP_MS = 4500L
 }
