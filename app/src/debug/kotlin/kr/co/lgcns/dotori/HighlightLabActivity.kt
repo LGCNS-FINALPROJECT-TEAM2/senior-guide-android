@@ -57,6 +57,7 @@ class HighlightLabActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(24, 12, 24, 12)
             setBackgroundColor(Color.rgb(0xF2, 0xEE, 0xE3))
+            setTextColor(Color.rgb(0x21, 0x1C, 0x18)) // 바탕이 늘 밝아서 어두운 화면의 흰 글이면 보이지 않는다
         }
         root.addView(log, LinearLayout.LayoutParams(MATCH, WRAP))
         root.addView(row(

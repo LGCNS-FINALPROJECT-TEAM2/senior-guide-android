@@ -19,13 +19,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.menu.GuideCard
 import kr.co.lgcns.dotori.guide.menu.GuideChoice
@@ -37,6 +33,7 @@ import kr.co.lgcns.dotori.ui.component.SingleFire
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.start.startCardMaxHeight
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
+import kr.co.lgcns.dotori.ui.theme.DotoriType
 
 /** [GuideLine]의 글. 소리로 읽을 때도 같은 글을 쓴다(소리로 나온 말은 글자로도 보인다). */
 @Composable
@@ -149,7 +146,7 @@ private val shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp)
 private fun Label(text: String) {
     Text(
         text,
-        style = TextStyle(fontSize = DotoriTokens.LABEL_LARGE_SP.sp, fontWeight = FontWeight.Bold, lineBreak = LineBreak.Heading),
+        style = DotoriType.labelStrong,
         textAlign = TextAlign.Center,
     )
 }
@@ -168,12 +165,7 @@ fun GuideNotice(line: GuideLine, modifier: Modifier = Modifier) {
             text = guideLineText(line),
             modifier = Modifier.padding(DotoriTokens.CARD_PADDING_DP.dp).semantics { liveRegion = LiveRegionMode.Polite },
             color = MaterialTheme.colorScheme.onSurface,
-            // 어절 단위 줄바꿈(Android 13 이상). 「기 / 다리고」처럼 단어 가운데에서 끊지 않게.
-            style = TextStyle(
-                fontSize = DotoriTokens.BODY_SP.sp,
-                lineHeight = DotoriTokens.BODY_LINE_SP.sp,
-                lineBreak = LineBreak.Heading,
-            ),
+            style = DotoriType.body,
         )
     }
 }

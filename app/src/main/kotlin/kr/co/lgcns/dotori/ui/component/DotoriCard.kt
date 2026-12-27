@@ -33,10 +33,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Constraints
@@ -45,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
+import kr.co.lgcns.dotori.ui.theme.DotoriType
+import kotlin.math.roundToInt
 
 /** 카드에서 사용자가 고른 버튼. 주요는 오른쪽(세로로 놓이면 위), 보조는 왼쪽(세로면 아래)이다. */
 enum class Choice { Primary, Secondary }
@@ -86,12 +85,7 @@ fun DotoriCard(
                         text = title,
                         modifier = Modifier.weight(1f).semantics { heading() },
                         color = MaterialTheme.colorScheme.onSurface,
-                        style = TextStyle(
-                            fontSize = DotoriTokens.TITLE_SP.sp,
-                            lineHeight = DotoriTokens.TITLE_LINE_SP.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineBreak = LineBreak.Heading,
-                        ),
+                        style = DotoriType.title,
                     )
                 }
                 if (body != null) {
@@ -100,10 +94,7 @@ fun DotoriCard(
                         // 상한이 있을 때만 스크롤한다(상한이 없으면 높이 제한이 없어 스크롤할 일이 없다).
                         modifier = if (maxHeight != null) Modifier.verticalScroll(rememberScrollState()) else Modifier,
                         color = MaterialTheme.colorScheme.onSurface,
-                        style = TextStyle(
-                            fontSize = DotoriTokens.BODY_SP.sp,
-                            lineHeight = DotoriTokens.BODY_LINE_SP.sp,
-                        ),
+                        style = DotoriType.body,
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(DotoriTokens.STACKED_BUTTON_GAP_DP.dp)) { actions() }
@@ -121,7 +112,7 @@ fun DotoriCard(
                 } else {
                     // 상한 안에서 남는 높이를 줄 단위로 내림하되 최소 한 줄은 보인다. 그래서 글자 중간에서 잘리지 않고,
                     // 버튼이 커서 본문 자리가 없을 때는 상한을 넘어 한 줄만큼 커진다(12/22 미리보기: 206 100%에서 본문이 사라짐).
-                    val line = DotoriTokens.BODY_LINE_SP.sp.roundToPx().coerceAtLeast(1)
+                    val line = (DotoriTokens.BODY_SP.sp.toPx() * DotoriTokens.BODY_LINE_EM).roundToInt().coerceAtLeast(1)
                     val room = maxHeight.roundToPx() - padding.roundToPx() * 2 - header.height - buttons.height - gaps
                     part.measure(free.copy(maxHeight = (room / line).coerceAtLeast(1) * line))
                 }
@@ -166,7 +157,7 @@ fun ChoiceButtons(
     val gate = remember(resetKey) { SingleFire() }
     val minHeight = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp
     val shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp)
-    val label = TextStyle(fontSize = DotoriTokens.LABEL_LARGE_SP.sp, fontWeight = FontWeight.Bold)
+    val label = DotoriType.labelStrong
     val choose = { choice: Choice -> if (gate.tryFire()) onChoice(choice) }
     val measurer = rememberTextMeasurer()
     val padding = ButtonDefaults.ContentPadding
@@ -257,12 +248,7 @@ private fun DisabledReason(text: String) {
         text = text,
         modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = TextStyle(
-            fontSize = DotoriTokens.BODY_SP.sp,
-            lineHeight = DotoriTokens.BODY_LINE_SP.sp,
-            // 어절 단위로 줄을 바꾼다(Android 13 이상). 「눌 / 러 주세요」처럼 단어 가운데에서 끊지 않게(12/24 미리보기 200%).
-            lineBreak = LineBreak.Heading,
-        ),
+        style = DotoriType.body,
     )
 }
 
@@ -285,7 +271,7 @@ fun SingleButton(
     ) {
         Text(
             label,
-            style = TextStyle(fontSize = DotoriTokens.LABEL_LARGE_SP.sp, fontWeight = FontWeight.Bold),
+            style = DotoriType.labelStrong,
             textAlign = TextAlign.Center,
         )
     }

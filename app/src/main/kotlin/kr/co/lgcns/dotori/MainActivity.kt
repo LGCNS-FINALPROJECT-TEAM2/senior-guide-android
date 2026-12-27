@@ -2,6 +2,7 @@ package kr.co.lgcns.dotori
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -16,8 +17,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val lightBar = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-        enableEdgeToEdge(statusBarStyle = lightBar, navigationBarStyle = lightBar)
+        // 시계와 배터리의 색을 도토리의 바탕에 맞춘다. auto는 내비게이션 바에 옅은 막을 깔아서 쓰지 않는다.
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val bar = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
         val app = application as DotoriApplication
         if (savedInstanceState == null) takeEntry(intent)
         setContent { DotoriApp(app, toriEntry.intValue) }

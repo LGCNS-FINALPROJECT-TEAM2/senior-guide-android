@@ -1,6 +1,7 @@
 <resources>
+    <!-- 바탕색은 DotoriTokens의 BACKGROUND_ARGB와 같아야 한다(DotoriTokensTest). 어두운 화면은 values-night에 있다. -->
     <style name="Theme.Dotori" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FFFAF0</item>
+        <item name="android:windowBackground">#FFFFFF</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>

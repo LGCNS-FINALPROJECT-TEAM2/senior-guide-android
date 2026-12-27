@@ -16,12 +16,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.start.CardHeightCap
@@ -33,6 +30,7 @@ import kr.co.lgcns.dotori.ui.component.DotoriCard
 import kr.co.lgcns.dotori.ui.component.SingleButton
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
+import kr.co.lgcns.dotori.ui.theme.DotoriType
 
 /** 지금 화면과 폰 글자 크기에 맞는 카드 높이 상한(공통 규칙 14: 기본 1/3, 200%에서 1/2). */
 @Composable
@@ -142,11 +140,7 @@ internal fun OpeningNotice(appName: String, modifier: Modifier = Modifier) {
     )
 }
 
-private val noticeStyle = TextStyle(
-    fontSize = DotoriTokens.BODY_SP.sp,
-    lineHeight = DotoriTokens.BODY_LINE_SP.sp,
-    lineBreak = LineBreak.Paragraph,
-)
+private val noticeStyle = DotoriType.body
 
 /** 화면 명세 공통 규칙: 앱 열기 카드의 앱 아이콘 56dp. */
 private const val APP_ICON_DP = 56f

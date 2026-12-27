@@ -29,13 +29,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.input.AnswerPrompt
 import kr.co.lgcns.dotori.guide.input.AnswerView
@@ -44,12 +41,13 @@ import kr.co.lgcns.dotori.guide.input.TextReason
 import kr.co.lgcns.dotori.ui.component.SingleFire
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
+import kr.co.lgcns.dotori.ui.theme.DotoriType
 
 /** 202 말하기 화면의 상태(화면 명세 202: 기본 · 말하는 중 · 생각 중 · 못 알아들음). */
 internal enum class VoiceState { READY, SPEAKING, THINKING, RETRY }
 
-private val bodyStyle = TextStyle(fontSize = DotoriTokens.BODY_SP.sp, lineHeight = DotoriTokens.BODY_LINE_SP.sp)
-private val buttonStyle = TextStyle(fontSize = DotoriTokens.LABEL_LARGE_SP.sp, fontWeight = FontWeight.Bold)
+private val bodyStyle = DotoriType.body
+private val buttonStyle = DotoriType.labelStrong
 
 /**
  * 202 말하기. 「듣고 있어요」와 상태 한 줄, 「글자로 쓰기」 · 「그만하기」.
@@ -171,7 +169,7 @@ internal fun AnswerCandidates(
         Text(
             text = if (view == AnswerView.END) stringResource(R.string.answer_limit_end) else prompt.question,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            style = TextStyle(fontSize = DotoriTokens.TITLE_SP.sp, lineHeight = DotoriTokens.TITLE_LINE_SP.sp, fontWeight = FontWeight.Bold),
+            style = DotoriType.title,
         )
         if (view != AnswerView.END) {
             prompt.options.forEach { option ->
