@@ -499,6 +499,31 @@ class GuideSessionTest {
         assertFalse(StationGuard(false).acceptLabel("결제할 티켓", true))
     }
 
+    @Test fun bookingPaymentTieClearsOldCardAndSendsOnlyOneMaskedInquiry() {
+        toRealCard()
+        val oldChoice = requireNotNull(display.choose)
+        val notice = requireNotNull(paymentNotice())
+        var beforeRequest = 0
+        fun inspect() = coordinator.inspectPaymentNotice(session, notice, { paymentNotice() }, { beforeRequest++ }) { fail() }
+
+        assertTrue(inspect())
+        assertNull(display.card)
+        assertTrue(inspect())
+        oldChoice(true)
+        assertEquals(1, beforeRequest)
+        assertEquals(4, sent.size)
+        val inquiry = sent.last()
+        val element = inquiry.body.getValue("screen").jsonObject.getValue("elements").jsonArray.single().jsonObject
+        assertEquals("닫기", element.getValue("text").jsonPrimitive.content)
+        assertFalse(listOf("987654", "결제할", "image", "confirmation", "input").any { it in inquiry.body.toString() })
+        inquiry.reply("GUIDE") {
+            put("source", "MAP")
+            put("tapPolicy", "GUIDE")
+            putJsonObject("target") { put("idx", 0) }
+        }
+        assertTrue(display.shown.isEmpty())
+    }
+
     @Test fun protectedInputNeverEvaluatesText() {
         var reads = 0
         for (blocked in listOf(PrivacyGuard.sensitive(true, false, false),

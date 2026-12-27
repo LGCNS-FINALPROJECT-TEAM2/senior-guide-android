@@ -339,15 +339,29 @@ internal class DebugGuideConfig : DotoriApplication() {
         val owner = session ?: return false
         val reader = railReader ?: return owner.isProtected
         if (!cards.isConfirmed && !owner.isProtected) return false
-        val kind = reader.protectionKind()
-        if (kind != null) {
+        val coordinator = booking
+        val map = coordinator?.map?.takeIf { !owner.isProtected && menu?.canGuide == true }
+        val check = reader.protectionCheck(map)
+        if (check != null) {
+            val notice = check.notice
+            if (coordinator != null && map != null && notice != null) {
+                handler.removeCallbacks(refreshBooking)
+                if (coordinator.inspectPaymentNotice(owner, notice, { reader.readPaymentNotice(map) }, {
+                        display?.hide()
+                        speech.cancelScreen()
+                    }) { action ->
+                        if (action is GuideAction.Ask || action is GuideAction.PickByUser) {
+                            renderer()?.presenter?.showBubble("payment-notice", "화면을 직접 확인해 주세요.",
+                                listOf(notice.bounds.area()))
+                        }
+                    }) return true
+            }
             val wasProtected = owner.isProtected
             owner.protectScreen(deviceDetected = true)
-            if (!wasProtected && owner.isProtected) showProtection(kind)
+            if (!wasProtected && owner.isProtected) showProtection(check.kind)
             return owner.isProtected
         }
         if (!owner.isProtected) return false
-        val coordinator = booking
         val slots = owner.bookingSlots
         if (coordinator != null && slots != null && coordinator.recoverProtection(owner, slots)) {
             menu?.protectedLeft()

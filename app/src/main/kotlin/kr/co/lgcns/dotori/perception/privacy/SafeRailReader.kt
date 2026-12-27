@@ -3,6 +3,7 @@ package kr.co.lgcns.dotori.perception.privacy
 import android.accessibilityservice.AccessibilityService
 import kr.co.lgcns.dotori.data.remote.BookingLabels
 import kr.co.lgcns.dotori.data.remote.BookingObservation
+import kr.co.lgcns.dotori.data.route.Connectome
 import android.app.KeyguardManager
 import android.graphics.Rect
 import android.os.Build
@@ -29,6 +30,8 @@ internal fun coversRailWindow(
     return !ownButton
 }
 
+internal data class RailProtectionCheck(val kind: Protected, val notice: PaymentNotice? = null)
+
 /** Visible labels are used only for local guidance. No tree escapes this reader. Only called for an explicit guide operation. */
 internal class SafeRailReader(
     private val service: AccessibilityService,
@@ -54,41 +57,57 @@ internal class SafeRailReader(
         return node.takeIf { PrivacyGuard.allows(it.packageName, connected(), locked, interactive, blocked) }
     }
 
-    private fun activeRoot(): AccessibilityNodeInfo? = activeRailRoot()?.takeUnless {
-        sensitive(it) || it.window?.title?.let { title -> protectedLabel(title.toString()) } == true
+    private fun activeRoot(paymentNotice: Boolean = false): AccessibilityNodeInfo? = activeRailRoot()?.takeUnless {
+        sensitive(it) || it.window?.title?.toString()?.let { title ->
+            protectedLabel(title) && !(paymentNotice && title.trim() == PrivacyGuard.TICKET)
+        } == true
     }
 
     /** Checks only local protection evidence. Never reads input values or descendants of an editable node. */
-    fun protectionKind(): Protected? = try {
-        detectProtection()
+    fun protectionKind(): Protected? = protectionCheck()?.kind
+
+    fun protectionCheck(map: Connectome? = null): RailProtectionCheck? = try {
+        detectProtection(map)
     } catch (_: SecurityException) {
         null
     }
 
-    private fun detectProtection(): Protected? {
+    private fun detectProtection(map: Connectome?): RailProtectionCheck? {
         val root = activeRailRoot() ?: return null
         fun kind(label: String): Protected {
             val compact = label.filterNot(Char::isWhitespace)
             return if (listOf("결제", "카드번호", "계좌번호", "송금").any { it in compact })
                 Protected.PAYMENT else Protected.LOGIN
         }
-        root.window?.title?.toString()?.takeIf(::protectedLabel)?.let { return kind(it) }
         val evidence = ScreenEvidence()
         val form = kr.co.lgcns.dotori.data.route.ScreenEvidence()
         var visibleInput = false
+        var inputWithValue = false
+        var ticketSeen = false
+        fun protectedKind(label: String): Protected? {
+            if (map != null && label.trim() == PrivacyGuard.TICKET) {
+                ticketSeen = true
+                return null
+            }
+            return kind(label).takeIf { protectedLabel(label) }
+        }
+        root.window?.title?.toString()?.let(::protectedKind)?.let { return RailProtectionCheck(it) }
         var remaining = 600
         fun visit(node: AccessibilityNodeInfo, clickableAncestor: Boolean, depth: Int): Protected? {
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return null
             if (node.isVisibleToUser && (node.isPassword || markedSensitive(node))) return Protected.LOGIN
             if (node.isEditable) {
-                if (node.isVisibleToUser && !node.isShowingHintText) visibleInput = true
+                if (node.isVisibleToUser) {
+                    visibleInput = true
+                    if (!node.isShowingHintText) inputWithValue = true
+                }
                 return null
             }
             val button = clickableAncestor || node.isClickable
             if (node.isVisibleToUser) {
                 for (value in listOfNotNull(node.text, node.contentDescription)) {
                     val label = value.toString()
-                    if (protectedLabel(label)) return kind(label)
+                    protectedKind(label)?.let { return it }
                     if (evidence.blocked(label, button)) return Protected.PAYMENT
                     form.observe(label, button)
                 }
@@ -99,7 +118,12 @@ internal class SafeRailReader(
             }
             return null
         }
-        return visit(root, false, 0) ?: Protected.LOGIN.takeIf { visibleInput && form.classify(hasInput = true).blocked }
+        visit(root, false, 0)?.let { return RailProtectionCheck(it) }
+        if (ticketSeen) {
+            val notice = if (!visibleInput && map != null) readPaymentNotice(map) else null
+            return RailProtectionCheck(Protected.PAYMENT, notice)
+        }
+        return RailProtectionCheck(Protected.LOGIN).takeIf { inputWithValue && form.classify(hasInput = true).blocked }
     }
 
     fun currentWindow(): Int? = try { activeRoot()?.windowId } catch (_: SecurityException) { null }
@@ -124,7 +148,7 @@ internal class SafeRailReader(
         return labels.finish(screen.window, screen.viewport, screen.covers)
     }
 
-    fun readPaymentNotice(map: kr.co.lgcns.dotori.data.route.Connectome): PaymentNotice? {
+    fun readPaymentNotice(map: Connectome): PaymentNotice? {
         val notice = PaymentNotice.Collector()
         val targets = try { collect(notice = notice) } catch (_: SecurityException) { null } ?: return null
         return notice.finish(map, targets.window, targets.viewport, targets.covers)
@@ -135,7 +159,7 @@ internal class SafeRailReader(
         booking: BookingLabels? = null,
         notice: PaymentNotice.Collector? = null,
     ): RailTargets? {
-        val root = activeRoot() ?: return null
+        val root = activeRoot(paymentNotice = notice != null) ?: return null
         val local = mutableListOf<LocalLabel>()
         val swapBounds = mutableSetOf<PixelBox>()
         val hits = mutableListOf<ButtonHit>()
@@ -229,7 +253,7 @@ internal class SafeRailReader(
         }
         if (!visit(root, null, null, 0)) return null
         val station = guard.finish() ?: return null
-        if (activeRoot()?.windowId != root.windowId) return null
+        if (activeRoot(paymentNotice = notice != null)?.windowId != root.windowId) return null
         val windows = service.windows
         val active = windows.singleOrNull { it.id == root.windowId } ?: return null
         val viewport = Rect().also(active::getBoundsInScreen).box()

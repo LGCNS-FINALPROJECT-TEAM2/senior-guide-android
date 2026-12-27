@@ -7,7 +7,9 @@ import kr.co.lgcns.dotori.data.route.SensitiveScreen
 import kr.co.lgcns.dotori.data.route.UiText
 import kr.co.lgcns.dotori.guide.confirm.*
 import kr.co.lgcns.dotori.guide.engine.*
+import kr.co.lgcns.dotori.guide.response.GuideAction
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.privacy.PaymentNotice
 
 /** A callback belongs to one rendering, even if the server reuses a confirmation ID. */
 internal interface BookingDisplay {
@@ -18,7 +20,7 @@ internal interface BookingDisplay {
 }
 
 internal class BookingCoordinator(
-    private val map: Connectome,
+    val map: Connectome,
     private val observe: () -> BookingObservation?,
     private val environment: () -> RailEnvironment?,
     private val display: BookingDisplay,
@@ -31,7 +33,8 @@ internal class BookingCoordinator(
     private var lastScreen: BookingScreen? = null
     private var currentCard: ReserveConfirmFlow? = null
     private var editing: Journey? = null
-    val window get() = previous?.window
+    private var checkedPaymentNotice: PaymentNotice? = null
+    val window get() = previous?.window ?: checkedPaymentNotice?.window
 
     fun attach(session: GuideSession, slots: Map<String, String>): Boolean {
         if (!guide.start("book_ticket", slots)) return false
@@ -52,6 +55,21 @@ internal class BookingCoordinator(
         return true
     }
 
+    fun inspectPaymentNotice(
+        session: GuideSession, notice: PaymentNotice, read: () -> PaymentNotice?,
+        beforeRequest: () -> Unit, answer: (GuideAction) -> Unit,
+    ): Boolean {
+        val active = flow ?: return false
+        if (checkedPaymentNotice?.let { it.window == notice.window && it.bounds == notice.bounds } == true) return true
+        val env = environment() ?: return false
+        beforeRequest()
+        invalidate()
+        checkedPaymentNotice = notice
+        if (session.askAboutClose(active, env, notice, read, answer)) return true
+        checkedPaymentNotice = null
+        return false
+    }
+
     // Never answer a question using an older screen, even during the event debounce.
     private fun read(): BookingScreen? {
         val frame = observe() ?: return null
@@ -62,6 +80,10 @@ internal class BookingCoordinator(
     fun refresh() {
         val active = flow ?: return
         val frame = observe() ?: return invalidate()
+        if (checkedPaymentNotice != null) {
+            checkedPaymentNotice = null
+            active.invalidate()
+        }
         val env = environment() ?: return invalidate()
         if (frame == previous && lastScreen?.env == env) return
         if (previous != null && (previous != frame || lastScreen?.env?.let { it != env } == true)) {
@@ -94,6 +116,7 @@ internal class BookingCoordinator(
     fun close() {
         flow?.stop()
         flow = null
+        checkedPaymentNotice = null
         invalidate()
         clearCard()
     }
