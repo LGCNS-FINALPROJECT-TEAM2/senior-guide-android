@@ -87,7 +87,7 @@ internal class ContinuousGuide(
     /** 방금 읽은 화면이 [current]인지. 모르는 화면 · 로딩 · 민감 화면이 떠 있으면 false이고, 그때 누른 것은 [current]에서 누른 것이 아니다. */
     private var onCurrent = false
 
-    /** 결제 화면에서 결제 버튼을 눌렀는지. 카드사 화면을 거친 이번 결제와, 결제하지 않고 연 이전 승차권을 나누는 근거다(3.5.1.4). */
+    /** 결제 버튼을 누른 뒤 아직 취소하지 않았는지. 카드사 화면을 거친 이번 결제와 이전 승차권을 나누는 근거다. */
     private var payPressed = false
 
     /** 지금 위치([current])를 떠나 등록되지 않은 화면이나 로그인 · 인증 화면을 봤는지. */
@@ -231,10 +231,12 @@ internal class ContinuousGuide(
     /** 넘기는 중에 사용자가 멈췄다. 안내는 이어지지만 이 스크롤의 결과로는 보내지 않는다. */
     fun cancelScroll() = scroll.cancel()
 
-    /** 사용자가 누른 버튼. 출발역 · 도착역 구분과 날짜를 골랐는지 볼 때만 쓴다. 다음 화면은 [onScreen]으로 받는다. */
+    /** 사용자가 누른 버튼으로 역, 날짜, 결제 진행 여부를 기록한다. 다음 화면은 [onScreen]으로 받는다. */
     fun onTap(button: UiText) {
         val session = session ?: return
         val map = map ?: return
+        // 카드사에서 취소하면 결제 화면을 다시 읽기 전에 이전 승차권을 열어도 완료로 보지 않는다.
+        if (payPressed && strayed && CANCEL_PAYMENT_BUTTON.matches(button.text)) payPressed = false
         // 열차 목록에서 날짜를 넘기면 홈에서 본 날짜는 더는 맞지 않는다. 나머지 값은 그대로 둔다.
         if (map.packageName == KorailHome.PACKAGE && DAY_MOVES.any { it in button.text }) homeValues = homeValues - HomeField.DATE
         val screen = current?.takeIf { onCurrent } ?: return
@@ -475,6 +477,7 @@ internal class ContinuousGuide(
 
         /** 버튼 글자 전체가 「59,800원 결제」 · 「결제하기」 · 「결제」일 때만이다. 「59,800원 결제 취소」 · 「결제 내역」 · 「결제 동의」는 아니다. 끝의 「, 버튼」은 접근성 글자라 뺀다. */
         val PAY_BUTTON = Regex("""\s*([0-9][0-9,]*\s*원\s*)?결제(하기)?(,?\s*버튼)?\s*""")
+        val CANCEL_PAYMENT_BUTTON = Regex("""\s*(결제\s*)?취소(,?\s*버튼)?\s*""")
         val DAY_MOVES = listOf("이전날", "다음날")
         const val HOME_VALUE = "{${ConnectomeDecider.HOME_PREFIX}"
         const val CHANGE_CLAUSE = "바꾸시려면 그 칸을 누르고, "

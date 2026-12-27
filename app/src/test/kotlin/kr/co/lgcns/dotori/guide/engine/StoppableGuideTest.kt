@@ -366,6 +366,19 @@ class StoppableGuideTest {
     }
 
     @Test
+    fun oldTicketAfterCancelingOnCardIssuerScreenIsNotDone() {
+        toPayment()
+        log.clear()
+        run(g.onTap(b("59,800원 결제")))
+        see(unknown + b("취소"))
+        run(g.onTap(b("취소")))
+        listOf(unknown, paid).forEach { see(it) }
+
+        assertEquals(0, doneCount)
+        assertTrue(inner.isGuiding)
+    }
+
+    @Test
     fun paidThroughCardScreensIsDoneAndSendsNothing() {
         toPayment()
         log.clear()
