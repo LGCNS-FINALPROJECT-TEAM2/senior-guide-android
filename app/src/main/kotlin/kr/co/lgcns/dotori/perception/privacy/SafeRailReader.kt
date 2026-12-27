@@ -23,11 +23,12 @@ import kr.co.lgcns.dotori.perception.scroll.VisibleRailList
 
 internal fun coversRailWindow(
     layer: Int, activeLayer: Int, type: Int, windowId: Int, toriWindowId: Int?,
+    bookingCardWindowId: Int? = null,
 ): Boolean {
     if (layer <= activeLayer) return false
-    val ownButton = type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
-        windowId >= 0 && windowId == toriWindowId
-    return !ownButton
+    val ownOverlay = type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+        windowId >= 0 && (windowId == toriWindowId || windowId == bookingCardWindowId)
+    return !ownOverlay
 }
 
 internal data class RailProtectionCheck(val kind: Protected, val notice: PaymentNotice? = null)
@@ -142,9 +143,9 @@ internal class SafeRailReader(
 
     private val itemKeys by lazy { RailItemKeys() }
 
-    fun readBooking(): BookingObservation? {
+    fun readBooking(bookingCardWindowId: Int? = null): BookingObservation? {
         val labels = BookingLabels()
-        val screen = try { collect(booking = labels) } catch (_: SecurityException) { null } ?: return null
+        val screen = try { collect(booking = labels, bookingCardWindowId = bookingCardWindowId) } catch (_: SecurityException) { null } ?: return null
         return labels.finish(screen.window, screen.viewport, screen.covers)
     }
 
@@ -158,6 +159,7 @@ internal class SafeRailReader(
         detectStation: Boolean = false,
         booking: BookingLabels? = null,
         notice: PaymentNotice.Collector? = null,
+        bookingCardWindowId: Int? = null,
     ): RailTargets? {
         val root = activeRoot(paymentNotice = notice != null) ?: return null
         val local = mutableListOf<LocalLabel>()
@@ -259,7 +261,9 @@ internal class SafeRailReader(
         val viewport = Rect().also(active::getBoundsInScreen).box()
             .intersect(service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.box())
         val ownButton = toriWindowId()
-        val covers = windows.filter { coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton) }
+        val covers = windows.filter {
+            coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton, bookingCardWindowId)
+        }
             .map { Rect().also(it::getBoundsInScreen).box() }
         return RailTargets(root.windowId, viewport, if (station) emptyList() else hits, covers, station = station,
             labels = local, swapBounds = swapBounds.toList(),

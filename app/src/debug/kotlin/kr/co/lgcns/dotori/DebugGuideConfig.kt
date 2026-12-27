@@ -54,11 +54,12 @@ internal class DebugGuideConfig : DotoriApplication() {
         val map = ConnectomeLoader.loadInstalled(this, "connectome/ok01-korail-map_v6.json",
             PrivacyGuard.RAIL) as? ConnectomeLoad.Ready ?: return
         val info = installed(PrivacyGuard.RAIL) ?: return
-        val coordinator = BookingCoordinator(map.map, reader::readBooking, {
+        val overlay = BookingOverlay(service, speech) { soundOn && menu?.canGuide == true }
+        val coordinator = BookingCoordinator(map.map, { reader.readBooking(overlay.currentWindowId()) }, {
             val bounds = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
             RailEnvironment(info.versionName.orEmpty(), info.longVersionCode,
                 service.resources.configuration.fontScale, bounds.width(), bounds.height())
-        }, BookingOverlay(service, speech) { soundOn && menu?.canGuide == true }, settleCardWindow = true)
+        }, overlay, settleCardWindow = true)
         if (!coordinator.attach(active, slots)) return
         booking = coordinator
         coordinator.refresh()
@@ -72,9 +73,10 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun bookingEvent(owner: CharSequence?, window: Int) {
         val current = booking ?: return
         if (menu?.canGuide == false) return
-        if (owner != null && owner.toString() != PrivacyGuard.RAIL) return suspendBooking()
+        // A card can trigger a window event without changing the active rail screen.
+        val activeWindow = railReader?.currentWindow() ?: return suspendBooking()
         handler.removeCallbacks(refreshBooking)
-        if (owner == null || current.window != window) current.invalidate()
+        if (current.window != activeWindow) current.invalidate()
         handler.postDelayed(refreshBooking, 80L)
     }
     private var cards = StartCardFlow()

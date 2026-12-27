@@ -3,6 +3,7 @@ package kr.co.lgcns.dotori
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
+import android.os.Build
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
@@ -47,6 +48,18 @@ internal class BookingOverlay(
         }
     }
     private var dismiss: (() -> Unit)? = null
+    private var cardView: ComposeView? = null
+
+    fun currentWindowId(): Int? {
+        val view = cardView?.takeIf { it.isAttachedToWindow } ?: return null
+        val node = view.createAccessibilityNodeInfo() ?: return null
+        return try {
+            node.windowId.takeIf { it >= 0 }
+        } finally {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) node.recycle()
+        }
+    }
 
     private class Owner : SavedStateRegistryOwner {
         override val lifecycle = LifecycleRegistry(this)
@@ -62,6 +75,7 @@ internal class BookingOverlay(
         if (paymentEntryStarted != null) speech.cancelScreen()
         paymentEntryStarted = null
         microphone.cancel()
+        cardView = null
         dismiss?.invoke()
         dismiss = null
         border.hide()
@@ -125,6 +139,7 @@ internal class BookingOverlay(
         }
         try {
             windows.addView(view, params)
+            cardView = view
         } catch (_: WindowManager.BadTokenException) {
             clear()
         } catch (_: SecurityException) {

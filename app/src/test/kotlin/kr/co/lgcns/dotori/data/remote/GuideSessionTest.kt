@@ -182,7 +182,11 @@ class GuideSessionTest {
         buttons = listOf("예매", "닫기"),
     )
 
-    private fun toRealCard(seat: String? = "18호차 6C", updatedDate: String? = null) {
+    private fun toRealCard(
+        seat: String? = "18호차 6C",
+        updatedDate: String? = null,
+        seatObservation: BookingObservation = seatPage(seat),
+    ) {
         assertTrue(session.guideIntent("가상 요청", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
         sent.last().reply("OPEN_APP") {
             putJsonObject("app") { put("package", PrivacyGuard.RAIL) }
@@ -201,7 +205,7 @@ class GuideSessionTest {
                 "도착역 대전 선택됨", "출발역 도착역 바꾸기", "가는날, 2026년 12월 24일(목) 12:00", "인원, 어른 1명, 버튼")),
             observe(buttons = trains + listOfNotNull(updatedDate)),
             observe("출발 시각 15:45", buttons = trains + listOf("좌석 선택", "바로 예매", "운행 정보", "일반실")),
-            seatPage(seat),
+            seatObservation,
         ).forEach { observed = it; coordinator.refresh() }
         assertEquals(3, sent.size)
         sent.last().reply("CONFIRM") {
@@ -210,6 +214,22 @@ class GuideSessionTest {
             putJsonObject("confirm") { put("kind", "BOOK"); put("confirmId", "c313"); put("say", "확인") }
         }
         assertNotNull(display.card)
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313ReadsCompositeKorailSeatLabelsAndKeepsTheCardBeforeApproval() {
+        val seatObservation = observe(
+            "좌석 선택", "창측 순방향 가상 좌석 A", "내측 순방향 가상 좌석 B",
+            buttons = listOf("예매", "닫기"),
+        )
+        assertTrue(seatObservation.elements.none { "가상 좌석" in it.text })
+        toRealCard(seatObservation = seatObservation)
+        val pendingCard = display.card
+
+        coordinator.refresh()
+
+        assertSame(pendingCard, display.card)
+        assertEquals(3, sent.size)
         assertTrue(display.shown.isEmpty())
     }
 

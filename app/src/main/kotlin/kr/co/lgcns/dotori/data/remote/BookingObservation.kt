@@ -17,10 +17,18 @@ internal class BookingLabels {
     )
     private val field = Regex("""(?:출발역|도착역|가는날|인원|좌석|선택한 좌석|선택 좌석|출발 시각|출발시간|출발시각|선택한 열차)[ ,:]+.{1,65}""")
     private val blocked = Regex("결제|인증번호|비밀번호|카드번호|회원번호|로그인하기|계좌번호")
+    private val seatMarkers = Regex("""^(창측|내측) (순방향|역방향)(?=$|[ ,])""")
 
     fun accept(raw: String, owner: Int? = null, bounds: PixelBox? = null, selected: Boolean = false): Boolean {
         val value = raw.trim().replace(Regex("""\s+"""), " ").removeSuffix(", 버튼")
         if (protectedLabel(raw) || value != "결제" && blocked.containsMatchIn(value.filterNot(Char::isWhitespace))) return false
+        // KorailTalk combines the side and direction with the seat details in one label.
+        // Only keep the fixed screen markers, with no seat details from that label.
+        seatMarkers.find(value)?.let {
+            elements += UiText("TEXT", it.groupValues[1])
+            elements += UiText("TEXT", it.groupValues[2])
+            return true
+        }
         val label = when {
             selected && seat.matches(value) -> "선택 좌석 $value"
             value in markers || field.matches(value) -> value
