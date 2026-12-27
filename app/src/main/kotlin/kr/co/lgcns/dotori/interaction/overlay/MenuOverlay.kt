@@ -5,12 +5,11 @@ import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.material3.Text
-import androidx.compose.material3.Button
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -28,7 +27,8 @@ import kr.co.lgcns.dotori.ui.menu.GuideCardView
 import kr.co.lgcns.dotori.ui.menu.GuideNotice
 import kr.co.lgcns.dotori.ui.menu.lineText
 import kr.co.lgcns.dotori.ui.component.DotoriCard
-import kr.co.lgcns.dotori.ui.start.startCardMaxHeight
+import kr.co.lgcns.dotori.ui.component.SingleButton
+import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 
 /** 접근성 서비스에는 Activity의 뷰 트리가 없다. 각 창에 독립적인 Compose 생명주기를 둔다. */
@@ -58,17 +58,20 @@ internal class MenuOverlay(private val service: AccessibilityService) : MenuOutp
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.BOTTOM
+                // 접근성 창은 내비게이션 바보다 위에 떠서 화면 끝까지 내려온다. 뒤로 가기 버튼을 가리지 않게 그 높이만큼 올린다.
+                y = wm.currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.navigationBars()).bottom
                 title = "DotoriMenu"
             })
         },
         remove = { wm.removeViewImmediate(it) },
     )
     private var noticeOnly = false
+    private val margin = Modifier.padding(DotoriTokens.OVERLAY_SCREEN_MARGIN_DP.dp)
 
     override fun card(event: GuideEffect.ShowCard, title: String?, choose: (GuideChoice) -> Unit) =
-        show(false) { GuideCardView(event.card, choose, Modifier.padding(12.dp), title, resetKey = event.key) }
+        show(false) { GuideCardView(event.card, choose, margin, title, resetKey = event.key) }
 
-    override fun notice(line: GuideLine) = show(true) { GuideNotice(line, Modifier.padding(12.dp)) }
+    override fun notice(line: GuideLine) = show(true) { GuideNotice(line, margin) }
 
     override fun explain(text: String) {
         show(false) {
@@ -76,10 +79,9 @@ internal class MenuOverlay(private val service: AccessibilityService) : MenuOutp
             DotoriCard(
                 title = stringResource(R.string.menu_help_title),
                 body = text,
-                modifier = Modifier.padding(12.dp),
-                maxHeight = startCardMaxHeight(),
+                modifier = margin,
             ) {
-                Button(onClick = { if (owner === tree) hide() }) { Text(stringResource(R.string.start_close)) }
+                SingleButton(stringResource(R.string.start_close), onClick = { if (owner === tree) hide() })
             }
         }
     }

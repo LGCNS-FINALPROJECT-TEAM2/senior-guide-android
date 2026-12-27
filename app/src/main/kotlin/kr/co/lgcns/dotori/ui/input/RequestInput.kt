@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -24,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -38,10 +40,16 @@ import kr.co.lgcns.dotori.guide.input.AnswerPrompt
 import kr.co.lgcns.dotori.guide.input.AnswerView
 import kr.co.lgcns.dotori.guide.input.GoalText
 import kr.co.lgcns.dotori.guide.input.TextReason
+import kr.co.lgcns.dotori.ui.component.Choice
+import kr.co.lgcns.dotori.ui.component.ChoiceButtons
+import kr.co.lgcns.dotori.ui.component.ChoiceRow
+import kr.co.lgcns.dotori.ui.component.DotoriCard
+import kr.co.lgcns.dotori.ui.component.SingleButton
 import kr.co.lgcns.dotori.ui.component.SingleFire
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 import kr.co.lgcns.dotori.ui.theme.DotoriType
+import kr.co.lgcns.dotori.ui.tori.ToriPose
 
 /** 202 말하기 화면의 상태(화면 명세 202: 기본 · 말하는 중 · 생각 중 · 못 알아들음). */
 internal enum class VoiceState { READY, SPEAKING, THINKING, RETRY }
@@ -154,6 +162,9 @@ internal fun TextInputBar(
  * 말이 어려운 분도 바로 글자 입력(203)으로 갈 수 있게 한다(12/22 실서버 06 오후 09-A: 후보 없이 직접 입력).
  * 되묻기 한도에 닿으면([AnswerPrompt.view], 12/22 안건 2-01) 후보가 있으면 후보 버튼만, 없으면 「잘 알아듣지 못했어요」만 보인다.
  * 그 뒤 안내를 끝내는 일은 부르는 쪽이 한다(서버 연결 #36 · #38과 함께).
+ *
+ * 204.3의 고르는 카드로 보인다. 후보는 화살표가 붙은 줄이라 무엇을 권하지 않고, [onClose]를 주면 오른쪽 위에 닫기가 생긴다.
+ * [appIcon]은 후보가 앱 이름일 때 폰에 설치된 아이콘을 돌려준다. 하나라도 모르면(null) 줄이 어긋나지 않게 모두 이름만 보인다.
  */
 @Composable
 internal fun AnswerCandidates(
@@ -162,39 +173,48 @@ internal fun AnswerCandidates(
     onSpeak: () -> Unit,
     onType: () -> Unit,
     modifier: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
+    appIcon: @Composable (String) -> Painter? = { null },
 ) {
     val gate = remember(prompt.key) { SingleFire() }
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DotoriTokens.STACKED_BUTTON_GAP_DP.dp)) {
-        val view = prompt.view
-        Text(
-            text = if (view == AnswerView.END) stringResource(R.string.answer_limit_end) else prompt.question,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            style = DotoriType.title,
-        )
-        if (view != AnswerView.END) {
-            prompt.options.forEach { option ->
-                OutlinedButton(
-                    onClick = { if (gate.tryFire()) onAnswer(option) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp),
-                    shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
-                ) { Text(option, style = buttonStyle, textAlign = TextAlign.Center) }
+    val closing = remember(prompt.key) { SingleFire() }
+    val once = { act: () -> Unit -> if (gate.tryFire()) act() }
+    val speak = stringResource(R.string.answer_by_voice)
+    val view = prompt.view
+    DotoriCard(
+        title = if (view == AnswerView.END) stringResource(R.string.answer_limit_end) else prompt.question,
+        modifier = modifier,
+        tori = if (view == AnswerView.END) ToriPose.Lost else ToriPose.Down,
+        onClose = onClose?.let { close -> { if (closing.tryFire()) close() } },
+        rows = if (view == AnswerView.END || !prompt.hasOptions) {
+            null
+        } else {
+            {
+                val icons = prompt.options.map { appIcon(it) }
+                Column(Modifier.padding(top = DotoriTokens.APP_ROWS_TOP_GAP_DP.dp), Arrangement.spacedBy(DotoriTokens.APP_ROW_GAP_DP.dp)) {
+                    prompt.options.forEachIndexed { i, option ->
+                        ChoiceRow(option, { once { onAnswer(option) } }, appIcon = icons[i].takeIf { null !in icons })
+                    }
+                }
             }
-        }
-        if (view == AnswerView.NORMAL) {
-            Button(
-                onClick = { if (gate.tryFire()) onSpeak() },
-                modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.SECONDARY_BUTTON_HEIGHT_DP.dp),
-                shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
-            ) { Text(stringResource(R.string.answer_by_voice), style = buttonStyle) }
-            if (!prompt.hasOptions) {
-                OutlinedButton(
-                    onClick = { if (gate.tryFire()) onType() },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.SECONDARY_BUTTON_HEIGHT_DP.dp),
-                    shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
-                ) { Text(stringResource(R.string.voice_to_text), style = buttonStyle) }
+        },
+        actions = if (view != AnswerView.NORMAL) {
+            null
+        } else {
+            {
+                if (prompt.hasOptions) {
+                    SingleButton(speak, { once(onSpeak) }, resetKey = prompt.key, primary = false)
+                } else {
+                    ChoiceButtons(
+                        secondaryLabel = stringResource(R.string.voice_to_text),
+                        primaryLabel = speak,
+                        onChoice = { once(if (it == Choice.Primary) onSpeak else onType) },
+                        resetKey = prompt.key,
+                    )
+                }
             }
-        }
-    }
+        },
+    )
 }
 
 private fun reasonText(reason: TextReason?): Int? = when (reason) {

@@ -1,59 +1,49 @@
 package kr.co.lgcns.dotori.ui.start
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import kr.co.lgcns.dotori.R
-import kr.co.lgcns.dotori.guide.start.CardHeightCap
 import kr.co.lgcns.dotori.guide.start.StartCard
 import kr.co.lgcns.dotori.guide.start.StartDate
+import kr.co.lgcns.dotori.ui.component.CardValue
 import kr.co.lgcns.dotori.ui.component.Choice
 import kr.co.lgcns.dotori.ui.component.ChoiceButtons
 import kr.co.lgcns.dotori.ui.component.DotoriCard
+import kr.co.lgcns.dotori.ui.component.DotoriNotice
 import kr.co.lgcns.dotori.ui.component.SingleButton
+import kr.co.lgcns.dotori.ui.component.SingleFire
+import kr.co.lgcns.dotori.ui.component.ValueIcon
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
-import kr.co.lgcns.dotori.ui.theme.DotoriType
-
-/** 지금 화면과 폰 글자 크기에 맞는 카드 높이 상한(공통 규칙 14: 기본 1/3, 200%에서 1/2). */
-@Composable
-internal fun startCardMaxHeight(): Dp {
-    val screen = LocalConfiguration.current.screenHeightDp.toFloat()
-    val fontScale = LocalDensity.current.fontScale
-    return CardHeightCap.maxHeight(screen, fontScale).dp
-}
+import kr.co.lgcns.dotori.ui.tori.ToriPose
 
 /**
  * 204 · 206 · 404 시작 카드(3.4.1.2). 목표 확인은 한 번만 받는다. 흐름은 [kr.co.lgcns.dotori.guide.start.StartCardFlow]가 정한다.
  *
  * - [StartCard.CONFIRM] 204: 「기차표 예매, 맞으세요?」와 들은 값, 「수정하기」 · 「네, 맞아요」.
  * - [StartCard.EDIT] 204: 「무엇을 바꿀까요?」. 말한 값만 바뀐다. 버튼 없이 다시 말하기 · 글자 입력으로 받는다.
- * - [StartCard.OPEN_APP] 206: 「코레일+를 열까요?」와 들은 값, 앱 아이콘 56dp, 「수정하기」 · 「코레일+ 열기」.
+ * - [StartCard.OPEN_APP] 206: 「코레일+를 열까요?」와 들은 값, 「수정하기」 · 「코레일+ 열기」. 앱 아이콘은 두지 않는다(12/27 해원님).
  *   열기를 쓸 수 없으면 [openBlockedReason]을 열기 버튼 바로 위에 보이고 버튼은 눌리지 않는다.
- * - [StartCard.NOT_INSTALLED] 404: 「코레일+가 폰에 없어요」 · 「설치하고 다시 불러 주세요」, 「닫기」 하나(56dp).
+ * - [StartCard.NOT_INSTALLED] 404: 「코레일+가 폰에 없어요」 · 「설치하고 다시 불러 주세요」, 「닫기」 하나.
  *   [onClose]만 부른다. 앱 · 스토어를 열지 않는다. 설치 여부를 확인하지 못했을 때는 이 카드가 아니라 204 · 206이다.
+ * - 204 · 206의 오른쪽 위 닫기도 [onClose]를 부른다. 잘못 부른 사람이 한 번에 나가는 길이다. 한 카드에서 한 번만 불리고, 넘기지 않으면 닫기가 없다.
  * - [learningNotice]면 카드 위에 「이건 아직 익히는 중이에요. 같이 찾아볼게요」를 한 번 보인다(TalkBack도 읽음).
  *
  * [goal]은 「기차표 예매」처럼 알아들은 일, [values]는 「대전 · 내일 17일(목)」처럼 사용자가 말한 값만 담는다([StartDate.values]).
- * 말하지 않은 값은 묻지 않으므로 [values]가 비면 본문을 두지 않는다.
+ * 말하지 않은 값은 묻지 않으므로 [values]가 비면 값을 두지 않는다. 값은 한 줄에 하나씩 보인다([spokenRows]).
+ * [valueRows]를 주면 [values] 대신 쓴다. 값마다 종류를 아는 쪽이 아이콘을 붙일 수 있다.
+ * [appIcon]은 지금 그리지 않는다. 부르는 쪽을 고치지 않게 자리만 남겼다.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun StartCardView(
     card: StartCard,
@@ -66,16 +56,19 @@ internal fun StartCardView(
     appIcon: Painter? = null,
     resetKey: Any? = null,
     openBlockedReason: String? = null,
-    onClose: () -> Unit = {},
+    onClose: (() -> Unit)? = null,
+    valueRows: List<CardValue>? = null,
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DotoriTokens.CARD_ITEM_GAP_DP.dp)) {
         if (learningNotice) LearningNotice()
-        val maxHeight = startCardMaxHeight()
+        val heard = valueRows ?: spokenRows(values)
+        val gate = remember(resetKey) { SingleFire() }
+        val close = onClose?.let { act -> { if (gate.tryFire()) act() } }
         when (card) {
             StartCard.CONFIRM -> DotoriCard(
                 title = stringResource(R.string.start_confirm_title, goal),
-                body = values?.takeIf { it.isNotBlank() },
-                maxHeight = maxHeight,
+                values = heard,
+                onClose = close,
             ) {
                 ChoiceButtons(
                     secondaryLabel = stringResource(R.string.start_edit),
@@ -84,21 +77,11 @@ internal fun StartCardView(
                     resetKey = resetKey,
                 )
             }
-            StartCard.EDIT -> DotoriCard(
-                title = stringResource(R.string.start_edit_title),
-                body = values?.takeIf { it.isNotBlank() },
-                maxHeight = maxHeight,
-            )
+            StartCard.EDIT -> DotoriCard(title = stringResource(R.string.start_edit_title), values = heard)
             StartCard.OPEN_APP -> DotoriCard(
                 title = stringResource(R.string.start_open_title, appName),
-                body = values?.takeIf { it.isNotBlank() },
-                maxHeight = maxHeight,
-                // 앱 아이콘은 제목 왼쪽에 둔다(따로 한 줄을 쓰면 1/3 상한에서 본문이 밀려 사라진다, 12/22 미리보기 확인).
-                leading = if (appIcon != null) {
-                    { Image(painter = appIcon, contentDescription = null, modifier = Modifier.size(APP_ICON_DP.dp)) }
-                } else {
-                    null
-                },
+                values = heard,
+                onClose = close,
             ) {
                 ChoiceButtons(
                     secondaryLabel = stringResource(R.string.start_edit),
@@ -112,45 +95,36 @@ internal fun StartCardView(
             StartCard.NOT_INSTALLED -> DotoriCard(
                 title = stringResource(R.string.start_missing_title, appName),
                 body = stringResource(R.string.start_missing_body),
-                maxHeight = maxHeight,
+                tori = ToriPose.Lost,
             ) {
-                SingleButton(label = stringResource(R.string.start_close), onClick = onClose, resetKey = resetKey)
+                SingleButton(label = stringResource(R.string.start_close), onClick = { onClose?.invoke() }, resetKey = resetKey)
             }
         }
     }
 }
 
+/** 「대전 도착 · 내일 17일(목)」처럼 이어 붙인 값을 한 줄에 하나씩 나눈다. 종류를 모르므로 아이콘은 없다. */
+internal fun spokenRows(values: String?): List<CardValue> =
+    values.orEmpty().split(" · ").map { it.trim() }.filter { it.isNotEmpty() }.map { CardValue(null, it) }
+
 /** 학습 중인 앱 안내 한 줄. 확인받기 전에 한 번만 보인다. */
 @Composable
-internal fun LearningNotice(modifier: Modifier = Modifier) {
-    Text(
-        text = stringResource(R.string.start_learning),
-        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        style = noticeStyle,
-    )
-}
+internal fun LearningNotice(modifier: Modifier = Modifier) = DotoriNotice(stringResource(R.string.start_learning), modifier)
 
 /** 「코레일+를 열고 있어요」 한 줄. TalkBack도 같은 문장을 읽는다. 대상 앱 첫 화면이 뜨면 부르는 쪽이 지운다. */
 @Composable
-internal fun OpeningNotice(appName: String, modifier: Modifier = Modifier) {
-    Text(
-        text = stringResource(R.string.start_opening, appName),
-        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        style = noticeStyle,
-    )
-}
-
-private val noticeStyle = DotoriType.body
-
-/** 화면 명세 공통 규칙: 앱 열기 카드의 앱 아이콘 56dp. */
-private const val APP_ICON_DP = 56f
+internal fun OpeningNotice(appName: String, modifier: Modifier = Modifier) =
+    DotoriNotice(stringResource(R.string.start_opening, appName), modifier)
 
 @Preview(name = "204 기본", widthDp = 360, heightDp = 780)
 @Preview(name = "204 폰 글자 200%", widthDp = 360, heightDp = 780, fontScale = 2f)
 @Composable
 private fun ConfirmPreview() {
     DotoriTheme {
-        StartCardView(StartCard.CONFIRM, "기차표 예매", "코레일+", "대전 · 내일 17일(목)", learningNotice = false, onChoice = {})
+        StartCardView(
+            StartCard.CONFIRM, "기차표 예매", "코레일+", values = null, learningNotice = false, onChoice = {},
+            valueRows = listOf(CardValue(ValueIcon.ARRIVAL, "대전 도착"), CardValue(ValueIcon.DATE, "내일 17일(목)")),
+        )
     }
 }
 
@@ -183,7 +157,6 @@ private fun OpenAppPreview() {
                 values = "대전 · 내일 17일(목)",
                 learningNotice = false,
                 onChoice = {},
-                appIcon = painterResource(R.drawable.acorn),
             )
             OpeningNotice("코레일+")
         }
@@ -205,7 +178,6 @@ private fun OpenBlockedPreview() {
             values = StartDate.values(listOf("대전"), LocalDate.of(2027, 1, 5), PREVIEW_TODAY),
             learningNotice = false,
             onChoice = {},
-            appIcon = painterResource(R.drawable.acorn),
             openBlockedReason = stringResource(R.string.start_open_blocked, "코레일+"),
         )
     }

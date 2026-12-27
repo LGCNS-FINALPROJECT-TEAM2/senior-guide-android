@@ -9,13 +9,16 @@ import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
@@ -31,6 +34,7 @@ import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.ui.component.Choice
 import kr.co.lgcns.dotori.ui.confirm.ReserveConfirmCard
+import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 
 /** Only the card receives touch. It never clicks an underlying control. */
@@ -117,7 +121,8 @@ internal class BookingOverlay(
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 DotoriTheme {
-                    ReserveConfirmCard(card, onChoice = { select(it == Choice.Primary) }, voiceAction = {
+                    val margin = Modifier.padding(DotoriTokens.OVERLAY_SCREEN_MARGIN_DP.dp)
+                    ReserveConfirmCard(card, onChoice = { select(it == Choice.Primary) }, modifier = margin, voiceAction = {
                         TextButton(onClick = ::listen, enabled = !listening) {
                             Text(stringResource(if (listening) R.string.voice_listening else R.string.answer_by_voice))
                         }
