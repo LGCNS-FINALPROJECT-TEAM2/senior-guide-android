@@ -58,7 +58,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             val bounds = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
             RailEnvironment(info.versionName.orEmpty(), info.longVersionCode,
                 service.resources.configuration.fontScale, bounds.width(), bounds.height())
-        }, BookingOverlay(service, speech))
+        }, BookingOverlay(service, speech) { soundOn && menu?.canGuide == true }, settleCardWindow = true)
         if (!coordinator.attach(active, slots)) return
         booking = coordinator
         coordinator.refresh()
@@ -295,7 +295,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                 speech.cancel()
                 handler.removeCallbacks(refreshBooking)
                 booking?.close()
-                booking = null
+                if (session?.isProtected != true) booking = null
             }
             GuideEffect.Resumed -> resumeAfterMenu()
             GuideEffect.ProtectedDone -> railProtectionEvent()
@@ -315,7 +315,8 @@ internal class DebugGuideConfig : DotoriApplication() {
             if (owner.currentGoal == null) accepting = true
             return
         }
-        scheduleContinuation(owner)
+        if (owner.isProtected) handler.post { if (session === owner) railProtectionEvent() }
+        else scheduleContinuation(owner)
     }
 
     private fun scheduleContinuation(owner: GuideSession) {
@@ -346,8 +347,16 @@ internal class DebugGuideConfig : DotoriApplication() {
             return owner.isProtected
         }
         if (!owner.isProtected) return false
+        val coordinator = booking
+        val slots = owner.bookingSlots
+        if (coordinator != null && slots != null && coordinator.recoverProtection(owner, slots)) {
+            menu?.protectedLeft()
+            handler.postDelayed(refreshBooking, 80L)
+            return true
+        }
         val fresh = reader.readHome() ?: return true
         if (owner.recoverProtection(fresh)) {
+            booking = null
             menu?.protectedLeft()
             scheduleContinuation(owner)
         }
@@ -363,7 +372,6 @@ internal class DebugGuideConfig : DotoriApplication() {
         display?.hide()
         speech.cancel()
         booking?.close()
-        booking = null
         menu?.protectedEntered(kind, notifiedBefore = false)
     }
 

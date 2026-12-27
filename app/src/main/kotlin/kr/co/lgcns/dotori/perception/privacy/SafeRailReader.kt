@@ -74,17 +74,23 @@ internal class SafeRailReader(
         }
         root.window?.title?.toString()?.takeIf(::protectedLabel)?.let { return kind(it) }
         val evidence = ScreenEvidence()
+        val form = kr.co.lgcns.dotori.data.route.ScreenEvidence()
+        var visibleInput = false
         var remaining = 600
         fun visit(node: AccessibilityNodeInfo, clickableAncestor: Boolean, depth: Int): Protected? {
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return null
             if (node.isVisibleToUser && (node.isPassword || markedSensitive(node))) return Protected.LOGIN
-            if (node.isEditable) return null
+            if (node.isEditable) {
+                if (node.isVisibleToUser && !node.isShowingHintText) visibleInput = true
+                return null
+            }
             val button = clickableAncestor || node.isClickable
             if (node.isVisibleToUser) {
                 for (value in listOfNotNull(node.text, node.contentDescription)) {
                     val label = value.toString()
                     if (protectedLabel(label)) return kind(label)
                     if (evidence.blocked(label, button)) return Protected.PAYMENT
+                    form.observe(label, button)
                 }
             }
             for (index in 0 until node.childCount) {
@@ -93,7 +99,7 @@ internal class SafeRailReader(
             }
             return null
         }
-        return visit(root, false, 0)
+        return visit(root, false, 0) ?: Protected.LOGIN.takeIf { visibleInput && form.classify(hasInput = true).blocked }
     }
 
     fun currentWindow(): Int? = try { activeRoot()?.windowId } catch (_: SecurityException) { null }

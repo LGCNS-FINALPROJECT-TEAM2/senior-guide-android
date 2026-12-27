@@ -47,6 +47,7 @@ internal class BookingFlow(
     private val send: (BookingFlow, ConfirmRequest, BookingScreen) -> Boolean,
     private val cancel: () -> Unit,
     private val newId: () -> String,
+    private val settleCardWindow: Boolean = false,
 ) {
     private var screen: BookingScreen? = null
     private fun newConfirmation() = ConfirmingGuide(continuous, { screen?.journey }, newId)
@@ -56,6 +57,7 @@ internal class BookingFlow(
     private var expiry: Cancelable? = null
     private var expiring: C1Confirm? = null
     private var poll: Cancelable? = null
+    private var cardRead: Cancelable? = null
     val waitingForInput get() = stopped || continuous.waiting
     private var stopped = false
     private var generation = 0L
@@ -89,7 +91,19 @@ internal class BookingFlow(
         val commands = answer()
         if (commands.isEmpty()) return
         card = null
-        dispatch(commands)
+        val readAt = commands.indexOf(ConfirmCommand.ReadScreen)
+        if (!settleCardWindow || readAt < 0) {
+            dispatch(commands)
+            return
+        }
+        // The accessibility window list can still contain 313 immediately after its view is removed.
+        val before = generation
+        dispatch(commands.take(readAt))
+        if (stopped || generation != before) return
+        cardRead = timer.schedule(120L) {
+            cardRead = null
+            if (!stopped && generation == before) dispatch(commands.drop(readAt))
+        }
     }
 
     fun onEdited(changes: Map<String, String>) {
@@ -209,8 +223,10 @@ internal class BookingFlow(
         expiring = null
         poll?.cancel()
         expiry?.cancel()
+        cardRead?.cancel()
         poll = null
         expiry = null
+        cardRead = null
         card = null
         screen = null
         cancel()

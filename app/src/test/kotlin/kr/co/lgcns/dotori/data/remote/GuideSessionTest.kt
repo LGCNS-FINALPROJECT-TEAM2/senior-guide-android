@@ -162,7 +162,7 @@ class GuideSessionTest {
 
     private val display = Display()
     private var observed: BookingObservation? = null
-    private val coordinator = BookingCoordinator(KorailV6.map, { observed }, { env }, display)
+    private var coordinator = BookingCoordinator(KorailV6.map, { observed }, { env }, display)
 
     private fun observe(vararg text: String, buttons: List<String> = emptyList()): BookingObservation {
         val labels = BookingLabels()
@@ -382,6 +382,62 @@ class GuideSessionTest {
         display.choose!!(true)
         observed = observed!!.copy(window = 43)
         allow313()
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun protected313RecoveryRequiresFreshApprovalAtNewBounds() {
+        toRealCard()
+        val oldChoice = requireNotNull(display.choose)
+        oldChoice(true)
+        val approval = sent.last()
+        allow313()
+        assertEquals(listOf(target.bounds), display.shown)
+
+        session.protectScreen(blockedWindow = 42, deviceDetected = true)
+        coordinator.close()
+        assertNull(display.card)
+        val count = sent.size
+        oldChoice(true)
+        observed = BookingObservation(42, listOf(UiText("TEXT", "결제할 티켓")), null)
+        assertFalse(coordinator.recoverProtection(session, requireNotNull(session.bookingSlots)))
+        approval.reply("GUIDE") { putJsonObject("target") { put("idx", 0) } }
+        assertEquals(count, sent.size)
+        assertEquals(listOf(target.bounds), display.shown)
+
+        val newBounds = PixelBox(350, 600, 700, 680)
+        observed = seatPage("18호차 7D").copy(window = 43, target = newBounds)
+        assertTrue(coordinator.recoverProtection(session, requireNotNull(session.bookingSlots)))
+        coordinator.refresh()
+        val request = sent.last()
+        assertEquals(count + 1, sent.size)
+        assertEquals(approval.body["sessionId"], request.body["sessionId"])
+        assertNotEquals(approval.body["requestId"], request.body["requestId"])
+        assertNotEquals(approval.body["snapshotId"], request.body["snapshotId"])
+        assertFalse("confirmation" in request.body)
+        assertEquals(listOf(target.bounds), display.shown)
+
+        request.reply("CONFIRM") {
+            put("source", "MAP")
+            putJsonObject("target") { put("idx", 0) }
+            putJsonObject("confirm") { put("kind", "BOOK"); put("confirmId", "fresh"); put("say", "다시 확인") }
+        }
+        requireNotNull(display.choose)(true)
+        allow313("fresh")
+        assertEquals(listOf(target.bounds, newBounds), display.shown)
+    }
+
+    @Test fun protectionCancelsApprovalRereadWhileCardWindowIsClosing() {
+        coordinator = BookingCoordinator(KorailV6.map, { observed }, { env }, display, settleCardWindow = true)
+        toRealCard()
+        requireNotNull(display.choose)(true)
+        assertNull(display.card)
+        assertEquals(3, sent.size)
+        val deferred = requireNotNull(tick)
+
+        session.protectScreen(blockedWindow = 42, deviceDetected = true)
+        coordinator.close()
+        deferred()
+        assertEquals(3, sent.size)
         assertTrue(display.shown.isEmpty())
     }
 

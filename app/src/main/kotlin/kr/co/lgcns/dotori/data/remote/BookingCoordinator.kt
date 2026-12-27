@@ -1,6 +1,10 @@
 package kr.co.lgcns.dotori.data.remote
 
 import kr.co.lgcns.dotori.data.route.Connectome
+import kr.co.lgcns.dotori.data.route.ScreenMatch
+import kr.co.lgcns.dotori.data.route.ScreenMatcher
+import kr.co.lgcns.dotori.data.route.SensitiveScreen
+import kr.co.lgcns.dotori.data.route.UiText
 import kr.co.lgcns.dotori.guide.confirm.*
 import kr.co.lgcns.dotori.guide.engine.*
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
@@ -14,10 +18,11 @@ internal interface BookingDisplay {
 }
 
 internal class BookingCoordinator(
-    map: Connectome,
+    private val map: Connectome,
     private val observe: () -> BookingObservation?,
     private val environment: () -> RailEnvironment?,
     private val display: BookingDisplay,
+    private val settleCardWindow: Boolean = false,
 ) {
     private val journey = BookingJourney(map)
     private val guide = ContinuousGuide { map }
@@ -30,9 +35,21 @@ internal class BookingCoordinator(
 
     fun attach(session: GuideSession, slots: Map<String, String>): Boolean {
         if (!guide.start("book_ticket", slots)) return false
-        flow = session.bindBooking(guide, ::read, ::render)
+        flow = session.bindBooking(guide, ::read, ::render, settleCardWindow)
         if (flow == null) guide.stop()
         return flow != null
+    }
+
+    fun recoverProtection(session: GuideSession, slots: Map<String, String>): Boolean {
+        val frame = observe() ?: return false
+        if (SensitiveScreen.isSensitive(frame.elements)) return false
+        val expected = if (frame.elements.containsAll(listOf(UiText("BUTTON", "바로 예매"), UiText("BUTTON", "좌석 선택"))))
+            setOf("K5S_TRAIN_SHEET") else emptySet()
+        val screen = ScreenMatcher.identify(map, frame.elements, expected) as? ScreenMatch.Found ?: return false
+        if (screen.key !in setOf("K5_TRAIN_LIST", "K5S_TRAIN_SHEET", "K6_RESERVE")) return false
+        if (!session.recoverBookingProtection(frame.window)) return false
+        attach(session, slots)
+        return true
     }
 
     // Never answer a question using an older screen, even during the event debounce.

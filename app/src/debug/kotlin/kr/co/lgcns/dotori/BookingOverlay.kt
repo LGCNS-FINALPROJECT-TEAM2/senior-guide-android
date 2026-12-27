@@ -36,11 +36,12 @@ import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 internal class BookingOverlay(
     private val service: DotoriAccessibilityService,
     private val speech: GuideSpeech,
+    private val canSpeak: () -> Boolean,
 ) : BookingDisplay {
     private val windows = service.getSystemService(WindowManager::class.java)
     private val microphone = SpeechInput(service.applicationContext)
     private val border = HighlightPresenter(HighlightOverlay(service, windows, service::avoid)) { _, line ->
-        speech.readScreen(line)
+        if (canSpeak()) speech.readScreen(line)
     }
     private var dismiss: (() -> Unit)? = null
 

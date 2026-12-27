@@ -208,10 +208,11 @@ internal class GuideSession(
 
     fun bindBooking(
         guide: ContinuousGuide, read: () -> BookingScreen?, emit: (ConfirmCommand) -> Unit,
+        settleCardWindow: Boolean = false,
     ): BookingFlow? {
         if (closed || interrupted || isProtected || held || pendingQuestion != null || session == null || pending != null ||
             pausedRetry != null || flow != null || !guide.isGuiding) return null
-        return BookingFlow(guide, timer, read, emit, ::sendBooking, ::cancelBookingRequest, ::id)
+        return BookingFlow(guide, timer, read, emit, ::sendBooking, ::cancelBookingRequest, ::id, settleCardWindow)
             .also { flow = it }
     }
 
@@ -514,9 +515,14 @@ internal class GuideSession(
     }
 
     /** Only a freshly verified home can release protection. A STOP still applies to its original window. */
-    fun recoverProtection(frame: RailFrame): Boolean {
+    fun recoverProtection(frame: RailFrame): Boolean = recoverProtectionAt(frame.window)
+
+    /** The booking coordinator matches a freshly read booking screen before calling this. */
+    fun recoverBookingProtection(window: Int): Boolean = recoverProtectionAt(window)
+
+    private fun recoverProtectionAt(window: Int): Boolean {
         val heldScreen = protection ?: return false
-        if (closed || interrupted || (frame.window == heldScreen.blockedWindow && !heldScreen.deviceDetected)) return false
+        if (closed || interrupted || (window == heldScreen.blockedWindow && !heldScreen.deviceDetected)) return false
         protection = null
         return true
     }
