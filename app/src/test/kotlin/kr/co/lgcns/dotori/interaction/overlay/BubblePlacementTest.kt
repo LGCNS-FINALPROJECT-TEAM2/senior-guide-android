@@ -283,4 +283,80 @@ class BubblePlacementTest {
         val spot = placeSmall(keep)
         assertFalse(spot.clear)
     }
+
+    // ── 옆으로 옮기기 · 좁은 간격(화면 360 x 780, 1px = 1dp) ──
+
+    private fun near(highlight: Box, keepClear: List<Box> = emptyList(), width: Float = 200f, height: Float = 50f) = BubblePlacement.place(
+        highlight = highlight, bubbleWidth = width, bubbleHeight = height, screenWidth = 360f, screenHeight = 780f, margin = 8f,
+        gap = 12f, tailHeight = 0f, tailHalfWidth = 0f, corner = 0f, keepClear = keepClear, safeTop = 36f, safeBottom = 46f,
+        tightGap = 6f, shift = 4f,
+    )
+
+    @Test fun slidesSidewaysInTheSameRowBeforeTryingBelow() {
+        val target = Box(130f, 300f, 230f, 350f)
+        assertEquals("막는 것이 없으면 누를 곳 가운데", Box(80f, 238f, 280f, 288f), near(target).box)
+        val close = Box(260f, 240f, 300f, 280f)
+        val spot = near(target, listOf(close))
+        assertEquals("누를 곳 바로 위 그대로", 238f, spot.box.top, 0.01f)
+        assertEquals("닫기에 걸리지 않는 가장 가까운 자리(4씩)", 60f, spot.box.left, 0.01f)
+        assertTrue(spot.clear)
+    }
+
+    @Test fun slidingNeverLeavesTheScreenMargins() {
+        val target = Box(130f, 300f, 230f, 350f)
+        val spot = near(target, listOf(Box(0f, 200f, 40f, 290f), Box(200f, 200f, 220f, 290f)))
+        assertEquals("양옆이 막히면 바로 아래로", 362f, spot.box.top, 0.01f)
+        assertTrue(near(target, listOf(Box(150f, 200f, 170f, 290f))).box.left >= 8f)
+    }
+
+    @Test fun usesTheTightGapWhenTwelveDoesNotFit() {
+        // 위: 상태 표시줄까지 104, 아래: 이웃 줄. 12는 안 되고 6은 된다.
+        val target = Box(20f, 102f, 340f, 150f)
+        val spot = near(target, listOf(Box(0f, 160f, 360f, 780f)))
+        assertEquals("말풍선 바닥과 누를 곳 사이가 6", 96f, spot.box.bottom, 0.01f)
+        assertTrue(spot.clear)
+    }
+
+    @Test fun droppingTheLowestRowMakesRoomForTheBubble() {
+        val rows = (0 until 5).map { Box(4f, 90f + it * 122f, 356f, 208f + it * 122f) }
+        val (shown, spot) = BubblePlacement.amongRows(rows) { left ->
+            near(Box(4f, left.minOf { it.top }, 356f, left.maxOf { it.bottom }), left, height = 100f)
+        }
+        assertEquals("맨 아래 줄만 뺀다", rows.dropLast(1), shown)
+        assertTrue(spot.clear)
+        assertTrue("뺀 줄의 자리", spot.box.overlaps(rows.last()))
+    }
+
+    @Test fun rowsStayWhenThereIsRoomOrTooFewWouldRemain() {
+        val room = (0 until 5).map { Box(4f, 160f + it * 80f, 356f, 236f + it * 80f) }
+        assertEquals(room, BubblePlacement.amongRows(room) { near(Box(4f, 160f, 356f, 556f), it) }.first)
+        val three = (0 until 3).map { Box(4f, 60f + it * 230f, 356f, 288f + it * 230f) }
+        val (shown, spot) = BubblePlacement.amongRows(three) { left -> near(Box(4f, 60f, 356f, left.maxOf { it.bottom }), left, height = 100f) }
+        assertEquals("셋뿐이면 빼지 않고 소리로만 안내한다", three, shown)
+        assertFalse(spot.clear)
+    }
+
+    // ── 토리 옆(누를 곳이 없는 말) ──
+
+    private fun beside(tori: Box, keepClear: List<Box> = emptyList(), width: Float = 220f, height: Float = 78f) = BubblePlacement.besideTori(
+        tori, width, height, 360f, 780f, margin = 8f, gap = 10f, tailWidth = 9f, tailHeight = 18f, keepClear = keepClear, safeTop = 36f, safeBottom = 46f,
+    )
+
+    @Test fun aLineWithoutATargetSitsBesideTori() {
+        val spot = beside(Box(292f, 312f, 352f, 382f))
+        assertEquals(Box(62f, 308f, 282f, 386f), spot.box)
+        assertEquals("꼬리는 토리 쪽", TailDirection.RIGHT, spot.tail)
+        assertEquals(Box(282f, 338f, 291f, 356f), spot.tailArea)
+        assertTrue(spot.clear)
+        val flipped = beside(Box(8f, 312f, 68f, 382f))
+        assertEquals("토리가 왼쪽에 있으면 오른쪽에", 78f, flipped.box.left, 0.01f)
+        assertEquals(TailDirection.LEFT, flipped.tail)
+    }
+
+    @Test fun besideToriIsRefusedWhenItWouldCoverAButtonOrRunOff() {
+        val tori = Box(292f, 312f, 352f, 382f)
+        assertFalse("역 목록의 줄", beside(tori, listOf(Box(0f, 300f, 360f, 356f))).clear)
+        assertFalse("화면보다 넓음", beside(tori, width = 280f).clear)
+        assertTrue("화면 맨 위의 토리: 말풍선은 상태 표시줄 아래에 머문다", beside(Box(292f, 40f, 352f, 110f)).box.top >= 44f)
+    }
 }

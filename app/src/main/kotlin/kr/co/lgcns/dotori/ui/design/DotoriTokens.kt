@@ -139,6 +139,8 @@ object DotoriTokens {
     const val CARD_ACTIONS_GAP_DP = 22f
     /** 제목과 그 앞의 그림 사이. */
     const val CARD_LEADING_GAP_DP = 10f
+    /** 화면 위쪽에 두는 카드(313.3)가 시작하는 자리. 봐 달라고 한 곳(호차 칸)이 카드 위로 보이게 내려 둔다. 화면 높이의 비율. */
+    const val CARD_UP_TOP_RATIO = 0.215f
     /** 카드의 높이를 정해 주는 부모가 없을 때(스크롤 안) 화면에서 차지하는 최대 비율. */
     const val CARD_MAX_HEIGHT_RATIO = 0.85f
     /** 오른쪽 위의 닫기. 누르는 자리는 [MIN_TOUCH_TARGET_DP]이고, 제목은 양옆을 이만큼 비워 닫기와 겹치지 않게 한다. */
@@ -240,6 +242,9 @@ object DotoriTokens {
     const val BUBBLE_CORNER_DP = 16f
     const val BUBBLE_PADDING_X_DP = 14f
     const val BUBBLE_PADDING_Y_DP = 11f
+    /** 첫 문장 아래의 덧붙이는 말(18). */
+    const val BUBBLE_DETAIL_GAP_DP = 2f
+    const val BUBBLE_DETAIL_LINE_EM = 1.45f
     // 누를 곳 곁의 말풍선. 꼬리가 없고 오른쪽 아래 모서리만 작다
     const val BUBBLE_NEAR_CORNER_DP = 5f
     const val BUBBLE_MAX_WIDTH_DP = 296f
@@ -252,6 +257,11 @@ object DotoriTokens {
     const val BUBBLE_LARGE_PADDING_Y_DP = 8f
     // 누를 곳이 없는 말풍선과 상태. 토리 옆에 두고, 꼬리는 토리 쪽 옆면 가운데에서 나온다
     const val BUBBLE_TORI_MAX_WIDTH_DP = 270f
+    // 화면을 밀라는 말(305)은 글 앞에 화살표가 붙고, 그만큼 넓게 쓴다
+    const val BUBBLE_ARROW_DP = 20f
+    const val BUBBLE_ARROW_GAP_DP = 7f
+    const val BUBBLE_ARROW_LINE_DP = 2.3f
+    const val BUBBLE_ARROW_MAX_WIDTH_DP = 280f
     const val BUBBLE_TORI_GAP_DP = 10f
     const val BUBBLE_TAIL_WIDTH_DP = 9f
     const val BUBBLE_TAIL_HEIGHT_DP = 18f
@@ -274,10 +284,12 @@ object DotoriTokens {
     const val HIGHLIGHT_INSET_DP = 10f
     const val HIGHLIGHT_STROKE_DP = 6f
     const val HIGHLIGHT_OUTER_LINE_DP = 1f
-    // 아래 셋은 아직 옮기지 않은 강조 그림(HighlightView, probe의 RailService)이 쓰는 값이다
-    const val HIGHLIGHT_CORNER_DP = 12f
-    const val HIGHLIGHT_ARGB = 0xFFE8590C
-    const val HIGHLIGHT_OUTER_ARGB = 0xFFFFFFFF
+    /** 구멍의 모서리. 이웃이 붙어 있어 대상 안쪽에 그리는 줄은 조금 작다. */
+    const val HIGHLIGHT_CORNER_DP = 18f
+    const val HIGHLIGHT_ROW_CORNER_DP = 14f
+    /** 볼 곳(누르지 않는 곳): 딤을 이만큼만 남기고 테두리는 두르지 않는다. 다 걷으면 누를 곳으로 읽힌다. */
+    const val HIGHLIGHT_LOOK_DIM_RATIO = 0.42f
+    const val HIGHLIGHT_LOOK_CORNER_DP = 10f
 
     // ── 단계 표시 ── 튜토리얼의 여섯 칸. 지나온 칸은 INK, 남은 칸은 FAINT
     const val STEP_HEIGHT_DP = 4f
@@ -299,19 +311,16 @@ object DotoriTokens {
     const val EYE_LOOK_DP = 2.6f
 
     // ── 토리 ──
-    /** 201 토리 버튼의 크기 · 여백 · 처음 자리(화면 명세 확정값). */
+    /** 201 토리 버튼의 크기 · 여백 · 처음 자리(화면 명세 확정값). 크기는 너비이고, 그림은 꼭지까지 [TORI_BUTTON_HEIGHT_DP]다. */
     const val TORI_BUTTON_DP = 60f
+    const val TORI_BUTTON_HEIGHT_DP = 70f
     const val TORI_EDGE_MARGIN_DP = 8f
     const val TORI_START_Y_RATIO = 0.4f
-    /** 다른 앱 위의 토리에 까는 그림자. 그리는 쪽이 Int로 받는다. */
+    /** 다른 앱 위의 토리에 까는 그림자. 그리는 쪽이 Int로 받는다. 창이 그림자를 자르지 않게 그림 둘레를 이만큼 더 넓힌다. */
     const val TORI_SHADOW_ARGB = 0x3D000000
+    const val TORI_SHADOW_SPACE_DP = 4f
     /** 이보다 작게 그릴 때는 깍정이의 무늬를 뺀다(뭉쳐 보임). 그림의 너비 기준. */
     const val TORI_DETAIL_MIN_WIDTH_DP = 64f
-    // 아래 넷은 아직 옮기지 않은 토리 버튼(ToriButtonView)이 쓰는 값이다
-    const val TORI_FILL_ARGB = 0xFFFFFBF2
-    const val TORI_RING_ARGB = 0xFF1F5A45
-    const val TORI_RING_DP = 2f
-    const val TORI_ICON_PADDING_DP = 12f
 
     // ── 움직임 ── 폰에서 애니메이션을 끄면 모두 바로 마지막 모습이 된다
     /** 나타나는 움직임의 곡선 (x1, y1, x2, y2). */

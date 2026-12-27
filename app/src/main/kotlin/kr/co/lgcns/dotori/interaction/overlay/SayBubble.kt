@@ -1,0 +1,210 @@
+package kr.co.lgcns.dotori.interaction.overlay
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.text.LineBreakConfig
+import android.graphics.text.LineBreaker
+import android.os.Build
+import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.style.DynamicDrawableSpan
+import android.text.style.ImageSpan
+import android.text.style.LineHeightSpan
+import android.util.TypedValue
+import androidx.annotation.FontRes
+import androidx.core.graphics.withTranslation
+import kr.co.lgcns.dotori.R
+import kr.co.lgcns.dotori.guide.menu.ScrollDirection
+import kr.co.lgcns.dotori.ui.component.keepTogether
+import kr.co.lgcns.dotori.ui.component.withBackArrow
+import kr.co.lgcns.dotori.ui.design.DotoriTokens
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+internal fun Context.isNight(): Boolean =
+    resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+/** 토리의 말을 첫 문장(할 일)과 나머지(덧붙이는 말)로 나눈다. 줄이 바뀌므로 첫 문장의 마침표는 뺀다. 한 문장이면 그대로다. */
+internal fun splitSay(message: String): Pair<String, String?> {
+    val parts = message.trim().split(SentenceEnd, limit = 2)
+    return parts[0] to parts.getOrNull(1)
+}
+
+private val SentenceEnd = Regex("\\.\\s+|(?<=[?!])\\s+|\\s*\\n\\s*")
+
+/**
+ * 토리가 하는 말의 모양: 짙은 면에 흰 글. 첫 문장은 굵게, 나머지는 그 아래에 보통으로 둔다. 상태([status])는 보통 한 줄이다.
+ * 다른 앱 위의 창은 View로 그려서, 글을 재고 그리는 일을 여기 모았다. [maxWidth]는 면의 최대 너비(px)다.
+ *
+ * @param direction 화면을 밀라는 말이면(305) 누를 곳이 있는 방향. 글 앞에 손가락을 움직일 방향의 화살표가 붙는다. 누를 곳이 아래면 위로 민다.
+ */
+internal class SayBubble(
+    private val context: Context,
+    message: String,
+    maxWidth: Float,
+    status: Boolean = false,
+    private val direction: ScrollDirection? = null,
+    /** 버튼 사이의 좁은 틈에 놓을 때. 글자는 그대로 두고 위아래 여백만 줄인다. */
+    compact: Boolean = false,
+) {
+    private val dp = context.resources.displayMetrics.density
+    private val padX = DotoriTokens.BUBBLE_PADDING_X_DP * dp
+    private val padY = dp * when {
+        compact -> COMPACT_PADDING_Y_DP
+        status -> DotoriTokens.STATUS_PADDING_Y_DP
+        context.isLargeText() -> DotoriTokens.BUBBLE_LARGE_PADDING_Y_DP
+        else -> DotoriTokens.BUBBLE_PADDING_Y_DP
+    }
+    private val gap = DotoriTokens.BUBBLE_DETAIL_GAP_DP * dp
+    private val arrowSpace = if (direction == null) 0f else (DotoriTokens.BUBBLE_ARROW_DP + DotoriTokens.BUBBLE_ARROW_GAP_DP) * dp
+    private val lines: List<StaticLayout>
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = (if (context.isNight()) DotoriTokens.SAY_DARK_ARGB else DotoriTokens.SAY_ARGB).toInt()
+    }
+    private val face = Path()
+
+    val width: Float
+    val height: Float
+
+    init {
+        val room = (maxWidth - 2 * padX - arrowSpace).toInt().coerceAtLeast(1)
+        lines = if (status) {
+            listOf(layout(message, R.font.kakao_big_sans_regular, DotoriTokens.SMALL_SP, DotoriTokens.ROW_LINE_EM, 0f, room))
+        } else {
+            val (first, rest) = splitSay(message)
+            listOfNotNull(
+                layout(first, R.font.kakao_big_sans_bold, DotoriTokens.BODY_SP, DotoriTokens.ROW_LINE_EM, DotoriTokens.STRONG_TRACKING_EM, room),
+                rest?.let { layout(it, R.font.kakao_big_sans_regular, DotoriTokens.SMALL_SP, DotoriTokens.BUBBLE_DETAIL_LINE_EM, 0f, room) },
+            )
+        }
+        // 접힌 글은 상자를 가장 긴 줄에 맞춘다. 그대로 두면 오른쪽에 빈칸이 남는다.
+        width = lines.maxOf { l -> ceil((0 until l.lineCount).maxOf(l::getLineWidth)) } + 2 * padX + arrowSpace
+        height = lines.sumOf { it.height } + gap * (lines.size - 1) + 2 * padY
+    }
+
+    private fun layout(text: String, @FontRes font: Int, size: Float, line: Float, tracking: Float, room: Int): StaticLayout {
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+            color = DotoriTokens.ON_SAY_ARGB.toInt()
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, context.resources.displayMetrics)
+            typeface = context.resources.getFont(font)
+            letterSpacing = tracking
+        }
+        val shown = SpannableString(withBackArrow(text.keepTogether()).text)
+        shown.setSpan(EvenLine((paint.textSize * line).roundToInt()), 0, shown.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        shown.indices.filter { shown[it] == ARROW_MARK }.forEach { at ->
+            shown.setSpan(ImageSpan(backArrow(paint), DynamicDrawableSpan.ALIGN_CENTER), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val builder = StaticLayout.Builder.obtain(shown, 0, shown.length, paint, room)
+            .setBreakStrategy(LineBreaker.BREAK_STRATEGY_BALANCED).setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE).setIncludePad(false)
+        // 낱말 가운데에서 끊지 않는 설정. 앱 안의 글(LineBreak.Heading)과 같다. 한국어는 안드로이드 15에서 확인했고, 13에서는 끊긴다.
+        if (Build.VERSION.SDK_INT >= 33) {
+            builder.setLineBreakConfig(
+                LineBreakConfig.Builder().setLineBreakStyle(LineBreakConfig.LINE_BREAK_STYLE_LOOSE)
+                    .setLineBreakWordStyle(LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE).build(),
+            )
+        }
+        return builder.build()
+    }
+
+    @SuppressLint("UseCompatLoadingForDrawables")
+    private fun backArrow(paint: TextPaint) = context.getDrawable(R.drawable.ic_back)!!.mutate().apply {
+        val side = (paint.textSize * ARROW_EM).roundToInt()
+        setBounds(0, 0, side, side)
+        setTint(paint.color)
+    }
+
+    /** [box]에 그린다. 꼬리([tail])가 있으면 토리 옆이라 네 모서리가 같고, 없으면 누를 곳 곁이라 오른쪽 아래 모서리만 작다. */
+    fun draw(canvas: Canvas, box: Box, tail: Box? = null) {
+        val round = DotoriTokens.BUBBLE_CORNER_DP * dp
+        val near = if (tail == null) DotoriTokens.BUBBLE_NEAR_CORNER_DP * dp else round
+        face.rewind()
+        face.addRoundRect(box.toRectF(), floatArrayOf(round, round, round, round, near, near, round, round), Path.Direction.CW)
+        canvas.drawPath(face, fill)
+        if (tail != null) {
+            val toRight = tail.left >= box.right
+            val root = if (toRight) tail.left - 1f else tail.right + 1f // 면과 1px 겹쳐 이음매가 보이지 않게
+            face.rewind()
+            face.moveTo(root, tail.top)
+            face.lineTo(if (toRight) tail.right else tail.left, (tail.top + tail.bottom) / 2)
+            face.lineTo(root, tail.bottom)
+            face.close()
+            canvas.drawPath(face, fill)
+        }
+        if (direction != null) drawArrow(canvas, box, up = direction == ScrollDirection.DOWN)
+        canvas.withTranslation(box.left + padX + arrowSpace, box.top + padY) {
+            lines.forEach {
+                it.draw(this)
+                translate(0f, it.height + gap)
+            }
+        }
+    }
+
+    private fun drawArrow(canvas: Canvas, box: Box, up: Boolean) {
+        val x = box.left + padX + DotoriTokens.BUBBLE_ARROW_DP * dp / 2
+        val y = (box.top + box.bottom) / 2
+        val half = DotoriTokens.BUBBLE_ARROW_DP * dp * ARROW_HALF * if (up) -1 else 1
+        val wing = DotoriTokens.BUBBLE_ARROW_DP * dp * ARROW_WING
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = DotoriTokens.ON_SAY_ARGB.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = DotoriTokens.BUBBLE_ARROW_LINE_DP * dp
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        face.rewind()
+        face.moveTo(x, y - half)
+        face.lineTo(x, y + half)
+        face.moveTo(x - wing, y + half - wing * if (up) -1 else 1)
+        face.lineTo(x, y + half)
+        face.lineTo(x + wing, y + half - wing * if (up) -1 else 1)
+        canvas.drawPath(face, line)
+    }
+
+    /** 줄 높이를 글자 위아래에 똑같이 나눈다. */
+    private class EvenLine(private val height: Int) : LineHeightSpan {
+        override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanTop: Int, lineTop: Int, metrics: Paint.FontMetricsInt) {
+            val extra = height - (metrics.descent - metrics.ascent)
+            metrics.descent += extra / 2
+            metrics.ascent = metrics.descent - height
+            metrics.top = metrics.ascent
+            metrics.bottom = metrics.descent
+        }
+    }
+
+    companion object {
+        private const val ARROW_MARK = '\uFFFD'
+        private const val ARROW_EM = 0.8f
+        private const val COMPACT_PADDING_Y_DP = 2f
+
+        /** 화살표의 자루 절반과 날개. 화살표의 크기에 곱한다. */
+        private const val ARROW_HALF = 0.3f
+        private const val ARROW_WING = 0.26f
+
+        private fun Context.isLargeText() = resources.configuration.fontScale >= DotoriTokens.BUBBLE_LARGE_SCALE
+
+        /** 누를 곳 곁이나 화면 맨 위아래에 둘 때의 최대 너비(px). 폰 글자를 키우면 화면 끝 여백까지 쓴다. */
+        fun widthNear(context: Context, screenWidth: Float): Float {
+            val dp = context.resources.displayMetrics.density
+            val room = screenWidth - 2 * DotoriTokens.OVERLAY_SCREEN_MARGIN_DP * dp
+            return if (context.isLargeText()) room else minOf(DotoriTokens.BUBBLE_MAX_WIDTH_DP * dp, room)
+        }
+
+        /** 토리 옆에 둘 때의 최대 너비(px). 화살표가 붙으면([arrow]) 화면 끝 여백까지 쓴다. */
+        fun widthBeside(context: Context, tori: Box, screenWidth: Float, arrow: Boolean = false): Float {
+            val dp = context.resources.displayMetrics.density
+            val side = if (tori.left + tori.right > screenWidth) tori.left else screenWidth - tori.right
+            val room = side - (DotoriTokens.BUBBLE_TORI_GAP_DP + (if (arrow) 1 else 2) * DotoriTokens.OVERLAY_SCREEN_MARGIN_DP) * dp
+            return minOf((if (arrow) DotoriTokens.BUBBLE_ARROW_MAX_WIDTH_DP else DotoriTokens.BUBBLE_TORI_MAX_WIDTH_DP) * dp, room)
+        }
+    }
+}
+
+internal fun Box.toRectF() = RectF(left, top, right, bottom)

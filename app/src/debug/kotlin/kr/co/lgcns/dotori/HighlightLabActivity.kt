@@ -17,6 +17,7 @@ import android.widget.TextView
 import kr.co.lgcns.dotori.guide.highlight.HighlightCommand
 import kr.co.lgcns.dotori.guide.highlight.HighlightSession
 import kr.co.lgcns.dotori.interaction.overlay.Box
+import kr.co.lgcns.dotori.interaction.overlay.HighlightScene
 import kr.co.lgcns.dotori.interaction.overlay.HighlightView
 import kr.co.lgcns.dotori.interaction.overlay.ToriAvoidance
 import kr.co.lgcns.dotori.interaction.overlay.ToriButtonPlacement
@@ -131,13 +132,13 @@ class HighlightLabActivity : Activity() {
         when (command) {
             is HighlightCommand.Show -> {
                 clearHighlight()
-                val view = HighlightView(
-                    this, command.target, command.message,
+                val scene = HighlightScene(
+                    command.target, command.message,
                     neighbors = neighbors.map { mock.toScreen(it) },
                     // 시험 화면에는 역 목록과 열차 목록이 한 화면에 같이 있어, 강조 대상 말고 모든 칸을 피하게 한다.
                     keepClear = mock.allCells().filter { mock.toScreen(it) != command.target }.map { mock.toScreen(it) },
-                    onArea = ::avoidTori,
                 )
+                val view = HighlightView(this, scene, onArea = ::avoidTori)
                 stage.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
                 highlight = view
                 session.displayed(command.step)

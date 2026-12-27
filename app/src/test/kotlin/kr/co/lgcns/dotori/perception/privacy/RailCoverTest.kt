@@ -4,13 +4,16 @@ import android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVE
 import android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.interaction.overlay.ToriButtonPlacement
+import kr.co.lgcns.dotori.interaction.overlay.ToriPicture
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.resolver.ButtonHit
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 import kr.co.lgcns.dotori.perception.resolver.guidePosition
+import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class RailCoverTest {
     private val screen = RailTargets(1, PixelBox(0, 0, 1080, 2340), listOf(
@@ -22,10 +25,14 @@ class RailCoverTest {
         ButtonHit(RailControl.SEAT, 8, PixelBox(551, 830, 979, 965)),
     ))
     private val search = C1Target(5, "열차 조회")
+    /** 토리 버튼의 창. 그림(60 x 70)보다 그림자 자리만큼 사방으로 넓다. */
     private fun button(density: Float): PixelBox {
         val spot = ToriButtonPlacement.start(1080, 2340, density)
-        val size = ToriButtonPlacement.sizePx(density)
-        return PixelBox(spot.x, spot.y, spot.x + size, spot.y + size)
+        val space = (DotoriTokens.TORI_SHADOW_SPACE_DP * density).roundToInt()
+        return PixelBox(
+            spot.x - space, spot.y - space,
+            spot.x + ToriButtonPlacement.sizePx(density) + space, spot.y + ToriPicture.heightPx(density) + space,
+        )
     }
 
     private fun withTori(box: PixelBox, ownId: Int?, external: PixelBox? = null): RailTargets {

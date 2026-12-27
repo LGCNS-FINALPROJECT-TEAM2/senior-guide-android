@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -58,6 +59,10 @@ import kr.co.lgcns.dotori.ui.theme.LocalDotoriColors
 import kr.co.lgcns.dotori.ui.tori.Tori
 import kr.co.lgcns.dotori.ui.tori.ToriPose
 import kr.co.lgcns.dotori.ui.tori.motionAllowed
+import kotlin.math.min
+
+/** 카드의 윗선. 그 위에는 토리만 있다. 다른 앱 위의 창이 토리의 양옆을 비워 둘 때 읽는다. */
+internal val CardTop = HorizontalAlignmentLine(::min)
 
 /** 카드의 종류. 무엇이 카드에서 가장 큰지가 다르다. */
 enum class CardKind {
@@ -148,7 +153,7 @@ fun DotoriCard(
         val top = (seat - overlap).coerceAtLeast(0)
         val toriBox = if (seat > 0) seats.first().measure(Constraints.fixed(constraints.maxWidth, seat)) else null
         val mark = if (seat > 0) marks.firstOrNull()?.measure(Constraints()) else null
-        layout(constraints.maxWidth, top + card.height) {
+        layout(constraints.maxWidth, top + card.height, mapOf(CardTop to top)) {
             toriBox?.place(0, 0)
             mark?.place(
                 x = constraints.maxWidth / 2 + (seat * DotoriTokens.OFFLINE_MARK_SIDE_RATIO).toInt() - DotoriTokens.OFFLINE_MARK_RING_DP.dp.roundToPx(),

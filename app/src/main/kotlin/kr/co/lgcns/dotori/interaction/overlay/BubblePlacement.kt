@@ -3,8 +3,9 @@ package kr.co.lgcns.dotori.interaction.overlay
 /**
  * 말풍선 꼬리가 가리키는 쪽. 말풍선이 강조 아래에 있으면 꼬리는 위(UP)를 가리킨다.
  * NONE은 강조 바로 위아래가 막혀 화면 맨 위나 맨 아래 빈 곳에 둔 경우다. 멀리 떨어져 있어 꼬리를 그리지 않는다.
+ * LEFT · RIGHT는 누를 곳이 없어 토리 옆에 둔 경우다. 꼬리를 실제로 그리는 것은 이 둘뿐이다(누를 곳은 테두리가 알려 준다, 12/26 해원님).
  */
-enum class TailDirection { UP, DOWN, NONE }
+enum class TailDirection { UP, DOWN, LEFT, RIGHT, NONE }
 
 /**
  * 말풍선 자리.
@@ -32,6 +33,7 @@ data class BubbleSpot(
  *   부르는 쪽([HighlightView])은 이때 말풍선을 그리지 않고 보류한다(가는날 · 역 교환 아이콘 가림 0건).
  * - 상태 표시줄 · 내비게이션 바([safeTop], [safeBottom])는 덮지 않는다. 오버레이 창은 시스템 바 위까지 그려지기 때문이다.
  * - 가로는 대상 가운데에 맞추되 화면 여백 안에 둔다. 꼬리는 대상 가운데를 가리키되 말풍선 모서리 안에 머문다.
+ * - 비켜야 할 곳에 걸리면 다음 순서로 넘어가기 전에 같은 줄에서 옆으로 밀어 본다([place]의 shift). 가운데에서 가까운 쪽부터 본다.
  */
 object BubblePlacement {
     fun place(
@@ -48,21 +50,23 @@ object BubblePlacement {
         keepClear: List<Box> = emptyList(),
         safeTop: Float = 0f,
         safeBottom: Float = 0f,
+        /** 위아래에 [gap]만큼 띄울 자리가 없을 때 쓰는 좁은 간격. */
+        tightGap: Float = gap,
+        /** 같은 줄에서 옆으로 미는 한 걸음. 0이면 밀지 않는다. */
+        shift: Float = 0f,
     ): BubbleSpot {
         val top = safeTop + margin
         val bottom = screenHeight - safeBottom - margin
         val width = bubbleWidth.coerceAtMost(screenWidth - 2 * margin)
         val center = (highlight.left + highlight.right) / 2
-        val left = (center - width / 2).coerceIn(margin, (screenWidth - margin - width).coerceAtLeast(margin))
-        val belowTop = highlight.bottom + gap + tailHeight
-        val aboveTop = highlight.top - gap - tailHeight - bubbleHeight
-        val below = Box(left, belowTop, left + width, belowTop + bubbleHeight)
-        val above = Box(left, aboveTop, left + width, aboveTop + bubbleHeight)
+        val last = (screenWidth - margin - width).coerceAtLeast(margin)
+        val left = (center - width / 2).coerceIn(margin, last)
+        fun below(space: Float) = highlight.bottom + space + tailHeight
+        fun above(space: Float) = highlight.top - space - tailHeight - bubbleHeight
 
         fun fits(b: Box) = b.top >= top && b.bottom <= bottom
         fun covered(b: Box) = keepClear.sumOf { it.overlapArea(b).toDouble() }.toFloat()
 
-        val topBand = Box(left, top, left + width, top + bubbleHeight)
         val bottomBand = Box(left, bottom - bubbleHeight, left + width, bottom)
         fun tailX(b: Box): Float {
             val min = b.left + corner + tailHalfWidth
@@ -74,18 +78,19 @@ object BubblePlacement {
             return when (tail) {
                 TailDirection.DOWN -> Box(x - tailHalfWidth, b.bottom, x + tailHalfWidth, b.bottom + tailHeight)
                 TailDirection.UP -> Box(x - tailHalfWidth, b.top - tailHeight, x + tailHalfWidth, b.top)
-                TailDirection.NONE -> null
+                else -> null
             }
         }
         // 몸통과 꼬리가 덮는 넓이의 합.
         fun coveredWithTail(b: Box, tail: TailDirection) = covered(b) + (tailArea(b, tail)?.let(::covered) ?: 0f)
 
-        val options = listOf(
-            above to TailDirection.DOWN,
-            below to TailDirection.UP,
-            topBand to TailDirection.NONE,
-            bottomBand to TailDirection.NONE,
-        ).filter { fits(it.first) && !it.first.overlaps(highlight) }
+        val rows = listOf(gap, tightGap).distinct().flatMap { listOf(above(it) to TailDirection.DOWN, below(it) to TailDirection.UP) } +
+            listOf(top to TailDirection.NONE, bottom - bubbleHeight to TailDirection.NONE)
+        val lefts = slides(left, margin, last, shift)
+        // 맨 위와 맨 아래의 띠도 누를 곳의 테두리에 닿지 않게 좁은 간격만큼은 띄운다.
+        val around = highlight.expand(tightGap)
+        val options = rows.flatMap { (y, tail) -> lefts.map { Box(it, y, it + width, y + bubbleHeight) to tail } }
+            .filter { (box, tail) -> fits(box) && !box.overlaps(if (tail == TailDirection.NONE) around else highlight) }
         val chosen = options.firstOrNull { coveredWithTail(it.first, it.second) == 0f }
             ?: options.minByOrNull { coveredWithTail(it.first, it.second) }
             // 위아래 모두 화면을 넘으면(대상이 아주 클 때) 화면 아래쪽 안에 붙인다.
@@ -94,6 +99,69 @@ object BubblePlacement {
         // 큰 글자 · 작은 창으로 말풍선이 표시 가능한 영역보다 크면 어디에 둬도 넘치므로 보류한다.
         val clear = fits(box) && coveredWithTail(box, tail) == 0f && !box.overlaps(highlight)
         return BubbleSpot(box, tail, tailX(box), clear, tailArea(box, tail))
+    }
+
+    /** [from]에서 시작해 양옆으로 [step]씩 벌어지며 [least] ~ [most] 안의 자리를 가까운 것부터 늘어놓는다. */
+    private fun slides(from: Float, least: Float, most: Float, step: Float): List<Float> {
+        if (step <= 0f) return listOf(from)
+        val far = maxOf(from - least, most - from)
+        return listOf(from) + generateSequence(step) { it + step }.takeWhile { it < far + step }
+            .flatMap { sequenceOf((from - it).coerceAtLeast(least), (from + it).coerceAtMost(most)) }.distinct().filter { it != from }
+    }
+
+    /**
+     * 여러 줄을 함께 밝힌 목록(303)의 말풍선. [find]는 밝힌 줄을 받아 자리를 찾는다.
+     * 자리가 없으면 맨 아래 줄을 강조에서 빼고 다시 찾는다. 그 줄은 덮어도 밀어서 볼 수 있지만, 말풍선이 없으면 무엇을 할지 알 수 없다.
+     * 남는 것이 [LEAST_ROWS]개보다 적어지면 빼지 않는다.
+     *
+     * @return 밝힐 줄과 말풍선 자리.
+     */
+    fun amongRows(rows: List<Box>, find: (List<Box>) -> BubbleSpot): Pair<List<Box>, BubbleSpot> {
+        val all = find(rows)
+        if (all.clear || rows.isEmpty()) return rows to all
+        val lowest = rows.maxBy { it.top }
+        val fewer = rows.filterNot { it.top < lowest.bottom && lowest.top < it.bottom }
+        if (fewer.size < LEAST_ROWS) return rows to all
+        val spot = find(fewer)
+        return if (spot.clear) fewer to spot else rows to all
+    }
+
+    private const val LEAST_ROWS = 3
+
+    /**
+     * 누를 곳이 없는 말풍선(305 · 311 · 315)과 상태의 자리: 토리 옆 [gap]. 토리가 화면 오른쪽에 있으면 왼쪽에 두고, 꼬리는 토리를 향한다.
+     * [keepClear]를 덮거나 화면을 넘으면 clear=false다. 그때는 부르는 쪽이 [alone]으로 화면 맨 위부터 찾는다.
+     */
+    fun besideTori(
+        tori: Box,
+        bubbleWidth: Float,
+        bubbleHeight: Float,
+        screenWidth: Float,
+        screenHeight: Float,
+        margin: Float,
+        gap: Float,
+        tailWidth: Float,
+        tailHeight: Float,
+        keepClear: List<Box> = emptyList(),
+        safeTop: Float = 0f,
+        safeBottom: Float = 0f,
+    ): BubbleSpot {
+        val onRight = tori.left + tori.right > screenWidth
+        val left = if (onRight) tori.left - gap - bubbleWidth else tori.right + gap
+        val middle = (tori.top + tori.bottom) / 2
+        val top = safeTop + margin
+        val bottom = screenHeight - safeBottom - margin
+        val y = (middle - bubbleHeight / 2).coerceIn(top, maxOf(top, bottom - bubbleHeight))
+        val box = Box(left, y, left + bubbleWidth, y + bubbleHeight)
+        val tail = if (onRight) {
+            Box(box.right, middle - tailHeight / 2, box.right + tailWidth, middle + tailHeight / 2)
+        } else {
+            Box(box.left - tailWidth, middle - tailHeight / 2, box.left, middle + tailHeight / 2)
+        }
+        val fits = box.left >= margin && box.right <= screenWidth - margin && bubbleHeight <= bottom - top &&
+            tail.top >= box.top && tail.bottom <= box.bottom
+        val clear = fits && keepClear.none { it.overlaps(box) || it.overlaps(tail) }
+        return BubbleSpot(box, if (onRight) TailDirection.RIGHT else TailDirection.LEFT, (tail.left + tail.right) / 2, clear, tail)
     }
 
     /**

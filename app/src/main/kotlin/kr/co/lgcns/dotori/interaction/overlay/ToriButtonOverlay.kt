@@ -8,11 +8,14 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import kr.co.lgcns.dotori.ui.design.DotoriTokens
+import kr.co.lgcns.dotori.ui.tori.ToriPose
+import kotlin.math.roundToInt
 
 /**
  * 201 토리 버튼 창. 접근성 서비스가 다른 앱 위에 하나만 띄운다.
  *
- * - 창 크기는 버튼 크기(60dp)와 같고 FLAG_NOT_TOUCH_MODAL이라, 버튼 밖 터치는 대상 앱으로 그대로 간다.
+ * - 창 크기는 토리의 그림(60 x 70)에 그림자 자리 4를 더한 것이고 FLAG_NOT_TOUCH_MODAL이라, 버튼 밖 터치는 대상 앱으로 그대로 간다.
  * - FLAG_NOT_FOCUSABLE이라 키보드 입력과 뒤로 가기를 가져가지 않는다.
  * - [show]를 두 번 불러도 창은 하나다([SingleOverlay]). [hide] 뒤에는 남는 창이 없다.
  *
@@ -21,13 +24,14 @@ import android.view.WindowManager
  *
  * - 강조와 겹치면 [avoid]로 잠시 비켜 준다(3.4.1.3, [ToriAvoidance]). 겹침이 풀리면 원래 자리로 돌아온다.
  *   숨길 때는 터치도 받지 않아(FLAG_NOT_TOUCHABLE) 그 자리의 대상 앱 버튼이 그대로 눌린다. 음성 · 진동은 내지 않는다.
+ * - 카드가 떠 있는 동안에는 보이지 않는다([hideForCard]). 토리 옆의 말과 상태는 [say] · [status]로 띄운다.
  *
  * [context]는 TYPE_ACCESSIBILITY_OVERLAY를 띄울 수 있는 접근성 서비스여야 한다.
  */
 internal class ToriButtonOverlay(
     private val context: Context,
     private val onTap: () -> Unit,
-) {
+) : ToriOnStage {
     private val wm: WindowManager = context.getSystemService(WindowManager::class.java)
     private val density: Float get() = context.resources.displayMetrics.density
 
@@ -41,15 +45,26 @@ internal class ToriButtonOverlay(
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.TOP or Gravity.START
+        fitInsetsTypes = 0
         title = "DotoriToriButton"
     }
 
     private var origin = ToriSpot(0, 0)
 
+    /** 지금 자리. 창의 왼쪽 위가 아니라 그림의 왼쪽 위다. 창은 그림자 자리만큼 더 넓다. */
+    private var spot = ToriSpot(0, 0)
+        set(value) {
+            field = value
+            val space = (DotoriTokens.TORI_SHADOW_SPACE_DP * density).roundToInt()
+            params.x = value.x - space
+            params.y = value.y - space
+        }
+
     /** 사용자가 둔(손을 뗀) 자리. 비켜 준 뒤 돌아올 곳이다. */
     private var home: ToriSpot? = null
     private var areas: List<Box> = emptyList()
-    private var dragging = false
+    override var dragging = false
+        private set
 
     /** 지금 자리 상태(디버그 · 시험용). */
     var move: ToriMove = ToriMove.Home
@@ -61,6 +76,61 @@ internal class ToriButtonOverlay(
     )
 
     val isShowing: Boolean get() = single.isShowing
+
+    private val beside by lazy { ToriSayOverlay(context, wm) }
+    private var line: Line? = null
+    private var hiddenForCard = false
+
+    /** 토리 옆에 띄운 글. [status]면 「생각 중」처럼 지금 하는 일이다. */
+    private class Line(val text: String, val status: Boolean)
+
+    override val box: Box? get() = ToriPicture.box(spot, density).takeIf { single.isShowing && move != ToriMove.Hidden && !hiddenForCard }
+
+    override var pose: ToriPose = ToriPose.Calm
+        set(value) {
+            field = value
+            single.current?.pose = value
+        }
+
+    override fun boxWith(areas: List<Box>): Box? {
+        val base = home?.takeIf { single.isShowing } ?: return null
+        return when (val next = decide(base, areas)) {
+            ToriMove.Home -> ToriPicture.box(base, density)
+            is ToriMove.Aside -> ToriPicture.box(next.spot, density)
+            ToriMove.Hidden -> null
+        }
+    }
+
+    override fun hideForCard(open: Boolean) {
+        hiddenForCard = open
+        single.current?.hiddenForCard = open
+        if (open) say(null)
+        OverlayStage.toriMoved()
+    }
+
+    override fun say(text: String?, pose: ToriPose): Boolean {
+        val shown = write(text?.let { Line(it, status = false) })
+        // 못 띄웠으면 잊는다. 부르는 쪽이 다른 곳에 보인다.
+        if (!shown) line = null
+        this.pose = if (shown) pose else ToriPose.Calm
+        return shown
+    }
+
+    /** 지금 하는 일을 토리 옆에 띄운다(「생각 중」 「기다리는 중」). null이면 지운다. 끄는 동안에는 숨고, 손을 떼면 다시 보인다. */
+    fun status(text: String?): Boolean {
+        pose = if (text == null) ToriPose.Calm else ToriPose.Think
+        return write(text?.let { Line(it, status = true) })
+    }
+
+    private fun write(next: Line?): Boolean {
+        line = next
+        val seat = box
+        if (next == null || seat == null || dragging) {
+            beside.hide()
+            return false
+        }
+        return beside.show(next.text, next.status, seat)
+    }
 
     // Read the live view each time. Reattaching the overlay can change its window ID.
     fun currentWindowId(): Int? {
@@ -85,6 +155,8 @@ internal class ToriButtonOverlay(
     }
 
     fun hide(): Boolean {
+        OverlayStage.leave(this)
+        say(null)
         areas = emptyList()
         move = ToriMove.Home
         retries.stop()
@@ -95,6 +167,7 @@ internal class ToriButtonOverlay(
     private fun attempt(): Boolean {
         if (!retries.wanted) return false
         val shown = single.show(::create)
+        if (shown) OverlayStage.enter(this)
         if (single.lastFailure != null && retries.next()) {
             main.postDelayed(retry, RETRY_DELAY_MS)
         }
@@ -103,12 +176,10 @@ internal class ToriButtonOverlay(
 
     private fun create(): ToriButtonView {
         val bounds = wm.currentWindowMetrics.bounds
-        val size = ToriButtonPlacement.sizePx(density)
-        val spot = ToriButtonPlacement.start(bounds.width(), bounds.height(), density)
-        params.width = size
-        params.height = size
-        params.x = spot.x
-        params.y = spot.y
+        val space = (DotoriTokens.TORI_SHADOW_SPACE_DP * density).roundToInt()
+        params.width = ToriButtonPlacement.sizePx(density) + 2 * space
+        params.height = ToriPicture.heightPx(density) + 2 * space
+        spot = ToriButtonPlacement.start(bounds.width(), bounds.height(), density)
         home = spot
         move = ToriMove.Home
         return ToriButtonView(
@@ -116,16 +187,19 @@ internal class ToriButtonOverlay(
             onTap = onTap,
             onGrab = {
                 dragging = true
-                origin = ToriSpot(params.x, params.y)
+                origin = spot
+                beside.hide()
             },
             onMove = { dx, dy -> place(origin.x + dx, origin.y + dy, settle = false) },
             onDrop = {
-                place(params.x, params.y, settle = true)
-                home = ToriSpot(params.x, params.y)
+                place(spot.x, spot.y, settle = true)
+                home = spot
                 dragging = false
                 arrange()
+                write(line)
+                OverlayStage.toriMoved()
             },
-        )
+        ).also { it.pose = pose }
     }
 
     /**
@@ -137,20 +211,22 @@ internal class ToriButtonOverlay(
         if (!dragging) arrange()
     }
 
+    private fun decide(base: ToriSpot, areas: List<Box>): ToriMove {
+        val bounds = wm.currentWindowMetrics.bounds
+        return ToriPicture.decide(base, bounds.width(), bounds.height(), density, areas)
+    }
+
     private fun arrange() {
         val view = single.current ?: return
         val base = home ?: return
-        val bounds = wm.currentWindowMetrics.bounds
-        val next = ToriAvoidance.decide(base, bounds.width(), bounds.height(), density, areas)
+        val next = decide(base, areas)
         if (next == move) return
         move = next
-        val spot = when (next) {
-            ToriMove.Home -> base
-            is ToriMove.Aside -> next.spot
-            ToriMove.Hidden -> ToriSpot(params.x, params.y)
+        when (next) {
+            ToriMove.Home -> spot = base
+            is ToriMove.Aside -> spot = next.spot
+            ToriMove.Hidden -> Unit
         }
-        params.x = spot.x
-        params.y = spot.y
         params.flags = if (next == ToriMove.Hidden) {
             params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         } else {
@@ -162,23 +238,25 @@ internal class ToriButtonOverlay(
         } catch (_: IllegalArgumentException) {
             // 창이 먼저 사라진 경우. 다음 표시 때 원래 자리로 띄운다.
         }
+        line?.let(::write)
+        OverlayStage.toriMoved()
     }
 
     private fun place(x: Int, y: Int, settle: Boolean) {
         val view = single.current ?: return
         val bounds = wm.currentWindowMetrics.bounds
-        val spot = if (settle) {
-            ToriButtonPlacement.settle(x, y, bounds.width(), bounds.height(), density)
+        val bottom = bounds.height() - ToriPicture.extraPx(density)
+        spot = if (settle) {
+            ToriButtonPlacement.settle(x, y, bounds.width(), bottom, density)
         } else {
-            ToriButtonPlacement.follow(x, y, bounds.width(), bounds.height(), density)
+            ToriButtonPlacement.follow(x, y, bounds.width(), bottom, density)
         }
-        params.x = spot.x
-        params.y = spot.y
         try {
             wm.updateViewLayout(view, params)
         } catch (_: IllegalArgumentException) {
             // 끄는 중에 창이 먼저 사라진 경우. 다음 표시 때 새 자리로 띄운다.
         }
+        OverlayStage.toriMoved()
     }
 
     companion object {
