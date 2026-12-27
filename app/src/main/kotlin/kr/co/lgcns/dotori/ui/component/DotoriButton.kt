@@ -38,6 +38,8 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -135,7 +137,8 @@ private fun ButtonContent(
 }
 
 @Composable
-private fun ButtonIcon(painter: Painter) = Icon(painter, contentDescription = null, Modifier.size(DotoriTokens.BUTTON_ICON_DP.dp))
+private fun ButtonIcon(painter: Painter, roomy: Boolean) =
+    Icon(painter, contentDescription = null, Modifier.size((if (roomy) DotoriTokens.TALK_CELL_ICON_DP else DotoriTokens.BUTTON_ICON_DP).dp))
 
 /**
  * 주요 버튼. 이 화면이 묻는 일 하나에만 쓴다. 누르면 짧은 진동을 함께 준다.
@@ -145,6 +148,7 @@ private fun ButtonIcon(painter: Painter) = Icon(painter, contentDescription = nu
  *
  * @param state [ButtonState.Waiting] · [ButtonState.Listening]이면 [label]에 하는 일의 이름을 준다.
  * @param level 듣는 중에 눈동자를 움직일 소리의 크기([DotoriEyes]).
+ * @param roomy 말하기 버튼 그룹([TalkButtons])의 칸이면 true. 아이콘이나 두 눈과 글 사이를 벌리고, 기다리는 두 눈도 줄이지 않는다.
  */
 @Composable
 fun DotoriPrimaryButton(
@@ -155,6 +159,7 @@ fun DotoriPrimaryButton(
     state: ButtonState = ButtonState.Ready,
     icon: Painter? = null,
     level: () -> Float? = { null },
+    roomy: Boolean = false,
 ) {
     val colors = LocalDotoriColors.current
     val view = LocalView.current
@@ -165,7 +170,8 @@ fun DotoriPrimaryButton(
             haptics.play(DotoriHaptic.PRIMARY)
             onClick()
         },
-        color = if (state == ButtonState.Listening) colors.working else if (ready) colors.ink else Color.Transparent,
+        // 면이 없는 상태는 카드 색에서 투명도만 뺀 것이다. 검정 투명으로 두면 듣는 색이 사라지는 동안 회색이 비친다.
+        color = if (state == ButtonState.Listening) colors.working else if (ready) colors.ink else colors.card.copy(alpha = 0f),
         pressedColor = colors.inkPressed,
         contentColor = when {
             state == ButtonState.Listening -> colors.onWorking
@@ -175,19 +181,30 @@ fun DotoriPrimaryButton(
         },
         modifier = modifier
             .heightIn(min = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp)
-            // 기다리는 동안에는 하는 일의 이름을 한 번 읽는다.
-            .semantics { if (state == ButtonState.Waiting) liveRegion = LiveRegionMode.Polite },
+            // 듣거나 기다리는 동안에는 누를 것이 아니라 상태다. 「버튼, 사용할 수 없음」 없이 하는 일의 이름만 한 번 읽는다.
+            .then(
+                if (state == ButtonState.Ready) {
+                    Modifier
+                } else {
+                    Modifier.clearAndSetSemantics {
+                        contentDescription = label
+                        liveRegion = LiveRegionMode.Polite
+                    }
+                },
+            ),
         enabled = ready,
     ) {
+        val eyesGap = if (roomy) DotoriTokens.TALK_CELL_GAP_DP else DotoriTokens.WAITING_EYES_GAP_DP
         when (state) {
             ButtonState.Ready -> ButtonContent(
                 label, strong = enabled, DotoriTokens.BUTTON_PADDING_DP, DotoriTokens.PRIMARY_LEAST_PADDING_DP,
-                icon = icon?.let { { ButtonIcon(it) } },
+                gap = if (roomy) DotoriTokens.TALK_CELL_GAP_DP else DotoriTokens.BUTTON_ICON_GAP_DP,
+                icon = icon?.let { { ButtonIcon(it, roomy) } },
             )
-            ButtonState.Waiting -> ButtonContent(label, strong = false, padding = 0f, leastPadding = 0f, DotoriTokens.WAITING_EYES_GAP_DP) {
-                DotoriEyes(EyesMode.Waiting, scale = DotoriTokens.WAITING_EYES_SCALE)
+            ButtonState.Waiting -> ButtonContent(label, strong = false, padding = 0f, leastPadding = 0f, eyesGap) {
+                DotoriEyes(EyesMode.Waiting, scale = if (roomy) 1f else DotoriTokens.WAITING_EYES_SCALE)
             }
-            ButtonState.Listening -> ButtonContent(label, strong = true, padding = 0f, leastPadding = 0f, DotoriTokens.WAITING_EYES_GAP_DP) {
+            ButtonState.Listening -> ButtonContent(label, strong = true, padding = 0f, leastPadding = 0f, eyesGap) {
                 DotoriEyes(EyesMode.Listening, level = level)
             }
         }
@@ -198,6 +215,8 @@ fun DotoriPrimaryButton(
  * 보조 버튼. 다른 길이나 그대로 두기에 쓴다. 높이와 글자 크기는 주요 버튼과 같고 색만 물러난다.
  *
  * @param danger 되돌릴 수 없는 일(114 탈퇴하기 등)이면 true. 글이 빨간색이 된다.
+ * @param plain 이미 면이 있는 그룹 안의 버튼([TalkButtons]의 「글자로 쓰기」)이면 true. 면은 누르는 동안에만 보인다.
+ * @param roomy [DotoriPrimaryButton]과 같다.
  */
 @Composable
 fun DotoriSecondaryButton(
@@ -207,11 +226,13 @@ fun DotoriSecondaryButton(
     enabled: Boolean = true,
     danger: Boolean = false,
     icon: Painter? = null,
+    plain: Boolean = false,
+    roomy: Boolean = false,
 ) {
     val colors = LocalDotoriColors.current
     PressSurface(
         onClick = onClick,
-        color = if (enabled) colors.soft else Color.Transparent,
+        color = if (plain) colors.soft.copy(alpha = 0f) else if (enabled) colors.soft else Color.Transparent,
         pressedColor = colors.softPressed,
         contentColor = if (!enabled) colors.sub else if (danger) colors.error else colors.ink,
         modifier = modifier.heightIn(min = DotoriTokens.SECONDARY_BUTTON_HEIGHT_DP.dp),
@@ -219,7 +240,8 @@ fun DotoriSecondaryButton(
     ) {
         ButtonContent(
             label, strong = false, DotoriTokens.BUTTON_PADDING_DP, DotoriTokens.SECONDARY_LEAST_PADDING_DP,
-            icon = icon?.let { { ButtonIcon(it) } },
+            gap = if (roomy) DotoriTokens.TALK_CELL_GAP_DP else DotoriTokens.BUTTON_ICON_GAP_DP,
+            icon = icon?.let { { ButtonIcon(it, roomy) } },
         )
     }
 }
@@ -278,7 +300,7 @@ fun DotoriButtonGroup(
 
 /** 버튼 하나의 자리. [order]가 작은 것을 TalkBack이 먼저 읽는다. */
 @Composable
-private fun GroupSlot(order: Float, button: (@Composable () -> Unit)?) {
+internal fun GroupSlot(order: Float, button: (@Composable () -> Unit)?) {
     if (button == null) return
     Box(Modifier.semantics { isTraversalGroup = true; traversalIndex = order }, propagateMinConstraints = true) { button() }
 }

@@ -20,6 +20,7 @@ data class DotoriColors(
     val segmentSelected: Color,
     val cardEdge: Color, val cardLift: Color,
     val homeGroupBorder: Color,
+    val leaf: Color,
 )
 
 internal val LightDotoriColors = DotoriColors(
@@ -35,6 +36,7 @@ internal val LightDotoriColors = DotoriColors(
     segmentSelected = Color(T.SEGMENT_SELECTED_ARGB),
     cardEdge = Color(T.CARD_EDGE_ARGB), cardLift = Color(T.CARD_LIFT_ARGB),
     homeGroupBorder = Color(T.HOME_GROUP_BORDER_ARGB),
+    leaf = Color(T.LEAF_ARGB),
 )
 
 internal val DarkDotoriColors = DotoriColors(
@@ -50,6 +52,7 @@ internal val DarkDotoriColors = DotoriColors(
     segmentSelected = Color(T.SEGMENT_SELECTED_DARK_ARGB),
     cardEdge = Color(T.CARD_EDGE_DARK_ARGB), cardLift = Color(T.CARD_LIFT_DARK_ARGB),
     homeGroupBorder = Color(T.HOME_GROUP_BORDER_DARK_ARGB),
+    leaf = Color(T.LEAF_DARK_ARGB),
 )
 
 val LocalDotoriColors = staticCompositionLocalOf { LightDotoriColors }

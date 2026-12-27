@@ -110,9 +110,13 @@ object DotoriTokens {
     /** 작은 버튼(오른쪽 위의 설정 · 그만하기). 보이는 면은 40이고 누르는 자리는 56이다. */
     const val SMALL_BUTTON_HEIGHT_DP = 40f
     const val SMALL_BUTTON_PADDING_DP = 14f
+    /** 글자를 키워 글이 높이를 넘을 때 위아래로 남길 여백. */
+    const val SMALL_BUTTON_PADDING_Y_DP = 4f
     const val SMALL_BUTTON_CORNER_DP = 13f
+    /** 누르는 자리가 양옆으로 나가는 폭. 위아래로는 [MIN_TOUCH_TARGET_DP]가 될 만큼 나간다. */
+    const val SMALL_BUTTON_TOUCH_X_DP = 6f
 
-    // 홈의 버튼 그룹(109 · 202). 면은 늘 CARD이고 듣는 중에는 오른쪽 칸만 WORKING이 된다
+    // 홈의 버튼 그룹(109 · 202). 면은 늘 CARD이고 듣는 중에는 오른쪽 칸만 WORKING이 된다. 칸의 값은 맨 끝의 「홈과 듣기」에 있다
     const val HOME_GROUP_MARGIN_DP = 20f
     const val HOME_GROUP_PADDING_DP = 6f
     const val HOME_GROUP_CORNER_DP = 22f
@@ -340,4 +344,112 @@ object DotoriTokens {
     const val LOADING_MS = 1500
     /** 카드의 토리가 사용자를 본 뒤 아래를 내려다보기까지. */
     const val TORI_LOOK_DOWN_MS = 750L
+
+    // ── 홈과 듣기 ── 109 · 202 · 203
+    /** 버튼 그룹의 오른쪽 칸이 안쪽 폭에서 차지하는 비율. 360dp 폰에서 187이고 두 눈과 「듣고 있어요」가 딱 들어간다. */
+    const val TALK_RIGHT_RATIO = 0.607f
+    const val TALK_CELL_PADDING_DP = 16f
+    /** 아이콘이나 두 눈과 글 사이. 카드의 버튼보다 넓다. */
+    const val TALK_CELL_GAP_DP = 10f
+    const val TALK_CELL_ICON_DP = 26f
+    /** 마이크가 이 안에 열리면 기다리는 모습을 거치지 않고 바로 듣는 모습이 된다. */
+    const val MIC_OPEN_WAIT_MS = 500L
+
+    // 상단 바: 왼쪽에 로고나 뒤로, 오른쪽에 작은 버튼 하나
+    const val TOP_BAR_HEIGHT_DP = 56f
+    const val TOP_BAR_PADDING_DP = 20f
+    /** 뒤로 화살표는 누르는 자리가 넓어서 화면 끝에 더 붙여야 그림이 글과 나란해 보인다. */
+    const val BACK_INSET_DP = 4f
+    const val BACK_ICON_DP = 26f
+    /** 잎 위에 놓인 작은 버튼은 둘레를 바탕색으로 이만큼 비운다. */
+    const val SMALL_BUTTON_HALO_DP = 6f
+
+    /** 토리의 가장 큰 너비. 자리가 모자라면 줄이고, [TALK_TORI_LEAST_DP]보다 작아지면 뺀다. */
+    const val HOME_TORI_DP = 236f
+    /** 알림이나 배너가 있는 홈. 토리가 조금 작아야 인사가 상단 바에 붙지 않는다. */
+    const val HOME_TORI_NOTICE_DP = 203f
+    /** 다른 앱 위의 듣기(202). */
+    const val LISTEN_TORI_DP = 112f
+    const val TALK_TORI_LEAST_DP = 60f
+    /** 토리가 앉는 자리의 높이. 너비에 곱한다. 토리의 높이(1.16배)에 꼭지 위 여유를 조금 더한 값이다. */
+    const val TALK_SEAT_RATIO = 1.17f
+    /** 글의 길이가 달라져 토리의 크기가 바뀔 때. */
+    const val TALK_TORI_RESIZE_MS = 300
+    /** 버튼 그룹이 토리의 밑을 가리는 만큼. */
+    const val TALK_TORI_OVERLAP_DP = 8f
+    /** 토리를 누르는 동안 손가락이 이보다 많이 움직이면 누른 것이 아니라 쓸고 지나간 것으로 본다. */
+    const val TALK_TORI_TAP_SLOP_DP = 16f
+    const val TALK_BOTTOM_DP = 20f
+    /** 토리를 뺄 만큼 좁을 때 버튼 그룹 아래의 여백. */
+    const val TALK_BOTTOM_TIGHT_DP = 8f
+
+    // 홈의 글
+    const val HOME_WORDS_PADDING_DP = 24f
+    const val HOME_WORDS_GAP_DP = 18f
+    const val HOME_EXAMPLE_GAP_DP = 8f
+    /** 들은 말은 여기까지만 보인다. 길어도 토리와 버튼이 밀려나지 않게. */
+    const val HEARD_MAX_LINES = 3
+    // 홈의 알림(109.4 · 109.5 · 109.7 · 109.12). 읽는 상자(READ_BOX) 안에 버튼 하나
+    const val NOTICE_TOP_GAP_DP = 14f
+    const val NOTICE_PADDING_TOP_DP = 18f
+    const val NOTICE_PADDING_DP = 16f
+    const val NOTICE_GAP_DP = 14f
+    const val NOTICE_LINE_GAP_DP = 2f
+    // 배너(109.10)
+    const val BANNER_TOP_GAP_DP = 4f
+    const val BANNER_PADDING_X_DP = 16f
+    const val BANNER_PADDING_Y_DP = 10f
+    const val BANNER_ICON_DP = 20f
+    const val BANNER_ICON_GAP_DP = 10f
+    /** 18에서 줄 사이가 좁은 글(배너 · 스낵바 · 이름 아래의 설명). */
+    const val NOTE_LINE_EM = 1.45f
+
+    // 홈의 잎 그림. 자리와 크기는 화면 폭에 곱하는 비율이고, 글에 닿지 않게 배율을 정한다(TalkLayout.leaf)
+    const val LEAF_ARGB: Long = 0x80E7D7C3
+    const val LEAF_DARK_ARGB: Long = 0x57423228
+    const val LEAF_WIDTH_RATIO = 1.05f
+    /** 오른쪽 밖으로 나가는 만큼. 왼쪽 끝이 로고를 지나지 않게 한다. */
+    const val LEAF_SHIFT_RATIO = 0.205f
+    const val LEAF_UP_RATIO = 0.256f
+    /** 배율이 1일 때 내려오는 높이. */
+    const val LEAF_REACH_RATIO = 0.706f
+    const val LEAF_WORDS_GAP_DP = 14f
+    /** 이보다 크면 로고에 닿고, 이보다 작으면 무엇인지 모르게 되어 두지 않는다. */
+    const val LEAF_MOST = 0.95f
+    const val LEAF_LEAST = 0.42f
+    /** 위의 비율을 정한 견본의 상태 표시줄 높이. 폰의 것이 이와 다르면 그 차이만큼 잎을 옮긴다. */
+    const val LEAF_STATUS_BAR_DP = 36f
+
+    /** 글이 바뀔 때 새 글이 나타나고, 말을 시작하면 예시가 사라지는 시간. 로고와 잎은 듣는 동안에도 그대로다. */
+    const val WORDS_FADE_MS = 200
+    /** 홈에 들어왔을 때 한 번 웃기까지, 그리고 웃는 동안. */
+    const val HOME_SMILE_AFTER_MS = 1300L
+    const val HOME_SMILE_MS = 1100L
+
+    // 다른 앱 위의 듣기(202)
+    /** 말풍선의 꼬리 끝이 토리의 꼭지에 닿는다. */
+    const val LISTEN_WORDS_GAP_DP = -1f
+    const val LISTEN_BUBBLE_MAX_WIDTH_DP = 300f
+    const val LISTEN_BUBBLE_PADDING_X_DP = 18f
+    const val LISTEN_BUBBLE_PADDING_Y_DP = 12f
+    const val LISTEN_TAIL_WIDTH_DP = 20f
+    const val LISTEN_TAIL_HEIGHT_DP = 10f
+    /**
+     * 딤의 맨 위를 한 겹 더 어둡게 해서 「그만하기」가 뒤 앱의 아이콘과 겹쳐 보이지 않게 한다. 어두운 화면에도 그린다.
+     * 상태 표시줄 아래로 [DIM_TOP_SOLID_DP]까지 고르고 [DIM_TOP_HEIGHT_DP]에서 사라진다(견본의 상태 표시줄 36에서는 60과 148).
+     */
+    const val DIM_TOP_ARGB = 0xB314110F
+    const val DIM_TOP_SOLID_DP = 24f
+    const val DIM_TOP_HEIGHT_DP = 112f
+
+    // 글자로 쓰기(203). 입력란의 면은 버튼 그룹과 같다
+    const val WRITE_GAP_DP = 4f
+    const val WRITE_TEXT_PADDING_X_DP = 4f
+    const val WRITE_TEXT_PADDING_Y_DP = 8f
+    const val WRITE_MAX_LINES = 3
+    const val WRITE_ICON_DP = 26f
+    const val WRITE_SEND_ICON_DP = 24f
+    /** 마이크를 쓸 수 없어 아이콘이 없을 때 글 앞의 여백. */
+    const val WRITE_NO_MIC_DP = 12f
+    const val WRITE_KEYBOARD_GAP_DP = 8f
 }

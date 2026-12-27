@@ -76,4 +76,30 @@
     <string name="menu_ended_title">안내를 끝냈어요</string>
     <string name="menu_ended_body">하던 일은 남겨 둘게요</string>
     <string name="answer_limit_end">잘 알아듣지 못했어요</string>
+    <!-- 홈과 듣기(109 · 202 · 203). 디자인 견본(12/28)의 글이고 화면 명세 109 · 202 · 203에서 왔다 -->
+    <string name="design_greeting">%1$s님,\n무엇을 도와드릴까요?</string>
+    <string name="design_example">내일 대전 가는 기차표</string>
+    <string name="design_example_line">예: %1$s</string>
+    <string name="design_example_spoken">예를 들면, %1$s</string>
+    <string name="design_talk">말하기</string>
+    <string name="design_talk_again">다시 말하기</string>
+    <string name="design_wait">잠시만요</string>
+    <string name="design_mic_on">마이크 켜기</string>
+    <string name="design_settings">설정</string>
+    <string name="design_say_like">「%1$s」처럼\n말씀하시면 돼요</string>
+    <string name="design_looking">알아보고 있어요</string>
+    <string name="design_heard">「%1$s」</string>
+    <string name="design_missed">잘 듣지 못했어요</string>
+    <string name="design_service_off">도토리가 꺼져 있어요</string>
+    <string name="design_ai_off">외부 인공지능 이용이 꺼져 있어요</string>
+    <string name="design_off_body">켜야 누를 곳을 표시할 수 있어요</string>
+    <string name="design_turn_on_again">다시 켜기</string>
+    <string name="design_open_settings">설정 열기</string>
+    <string name="design_tori_off">토리 버튼이 꺼져 있어요</string>
+    <string name="design_tori_off_body">다른 앱에서 부를 수 없어요</string>
+    <string name="design_tori_on">버튼 켜기</string>
+    <string name="design_offline">인터넷이 끊겼어요</string>
+    <string name="design_write_title">하고 싶은 일을\n써 주세요</string>
+    <string name="design_write_field">하고 싶은 일</string>
+    <string name="design_back">뒤로</string>
 </resources>

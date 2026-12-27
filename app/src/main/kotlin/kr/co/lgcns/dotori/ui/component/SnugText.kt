@@ -16,6 +16,7 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import kotlin.math.ceil
 
@@ -24,10 +25,21 @@ import kotlin.math.ceil
  * Compose는 접힌 글의 상자를 남는 폭만큼 넓게 잡아서, 그대로 두면 앞에 붙은 아이콘이나 두 눈이 글에서 멀리 떨어진다.
  */
 @Composable
-internal fun SnugText(text: String, style: TextStyle, modifier: Modifier = Modifier, color: Color = LocalContentColor.current) {
+internal fun SnugText(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    color: Color = LocalContentColor.current,
+    maxLines: Int = Int.MAX_VALUE,
+) {
     val policy = remember { SnugPolicy() }
     Layout(
-        content = { Text(text, color = color, style = style, textAlign = TextAlign.Center, onTextLayout = { policy.lines = it }) },
+        content = {
+            Text(
+                text, color = color, style = style, textAlign = TextAlign.Center,
+                overflow = TextOverflow.Ellipsis, maxLines = maxLines, onTextLayout = { policy.lines = it },
+            )
+        },
         modifier = modifier,
         measurePolicy = policy,
     )

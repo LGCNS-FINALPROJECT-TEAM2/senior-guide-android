@@ -51,6 +51,9 @@ object DotoriType {
     /** 18. 목록의 값과 설명, 상태, 배너. */
     val small = style(T.SMALL_SP, T.SMALL_LINE_EM, FontWeight.Normal, 0f)
 
+    /** 18, 줄 사이가 조금 좁다. 배너와 스낵바, 이름 아래의 설명. */
+    val note = style(T.SMALL_SP, T.NOTE_LINE_EM, FontWeight.Normal, 0f)
+
     /** 20. 보조 버튼, 그리고 기다리거나 쓸 수 없는 버튼. */
     val label = style(T.BODY_SP, T.LABEL_LINE_EM, FontWeight.Normal, T.BODY_TRACKING_EM)
 
