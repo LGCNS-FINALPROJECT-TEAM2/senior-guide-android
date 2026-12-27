@@ -240,11 +240,25 @@ class GuideSessionTest {
     }
 
     @Test fun integrated313ChangingSelectedCompositeSeatRequiresFreshApproval() {
+        assertCompositeSeatChangeRequiresFreshApproval("")
+    }
+
+    @Test fun integrated313ChangingCompositeSeatWithSelectedSuffixRequiresFreshApproval() {
+        assertCompositeSeatChangeRequiresFreshApproval(" 선택됨")
+    }
+
+    @Test fun integrated313ChangingCompositeSeatWithCommaSelectedSuffixRequiresFreshApproval() {
+        assertCompositeSeatChangeRequiresFreshApproval(", 선택됨")
+    }
+
+    private fun assertCompositeSeatChangeRequiresFreshApproval(selectedSuffix: String) {
         fun compositeSeatPage(selectedSeat: String): BookingObservation {
             val labels = BookingLabels()
             assertTrue(labels.accept("좌석 선택"))
             for (seat in listOf("6A", "7A")) {
-                assertTrue(labels.accept("창측 순방향 18호차 $seat", selected = seat == selectedSeat))
+                val selected = seat == selectedSeat
+                val suffix = if (selected) selectedSuffix else ""
+                assertTrue(labels.accept("창측 순방향 18호차 $seat$suffix", selected = selected))
             }
             assertTrue(labels.accept("내측 순방향 18호차 6B"))
             listOf("예매", "닫기").forEachIndexed { index, label ->

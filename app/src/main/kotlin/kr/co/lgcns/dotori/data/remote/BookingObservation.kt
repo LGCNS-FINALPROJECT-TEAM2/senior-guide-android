@@ -29,6 +29,7 @@ internal class BookingLabels {
             elements += UiText("TEXT", marker.groupValues[2])
             if (selected) {
                 val seatNumber = value.substring(marker.range.last + 1).trimStart(' ', ',')
+                    .replace(selectedSuffix, "")
                 if (seat.matches(seatNumber)) elements += UiText("TEXT", "선택 좌석 $seatNumber")
             }
             return true
@@ -63,6 +64,7 @@ internal class BookingLabels {
 
     companion object {
         private const val RESERVED = "승차권 예약이 완료되었습니다"
+        private val selectedSuffix = Regex("""(?: |, ?)선택됨$""")
         val seat = Regex("""\d{1,2}호차[ ,]*\d{1,3}[A-Za-z]""")
     }
 }
