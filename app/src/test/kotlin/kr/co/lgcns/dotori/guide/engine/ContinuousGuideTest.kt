@@ -319,7 +319,7 @@ class ContinuousGuideTest {
         fun paying() = guide().also { g -> listOf(home(), trains, sheet, seats, reserved, payment).forEach { g.see(it) } }
         val old = GuideTurn.Hold("K7_PAID", ConnectomeStep.Reason.NO_NEXT)
         val g = paying()
-        assertTrue(g.see(unknown) is GuideTurn.AskServer)
+        assertNull(g.see(unknown)) // 결제 보호 중 미등록 화면에는 서버 문의를 만들지 않는다.
         assertEquals(old, g.see(paid))
         assertTrue(g.isGuiding)
         // 결제 동의만 눌렀거나, 결제를 눌렀다가 그만두고 결제 화면으로 돌아온 뒤에도 같다.
@@ -351,7 +351,8 @@ class ContinuousGuideTest {
         // 열차 목록과 시트가 비겨 정하지 못한 화면도 앞 화면을 떠난 것이다.
         val g = guide()
         listOf(home(), seats, payment).forEach { g.see(it) }
-        assertEquals(ConnectomeStep.Reason.AMBIGUOUS, (g.see(sheet) as GuideTurn.AskServer).reason)
+        assertNull(g.see(sheet))
+        assertTrue(g.waiting)
         assertEquals(GuideTurn.Hold("K7_PAID", ConnectomeStep.Reason.NO_NEXT), g.see(paid))
         val d = guide()
         d.see(home(date = other))

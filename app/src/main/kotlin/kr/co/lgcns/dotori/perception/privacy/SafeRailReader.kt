@@ -118,7 +118,17 @@ internal class SafeRailReader(
         return labels.finish(screen.window, screen.viewport, screen.covers)
     }
 
-    private fun collect(detectStation: Boolean = false, booking: BookingLabels? = null): RailTargets? {
+    fun readPaymentNotice(map: kr.co.lgcns.dotori.data.route.Connectome): PaymentNotice? {
+        val notice = PaymentNotice.Collector()
+        val targets = try { collect(notice = notice) } catch (_: SecurityException) { null } ?: return null
+        return notice.finish(map, targets.window, targets.viewport, targets.covers)
+    }
+
+    private fun collect(
+        detectStation: Boolean = false,
+        booking: BookingLabels? = null,
+        notice: PaymentNotice.Collector? = null,
+    ): RailTargets? {
         val root = activeRoot() ?: return null
         val local = mutableListOf<LocalLabel>()
         val swapBounds = mutableSetOf<PixelBox>()
@@ -130,7 +140,7 @@ internal class SafeRailReader(
         fun visit(node: AccessibilityNodeInfo, button: Owner?, area: ScrollArea?, depth: Int): Boolean {
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return false
             if (node.isEditable) {
-                if (booking != null) return false
+                if (booking != null || notice != null) return false
                 // Do not read text, contentDescription, bounds or descendants of any input.
                 if (node.childCount != 0) {
                     return guard.skipWrappedSearch(
@@ -170,8 +180,16 @@ internal class SafeRailReader(
                 else -> button
             }
             if (node.isVisibleToUser || owner?.list != null) {
-                for (value in listOfNotNull(node.text, node.contentDescription)) {
+                val labels = PrivacyGuard.readLabels(sensitive(node)) {
+                    listOfNotNull(node.text, node.contentDescription)
+                } ?: return false
+                for (value in labels) {
                     val label = value.toString()
+                    if (notice != null) {
+                        val enabled = owner?.takeIf { it.visible && (it.list == null || it.list.bounds.contains(it.box)) }
+                        if (!notice.accept(label, enabled?.id, enabled?.box, node.isVisibleToUser)) return false
+                        continue
+                    }
                     if (!guard.acceptLabel(label, owner == null, node.isVisibleToUser)) return false
                     if (booking != null && node.isVisibleToUser) {
                         val enabled = owner?.takeIf { it.visible && (it.list == null || it.list.bounds.contains(it.box)) }
