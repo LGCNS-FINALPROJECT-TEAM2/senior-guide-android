@@ -14,6 +14,7 @@ import kr.co.lgcns.dotori.data.remote.*
 import kr.co.lgcns.dotori.data.route.ConnectomeLoad
 import kr.co.lgcns.dotori.data.route.ConnectomeLoader
 import kr.co.lgcns.dotori.guide.menu.GuideEffect
+import kr.co.lgcns.dotori.guide.menu.Protected
 import kr.co.lgcns.dotori.guide.menu.ScrollDirection
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
@@ -157,6 +158,12 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     private fun receive(action: GuideAction, frame: RailFrame?) {
+        if (action is GuideAction.Stop && action.reason == "SENSITIVE_SCREEN") {
+            val active = session ?: return
+            active.protectScreen(frame?.window ?: bookingWindow ?: railReader?.currentWindow() ?: trackedRailWindow)
+            if (active.isProtected) showProtection(railReader?.protectionKind() ?: Protected.LOGIN)
+            return
+        }
         resetHome()
         setGuideWaiting(false)
         armed = null
@@ -291,6 +298,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                 booking = null
             }
             GuideEffect.Resumed -> resumeAfterMenu()
+            GuideEffect.ProtectedDone -> railProtectionEvent()
             GuideEffect.Continued -> if (railReader?.localGuide == true) {
                 display?.continueFromHere()
                 handler.removeCallbacks(reread)
@@ -307,6 +315,10 @@ internal class DebugGuideConfig : DotoriApplication() {
             if (owner.currentGoal == null) accepting = true
             return
         }
+        scheduleContinuation(owner)
+    }
+
+    private fun scheduleContinuation(owner: GuideSession) {
         val guide = guideIdentity
         handler.postDelayed({
             if (owner !== session || guide !== guideIdentity || menu?.canGuide != true) return@postDelayed
@@ -320,6 +332,39 @@ internal class DebugGuideConfig : DotoriApplication() {
                 firstHome.start()
             }
         }, 120L)
+    }
+
+    override fun railProtectionEvent(): Boolean {
+        val owner = session ?: return false
+        val reader = railReader ?: return owner.isProtected
+        if (!cards.isConfirmed && !owner.isProtected) return false
+        val kind = reader.protectionKind()
+        if (kind != null) {
+            val wasProtected = owner.isProtected
+            owner.protectScreen(deviceDetected = true)
+            if (!wasProtected && owner.isProtected) showProtection(kind)
+            return owner.isProtected
+        }
+        if (!owner.isProtected) return false
+        val fresh = reader.readHome() ?: return true
+        if (owner.recoverProtection(fresh)) {
+            menu?.protectedLeft()
+            scheduleContinuation(owner)
+        }
+        return true
+    }
+
+    private fun showProtection(kind: Protected) {
+        resetHome()
+        handler.removeCallbacks(reread)
+        handler.removeCallbacks(refreshBooking)
+        setGuideWaiting(false)
+        armed = null
+        display?.hide()
+        speech.cancel()
+        booking?.close()
+        booking = null
+        menu?.protectedEntered(kind, notifiedBefore = false)
     }
 
     override val receivesGuideTaps = true

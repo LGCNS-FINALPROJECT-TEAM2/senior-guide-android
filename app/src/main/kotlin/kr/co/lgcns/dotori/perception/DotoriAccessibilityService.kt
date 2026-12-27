@@ -203,6 +203,9 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         if (statusBar.ignore(this, event, app.trackedRailWindow)) return
         // An overlay redraw must not cancel a pending read of the underlying screen.
         if (event != null && isGuideOverlayEvent(event)) return
+        if ((app.protecting || event?.packageName?.toString() == PrivacyGuard.RAIL ||
+                event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) &&
+            app.railProtectionEvent()) return
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.packageName?.toString()?.let { it != PrivacyGuard.RAIL } == true &&
             activeWindow()?.let { it.id == event.windowId && it.type == AccessibilityWindowInfo.TYPE_APPLICATION } == true) {

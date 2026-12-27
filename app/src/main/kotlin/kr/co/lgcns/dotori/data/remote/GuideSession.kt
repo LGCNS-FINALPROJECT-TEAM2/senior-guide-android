@@ -110,6 +110,9 @@ internal class GuideSession(
     val needsFreshHome: Boolean get() = pausedRetry != null && pending == null
     private var closed = false
     private var interrupted = false
+    private data class Protection(val blockedWindow: Int?, val deviceDetected: Boolean)
+    private var protection: Protection? = null
+    val isProtected: Boolean get() = protection != null
     private val gate = GuideCloseGate()
     private val retry = WaitRetry(timer, { request ->
         // Keep the utterance id but invalidate callbacks from every previous poll.
@@ -123,7 +126,8 @@ internal class GuideSession(
     })
 
     fun guideIntent(text: String, type: GuideInput, installed: Set<String>): Boolean {
-        if (closed || interrupted || pending != null || pausedRetry != null || text.isBlank() || text.length > 500) return false
+        if (closed || interrupted || isProtected || pending != null || pausedRetry != null || text.isBlank() || text.length > 500)
+            return false
         detachBooking()
         val fields = buildJsonObject {
             putJsonArray("installedApps") { supportedPackages.filter { it in installed }.forEach { add(it) } }
@@ -179,7 +183,7 @@ internal class GuideSession(
     private fun nextScreen(
         frame: RailFrame, env: RailEnvironment, snapshotId: String, requestId: String, scrollStuck: String?,
     ): Boolean {
-        if (closed || interrupted || held || flow != null || pendingQuestion != null || session == null || pending != null || pausedRetry != null ||
+        if (closed || interrupted || isProtected || held || flow != null || pendingQuestion != null || session == null || pending != null || pausedRetry != null ||
             env.versionName.isBlank() || env.versionCode <= 0) return false
         if (currentGoal?.get("package")?.jsonPrimitive?.content?.let { it != PrivacyGuard.RAIL } == true) return false
         // Use the current window measured for this frame, not the maximum display size.
@@ -202,7 +206,7 @@ internal class GuideSession(
     fun bindBooking(
         guide: ContinuousGuide, read: () -> BookingScreen?, emit: (ConfirmCommand) -> Unit,
     ): BookingFlow? {
-        if (closed || interrupted || held || pendingQuestion != null || session == null || pending != null ||
+        if (closed || interrupted || isProtected || held || pendingQuestion != null || session == null || pending != null ||
             pausedRetry != null || flow != null || !guide.isGuiding) return null
         return BookingFlow(guide, timer, read, emit, ::sendBooking, ::cancelBookingRequest, ::id)
             .also { flow = it }
@@ -308,6 +312,12 @@ internal class GuideSession(
             if (next) {
                 val returned = Json.parseToJsonElement(raw).jsonObject["sessionId"]?.jsonPrimitive?.contentOrNull
                 if (returned != null && returned != session) return@receive fail(null)
+                val stop = reply.action as? GuideAction.Stop
+                if (stop?.reason == "SENSITIVE_SCREEN") {
+                    protectScreen(item.frame?.window)
+                    result(stop, item.frame)
+                    return@receive
+                }
             }
             if (item.booking != null) {
                 pending = null
@@ -445,6 +455,29 @@ internal class GuideSession(
     fun interrupt() {
         if (closed || interrupted) return
         interrupted = true
+        discardCurrentWork()
+    }
+
+    fun protectScreen(blockedWindow: Int? = null, deviceDetected: Boolean = false) {
+        if (closed || interrupted || session == null) return
+        val previous = protection
+        if (previous != null) {
+            protection = Protection(previous.blockedWindow ?: blockedWindow, previous.deviceDetected || deviceDetected)
+            return
+        }
+        protection = Protection(blockedWindow, deviceDetected)
+        discardCurrentWork()
+    }
+
+    /** Only a freshly verified home can release protection. A STOP still applies to its original window. */
+    fun recoverProtection(frame: RailFrame): Boolean {
+        val heldScreen = protection ?: return false
+        if (closed || interrupted || (frame.window == heldScreen.blockedWindow && !heldScreen.deviceDetected)) return false
+        protection = null
+        return true
+    }
+
+    private fun discardCurrentWork() {
         scrollTurn = null
         detachBooking()
         pending = null
@@ -462,16 +495,11 @@ internal class GuideSession(
     }
 
     fun guideEnd(completed: Boolean = false) {
-        scrollTurn = null
         if (closed) return
         closed = true
+        protection = null
         currentGoal = null
-        detachBooking()
-        pending = null
-        clearBusyRetry()
-        retry.cancel()
-        call?.cancel()
-        call = null
+        discardCurrentWork()
         val key = session ?: return
         if (!gate.claim(GuideCloseGate.Event.CLOSE, key)) return
         sender.send(request("end", buildJsonObject {
