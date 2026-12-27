@@ -452,4 +452,81 @@ object DotoriTokens {
     /** 마이크를 쓸 수 없어 아이콘이 없을 때 글 앞의 여백. */
     const val WRITE_NO_MIC_DP = 12f
     const val WRITE_KEYBOARD_GAP_DP = 8f
+
+    // ── 설정과 입력 ── 도토리 앱의 100번대 화면에만 쓰는 값. 위의 「목록」 「고르기와 입력」에 있는 것은 그것을 쓴다
+    // 화면의 레이아웃. 뒤로는 그대로 있고, 화면 이름부터 내용과 함께 밀린다
+    const val SCREEN_SIDE_DP = 20f
+    const val SCREEN_TITLE_TOP_DP = 4f
+    const val SCREEN_TITLE_BOTTOM_DP = 14f
+    /** 목록의 끝에 비워 두는 높이. 스낵바가 떠도 마지막 줄이 그 위에 온다. */
+    const val SCREEN_END_DP = 76f
+    /** 밀리는 글이 아래 끝(내비게이션 바나 고정한 버튼의 바로 위)에서 옅어지는 높이. */
+    const val SCREEN_FADE_DP = 14f
+    /** 고정한 버튼: 위의 글과의 사이, 내비게이션 바나 키보드와의 사이. */
+    const val DOCK_GAP_DP = 12f
+    const val DOCK_BOTTOM_DP = 20f
+
+    // 목록의 줄. 이름은 왼쪽, 지금 값은 오른쪽
+    const val SETTING_ROW_PADDING_Y_DP = 8f
+    /** 설명이 있는 줄은 위아래를 더 비우고, 설명은 이름 줄 아래에 이만큼 띄운다. */
+    const val SETTING_NOTE_ROW_PADDING_Y_DP = 14f
+    const val SETTING_NOTE_GAP_DP = 2f
+    const val SETTING_STATE_GAP_DP = 10f
+    const val SETTING_ARROW_GAP_DP = 8f
+    /** 화살표 그림은 스스로 여백을 갖고 있어, 그만큼 오른쪽으로 내보내야 끝이 맞는다. */
+    const val SETTING_ARROW_OUT_DP = 4f
+    /** 글자가 이 배율부터는 스위치 줄의 「켜짐」을 이름 아래로 내린다. 긴 이름이 스위치를 밀어내지 않게. */
+    const val SETTING_LARGE_SCALE = 1.4f
+    const val SETTING_GROUP_LINE_DP = 1f
+    const val GROUP_TITLE_TOP_DP = 6f
+    const val GROUP_TITLE_BOTTOM_DP = 2f
+    /** 설정 첫 줄의 작은 토리. */
+    const val ACCOUNT_TORI_WIDTH_DP = 44f
+    const val ACCOUNT_TORI_DP = 52f
+    /** 셋 가운데 하나: 칸의 안쪽과 그 위의 이름. */
+    const val SEGMENT_CELL_PADDING_DP = 4f
+    const val SEGMENT_NAME_TOP_DP = 8f
+    const val SEGMENT_NAME_GAP_DP = 10f
+    /** 앱 목록을 읽는 중에 보일 이름 막대의 너비. 이름처럼 보이게 줄마다 다르다. */
+    val LOADING_APP_WIDTHS_DP = listOf(92f, 58f, 74f, 50f, 104f, 84f, 84f, 72f, 48f)
+    const val APP_ICON_CORNER_DP = 11f
+    // 빈 목록: 토리와 한 문장
+    const val EMPTY_TOP_DP = 70f
+    const val EMPTY_TORI_DP = 118f
+    const val EMPTY_GAP_DP = 18f
+    // 미리보기 상자: 안내할 때 실제로 보게 될 말풍선과 토리
+    const val PREVIEW_TOP_DP = 16f
+    const val PREVIEW_TOP_IN_GROUP_DP = 20f
+    const val PREVIEW_PADDING_TOP_DP = 22f
+    const val PREVIEW_PADDING_X_DP = 16f
+    const val PREVIEW_PADDING_BOTTOM_DP = 20f
+    const val PREVIEW_GAP_DP = 12f
+    const val PREVIEW_TORI_WIDTH_DP = 60f
+    const val PREVIEW_TORI_DP = 69f
+    const val PREVIEW_BUBBLE_MAX_WIDTH_DP = 210f
+    /**
+     * 설정의 「글자 크기」. 폰의 글자 배율에 곱한다. 본문 20이 「크게」에서 24, 「아주 크게」에서 28이 된다.
+     * 안드로이드는 배율이 커질수록 큰 글자를 덜 키우므로(28은 29 · 30.6이 된다) 1.2 · 1.4를 그대로 쓰면 본문이 그만큼 커지지 않는다.
+     */
+    const val TEXT_SIZE_LARGE = 1.333f
+    const val TEXT_SIZE_LARGEST = 1.625f
+    /**
+     * 폰의 배율과 곱해 이 배율을 넘으면, 넘는 만큼은 [TEXT_SIZE_BEYOND]만 더한다. 안드로이드가 큰 글자를 덜 키우는 표는 200%에서 끝난다.
+     * 그대로 곱하면 폰이 130%인 사람에게 화면 이름이 59로 보인다.
+     */
+    const val TEXT_SIZE_MOST = 2f
+    const val TEXT_SIZE_BEYOND = 0.2f
+
+    // 다이얼로그 · 스낵바
+    const val DIALOG_PADDING_TOP_DP = 28f
+    const val DIALOG_ACTIONS_GAP_DP = 24f
+    const val SNACKBAR_PADDING_START_DP = 16f
+    const val SNACKBAR_PADDING_END_DP = 8f
+    const val SNACKBAR_PADDING_Y_DP = 6f
+    const val SNACKBAR_GAP_DP = 12f
+    const val SNACKBAR_BUTTON_PADDING_DP = 16f
+
+    // 안 된 까닭 한 줄
+    const val ERROR_ICON_DP = 22f
+    const val ERROR_GAP_DP = 8f
 }

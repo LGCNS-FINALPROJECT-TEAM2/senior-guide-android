@@ -34,6 +34,9 @@ private fun style(size: Float, line: Float, weight: FontWeight, tracking: Float)
     lineHeightStyle = centered, lineBreak = LineBreak.Heading, textMotion = TextMotion.Animated,
 )
 
+/** 두 줄의 길이를 맞추지 않고 첫 줄부터 채운다. 낱말 가운데에서 끊지 않는 것은 같다. */
+private val filled = LineBreak(LineBreak.Strategy.Simple, LineBreak.Strictness.Normal, LineBreak.WordBreak.Phrase)
+
 /** 글자 모양. 크기는 28 · 24 · 20 · 18 넷이고, 강조는 크기가 아니라 굵기와 색으로 한다. 색은 쓰는 곳에서 정한다. */
 object DotoriType {
     /** 28 굵게. 홈의 인사, 화면 이름, 끝난 카드의 제목. */
@@ -51,7 +54,10 @@ object DotoriType {
     /** 18. 목록의 값과 설명, 상태, 배너. */
     val small = style(T.SMALL_SP, T.SMALL_LINE_EM, FontWeight.Normal, 0f)
 
-    /** 18, 줄 사이가 조금 좁다. 배너와 스낵바, 이름 아래의 설명. */
+    /** 18 굵게. 목록의 묶음 이름, 안 된 까닭 한 줄. */
+    val smallStrong = small.copy(fontWeight = FontWeight.Bold)
+
+    /** 18, 줄 사이가 조금 좁다. 이름 아래의 설명, 배너와 스낵바. */
     val note = style(T.SMALL_SP, T.NOTE_LINE_EM, FontWeight.Normal, 0f)
 
     /** 20. 보조 버튼, 그리고 기다리거나 쓸 수 없는 버튼. */
@@ -62,6 +68,9 @@ object DotoriType {
 
     /** 20. 고르는 줄과 목록의 이름. */
     val row = style(T.BODY_SP, T.ROW_LINE_EM, FontWeight.Normal, T.BODY_TRACKING_EM)
+
+    /** 20. 사용자가 한 말(기록의 이름). 두 줄의 길이를 맞추면 「짜장면 두 / 그릇」처럼 갈라져서 첫 줄부터 채운다. */
+    val spoken = row.copy(lineBreak = filled)
 
     /** 20 굵게. 토리가 하는 말의 첫 줄. */
     val say = style(T.BODY_SP, T.ROW_LINE_EM, FontWeight.Bold, T.STRONG_TRACKING_EM)

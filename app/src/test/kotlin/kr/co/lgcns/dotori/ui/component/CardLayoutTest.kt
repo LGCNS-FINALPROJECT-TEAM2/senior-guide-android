@@ -52,6 +52,12 @@ class CardLayoutTest {
         assertFalse(tooEarly(shownAt = 1_000, pressedAt = 1_600))
     }
 
+    /** 빠르게 두 번 누른 것은 한 번이다. [SingleFire]와 달리 잠시 뒤에는 다시 눌린다. */
+    @Test fun onlyTheSecondOfTwoQuickPressesIsIgnored() {
+        val gap = PressGap()
+        assertEquals(listOf(true, false, false, true), listOf(1_000L, 1_150L, 1_599L, 1_600L).map { gap.tryPass(it) })
+    }
+
     private fun lines(text: String) = text.keepTogether().split(' ')
 
     @Test fun wordsThatBelongTogetherStayOnOneLine() {

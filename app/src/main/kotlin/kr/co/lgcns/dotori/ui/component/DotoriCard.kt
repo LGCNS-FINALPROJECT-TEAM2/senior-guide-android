@@ -74,6 +74,9 @@ enum class CardKind {
 
     /** 끝난 카드. 제목과 토리가 가장 크게(501). */
     Done,
+
+    /** 도토리 앱 안의 다이얼로그([DotoriDialog]). 토리가 앉지 않아 위아래를 조금 더 비운다(110.20 · 114). */
+    Dialog,
 }
 
 /**
@@ -139,10 +142,7 @@ fun DotoriCard(
         modifier = modifier
             .fillMaxWidth()
             .ignoreEarlyPress()
-            .graphicsLayer {
-                alpha = enter()
-                translationY = (1f - enter()) * DotoriTokens.CARD_ENTER_SHIFT_DP.dp.toPx()
-            },
+            .rise(enter),
     ) { (seats, marks, cards), constraints ->
         val parent = if (constraints.hasBoundedHeight) constraints.maxHeight else (screen * DotoriTokens.CARD_MAX_HEIGHT_RATIO).toInt()
         val room = minOf(maxHeight?.roundToPx() ?: parent, parent)
@@ -164,21 +164,27 @@ fun DotoriCard(
     }
 }
 
-private val EaseOut = CubicBezierEasing(DotoriTokens.EASE_X1, DotoriTokens.EASE_Y1, DotoriTokens.EASE_X2, DotoriTokens.EASE_Y2)
+internal val EaseOut = CubicBezierEasing(DotoriTokens.EASE_X1, DotoriTokens.EASE_Y1, DotoriTokens.EASE_X2, DotoriTokens.EASE_Y2)
 
-/** 처음 나올 때 한 번 0에서 1로. 폰에서 애니메이션을 껐거나 미리보기면 처음부터 1이다. */
+/** 처음 나올 때 [ms] 동안 한 번 0에서 1로. 폰에서 애니메이션을 껐거나 미리보기면 처음부터 1이다. */
 @Composable
-private fun rememberEnter(): () -> Float {
+internal fun rememberEnter(ms: Int = DotoriTokens.CARD_ENTER_MS): () -> Float {
     val moving = motionAllowed()
     val value = remember { Animatable(if (moving) 0f else 1f) }
-    LaunchedEffect(Unit) { value.animateTo(1f, tween(DotoriTokens.CARD_ENTER_MS, easing = EaseOut)) }
+    LaunchedEffect(Unit) { value.animateTo(1f, tween(ms, easing = EaseOut)) }
     return { value.value }
+}
+
+/** 조금 아래에서 제자리로 떠오른다. [enter]는 [rememberEnter]가 주는 0 ~ 1이다. */
+internal fun Modifier.rise(enter: () -> Float): Modifier = graphicsLayer {
+    alpha = enter()
+    translationY = (1f - enter()) * DotoriTokens.CARD_ENTER_SHIFT_DP.dp.toPx()
 }
 
 private val CardShape = RoundedCornerShape(DotoriTokens.CARD_CORNER_DP.dp)
 
 /** 카드의 면: 그림자, 1dp 선, 둥근 모서리. 딤 위에서는 그림자를 작게 둔다(큰 그림자는 저사양 폰에서 느리다). */
-private fun Modifier.cardSurface(colors: DotoriColors, dimmed: Boolean): Modifier {
+internal fun Modifier.cardSurface(colors: DotoriColors, dimmed: Boolean): Modifier {
     val shadow = if (dimmed) {
         Shadow(
             radius = DotoriTokens.CARD_SHADOW_RADIUS_DP.dp, color = Color(DotoriTokens.CARD_SHADOW_ARGB),
@@ -211,7 +217,11 @@ private fun CardContent(
 ) {
     val colors = LocalDotoriColors.current
     val side = DotoriTokens.CARD_PADDING_DP.dp
-    val top = if (kind == CardKind.Done) DotoriTokens.CARD_DONE_PADDING_TOP_DP else DotoriTokens.CARD_PADDING_TOP_DP
+    val top = when (kind) {
+        CardKind.Done -> DotoriTokens.CARD_DONE_PADDING_TOP_DP
+        CardKind.Dialog -> DotoriTokens.DIALOG_PADDING_TOP_DP
+        else -> DotoriTokens.CARD_PADDING_TOP_DP
+    }
     Column(Modifier.fillMaxWidth().padding(start = side, end = side, top = top.dp, bottom = side)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = if (closable) DotoriTokens.CLOSE_TITLE_GAP_DP.dp else 0.dp),
@@ -223,7 +233,7 @@ private fun CardContent(
                 text = title.keepTogether(),
                 style = when (kind) {
                     CardKind.Ask -> DotoriType.question
-                    CardKind.Tell -> DotoriType.title
+                    CardKind.Tell, CardKind.Dialog -> DotoriType.title
                     CardKind.Done -> DotoriType.titleLarge
                 },
                 modifier = Modifier.weight(1f, fill = false).semantics(mergeDescendants = true) { heading() },
@@ -250,7 +260,7 @@ private fun CardContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = DotoriTokens.CARD_ACTIONS_GAP_DP.dp)
+                    .padding(top = (if (kind == CardKind.Dialog) DotoriTokens.DIALOG_ACTIONS_GAP_DP else DotoriTokens.CARD_ACTIONS_GAP_DP).dp)
                     .semantics { isTraversalGroup = true; traversalIndex = 1f },
                 verticalArrangement = Arrangement.spacedBy(DotoriTokens.STACKED_BUTTON_GAP_DP.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -261,7 +271,7 @@ private fun CardContent(
 
 /** 카드 안 오른쪽 위의 닫기. */
 @Composable
-private fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalDotoriColors.current
     val name = stringResource(R.string.start_close)
     PressSurface(

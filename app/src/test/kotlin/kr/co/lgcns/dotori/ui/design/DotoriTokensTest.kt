@@ -34,7 +34,7 @@ class DotoriTokensTest {
         Triple("주요 버튼", T.ON_INK_ARGB, T.INK_ARGB), Triple("주요 버튼, 누름", T.ON_INK_ARGB, T.INK_PRESSED_ARGB),
         Triple("보조 버튼", T.INK_ARGB, T.SOFT_ARGB), Triple("보조 버튼, 누름", T.INK_ARGB, T.SOFT_PRESSED_ARGB),
         Triple("고르지 않은 칸", T.SUB_ARGB, T.SOFT_ARGB), Triple("되돌릴 수 없는 버튼", T.ERROR_ARGB, T.SOFT_ARGB),
-        Triple("오류 글", T.ERROR_ARGB, T.BACKGROUND_ARGB), Triple("듣는 중", T.ON_WORKING_ARGB, T.WORKING_ARGB),
+        Triple("오류 글", T.ERROR_ARGB, T.BACKGROUND_ARGB), Triple("카드 위의 오류 글", T.ERROR_ARGB, T.CARD_ARGB), Triple("듣는 중", T.ON_WORKING_ARGB, T.WORKING_ARGB),
         Triple("토리의 말", T.ON_SAY_ARGB, T.SAY_ARGB), Triple("고른 칸", T.INK_ARGB, T.SEGMENT_SELECTED_ARGB),
         Triple("스낵바의 버튼", T.ON_SAY_ARGB, over(T.SNACKBAR_BUTTON_ARGB, T.SAY_ARGB)),
     )
@@ -46,7 +46,7 @@ class DotoriTokensTest {
         Triple("주요 버튼", T.ON_INK_DARK_ARGB, T.INK_DARK_ARGB), Triple("주요 버튼, 누름", T.ON_INK_DARK_ARGB, T.INK_PRESSED_DARK_ARGB),
         Triple("보조 버튼", T.INK_DARK_ARGB, T.SOFT_DARK_ARGB), Triple("보조 버튼, 누름", T.INK_DARK_ARGB, T.SOFT_PRESSED_DARK_ARGB),
         Triple("고르지 않은 칸", T.SUB_DARK_ARGB, T.SOFT_DARK_ARGB), Triple("되돌릴 수 없는 버튼", T.ERROR_DARK_ARGB, T.SOFT_DARK_ARGB),
-        Triple("오류 글", T.ERROR_DARK_ARGB, T.BACKGROUND_DARK_ARGB), Triple("듣는 중", T.ON_WORKING_ARGB, T.WORKING_ARGB),
+        Triple("오류 글", T.ERROR_DARK_ARGB, T.BACKGROUND_DARK_ARGB), Triple("카드 위의 오류 글", T.ERROR_DARK_ARGB, T.CARD_DARK_ARGB), Triple("듣는 중", T.ON_WORKING_ARGB, T.WORKING_ARGB),
         Triple("토리의 말", T.ON_SAY_ARGB, T.SAY_DARK_ARGB), Triple("고른 칸", T.INK_DARK_ARGB, T.SEGMENT_SELECTED_DARK_ARGB),
         Triple("스낵바의 버튼", T.ON_SAY_ARGB, over(T.SNACKBAR_BUTTON_ARGB, T.SAY_DARK_ARGB)),
     )

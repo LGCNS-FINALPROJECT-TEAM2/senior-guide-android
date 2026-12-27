@@ -19,6 +19,21 @@ fun Modifier.ignoreEarlyPress(): Modifier = this then EarlyPressElement
 /** 손가락을 댄 때([pressedAt])가 화면이 뜬 때([shownAt])에서 너무 가까운지. 둘 다 부팅 뒤 흐른 ms다. */
 internal fun tooEarly(shownAt: Long, pressedAt: Long): Boolean = pressedAt - shownAt < DotoriTokens.PRESS_GUARD_MS
 
+/**
+ * 빠르게 두 번 누른 것만 거르는 문. [SingleFire]와 달리 [DotoriTokens.PRESS_GUARD_MS] 뒤에는 다시 통과시킨다.
+ * 눌러도 같은 화면에 남을 수 있는 버튼(「다시 보내기」)과, 누르면 다음 줄이 손가락 밑으로 올라오는 목록(「지우기」)에 쓴다.
+ */
+internal class PressGap {
+    private var last = 0L
+
+    /** [now]는 부팅 뒤 흐른 ms다. */
+    fun tryPass(now: Long = SystemClock.uptimeMillis()): Boolean {
+        if (tooEarly(last, now)) return false
+        last = now
+        return true
+    }
+}
+
 private data object EarlyPressElement : ModifierNodeElement<EarlyPressNode>() {
     override fun create() = EarlyPressNode()
     override fun update(node: EarlyPressNode) = Unit

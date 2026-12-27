@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.Constraints
 import kotlin.math.ceil
 
 /**
- * 가운데로 맞춘 글. 두 줄이 되면 상자를 가장 긴 줄에 맞춰 줄인다.
+ * 가운데로 맞춘 글. 두 줄이 되면 상자를 가장 긴 줄에 맞춰 줄인다. [align]을 [TextAlign.Start]로 주면 왼쪽에 맞춘다(말풍선).
  * Compose는 접힌 글의 상자를 남는 폭만큼 넓게 잡아서, 그대로 두면 앞에 붙은 아이콘이나 두 눈이 글에서 멀리 떨어진다.
  */
 @Composable
@@ -31,12 +31,13 @@ internal fun SnugText(
     modifier: Modifier = Modifier,
     color: Color = LocalContentColor.current,
     maxLines: Int = Int.MAX_VALUE,
+    align: TextAlign = TextAlign.Center,
 ) {
-    val policy = remember { SnugPolicy() }
+    val policy = remember(align) { SnugPolicy(centered = align == TextAlign.Center) }
     Layout(
         content = {
             Text(
-                text, color = color, style = style, textAlign = TextAlign.Center,
+                text, color = color, style = style, textAlign = align,
                 overflow = TextOverflow.Ellipsis, maxLines = maxLines, onTextLayout = { policy.lines = it },
             )
         },
@@ -45,7 +46,7 @@ internal fun SnugText(
     )
 }
 
-private class SnugPolicy : MeasurePolicy {
+private class SnugPolicy(private val centered: Boolean) : MeasurePolicy {
     /** 글을 잴 때마다 바로 채워진다. */
     var lines: TextLayoutResult? = null
 
@@ -54,7 +55,7 @@ private class SnugPolicy : MeasurePolicy {
         val width = lines?.takeIf { it.lineCount > 1 }
             ?.let { l -> ceil((0 until l.lineCount).maxOf { l.getLineRight(it) - l.getLineLeft(it) }).toInt() }
             ?.coerceAtMost(box.width) ?: box.width
-        return layout(width.coerceAtLeast(constraints.minWidth), box.height) { box.place((width - box.width) / 2, 0) }
+        return layout(width.coerceAtLeast(constraints.minWidth), box.height) { box.place(if (centered) (width - box.width) / 2 else 0, 0) }
     }
 
     // 버튼 그룹이 「한 줄이면 얼마나 넓은가」를 물을 때는 접히지 않은 너비로 답한다.

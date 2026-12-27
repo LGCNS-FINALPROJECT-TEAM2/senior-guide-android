@@ -249,7 +249,7 @@ fun DotoriSecondaryButton(
 /**
  * 버튼 그룹. 왼쪽은 보조(늘 같은 폭 [DotoriTokens.PAIR_LEFT_WIDTH_DP]), 오른쪽은 주요(남는 폭)다. 하나만 주면 가로로 꽉 찬다.
  * 글이 한 줄에 안 들어가면 반씩 나누고, 그래도 안 들어가면(폰 글자를 키운 경우 등) 위아래로 놓고 오른쪽 것이 위로 온다.
- * TalkBack은 놓인 자리와 상관없이 주요를 먼저 읽는다.
+ * TalkBack은 놓인 자리와 상관없이 주요를 먼저 읽는다. 무게가 같은 두 버튼은 그대로 두는 왼쪽을 먼저 읽는다.
  *
  * @param equalWidth 무게가 같은 두 버튼(되돌릴 수 없는 일을 묻는 다이얼로그 등)이면 true. 처음부터 반씩 나눈다.
  * @param danger 되돌릴 수 없는 버튼이 들어 있으면 true. 위아래로 놓일 때 사이를 넓혀 잘못 누르지 않게 한다.
@@ -263,7 +263,7 @@ fun DotoriButtonGroup(
     primary: (@Composable () -> Unit)? = null,
 ) {
     Layout(
-        contents = listOf({ GroupSlot(1f, secondary) }, { GroupSlot(0f, primary) }),
+        contents = listOf({ GroupSlot(if (equalWidth) 0f else 1f, secondary) }, { GroupSlot(if (equalWidth) 1f else 0f, primary) }),
         modifier = modifier.fillMaxWidth().semantics { isTraversalGroup = true },
     ) { (left, right), constraints ->
         val width = constraints.maxWidth
