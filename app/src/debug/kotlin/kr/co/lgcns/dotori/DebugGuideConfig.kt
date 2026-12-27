@@ -378,6 +378,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     private fun showProtection(kind: Protected) {
+        val notifiedBefore = kind == Protected.PAYMENT && booking?.paymentEntrySpoken == true
         resetHome()
         handler.removeCallbacks(reread)
         handler.removeCallbacks(refreshBooking)
@@ -386,7 +387,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         display?.hide()
         speech.cancel()
         booking?.close()
-        menu?.protectedEntered(kind, notifiedBefore = false)
+        menu?.protectedEntered(kind, notifiedBefore)
     }
 
     override val receivesGuideTaps = true

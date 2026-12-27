@@ -40,8 +40,11 @@ internal class BookingOverlay(
 ) : BookingDisplay {
     private val windows = service.getSystemService(WindowManager::class.java)
     private val microphone = SpeechInput(service.applicationContext)
-    private val border = HighlightPresenter(HighlightOverlay(service, windows, service::avoid)) { _, line ->
-        if (canSpeak()) speech.readScreen(line)
+    private var paymentEntryStarted: (() -> Unit)? = null
+    private val border = HighlightPresenter(HighlightOverlay(service, windows, service::avoid)) { step, line ->
+        if (canSpeak()) speech.readScreen(line) {
+            if (step == "payment-entry") paymentEntryStarted?.invoke()
+        }
     }
     private var dismiss: (() -> Unit)? = null
 
@@ -56,6 +59,8 @@ internal class BookingOverlay(
     }
 
     override fun clear() {
+        if (paymentEntryStarted != null) speech.cancelScreen()
+        paymentEntryStarted = null
         microphone.cancel()
         dismiss?.invoke()
         dismiss = null
@@ -133,5 +138,10 @@ internal class BookingOverlay(
     }
     override fun edit() {
         Toast.makeText(service, "예매를 보류했어요. 내용을 수정해 주세요.", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun paymentEntry(line: String, button: PixelBox, started: () -> Unit) {
+        paymentEntryStarted = started
+        border.showBubble("payment-entry", line, listOf(button.area()))
     }
 }

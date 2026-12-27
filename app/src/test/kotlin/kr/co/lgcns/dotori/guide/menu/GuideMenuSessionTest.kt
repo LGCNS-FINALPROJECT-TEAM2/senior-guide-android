@@ -229,4 +229,22 @@ class GuideMenuSessionTest {
         assertEquals(listOf(GuideLine.PAY_YOURSELF), ui.notices)
         assertTrue(ui.spoken.isEmpty())
     }
+
+    @Test fun staleMenuActionsWhile315IsVisibleDoNotExplainOrSpeak() {
+        menu.stepChanged("e10c-to-payment", "결제 진입 안내")
+        assertTrue(menu.open())
+        val previous = ui.choose
+        menu.protectedEntered(Protected.PAYMENT, true)
+        assertTrue(menu.open())
+        val waiting = ui.choose
+        val before = ui.spoken.size
+        for (choice in listOf(GuideChoice.DONT_KNOW, GuideChoice.REPLAY, GuideChoice.EDIT)) {
+            previous(choice)
+            waiting(choice)
+        }
+        assertEquals(listOf(GuideChoice.DONE, GuideChoice.END), ui.card?.choices)
+        assertNull(ui.help)
+        assertEquals(before, ui.spoken.size)
+        assertTrue(events.none { it is GuideEffect.OpenExplain || it == GuideEffect.OpenEdit })
+    }
 }

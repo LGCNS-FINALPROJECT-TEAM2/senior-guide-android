@@ -150,6 +150,8 @@ class GuideSessionTest {
         var beginListening: (() -> ((String) -> Unit)?)? = null
         val shown = mutableListOf<PixelBox>()
         var edits = 0
+        var paymentNotices = 0
+        var paymentSpeechStarted: (() -> Unit)? = null
         override fun clear() { card = null; choose = null; beginListening = null }
         override fun card(card: ReserveCard, select: (Boolean) -> Unit, beginVoice: () -> ((String) -> Unit)?) {
             this.card = card
@@ -157,6 +159,10 @@ class GuideSessionTest {
             beginListening = beginVoice
         }
         override fun edit() { edits++ }
+        override fun paymentEntry(line: String, button: PixelBox, started: () -> Unit) {
+            paymentNotices++
+            paymentSpeechStarted = started
+        }
         override fun highlight(box: PixelBox) { shown += box }
     }
 
@@ -439,6 +445,23 @@ class GuideSessionTest {
         deferred()
         assertEquals(3, sent.size)
         assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun paymentEntryIsOfferedOnceAndOnlyStartedSpeechCounts() {
+        toRealCard()
+        observed = observe("승차권 예약이 완료되었습니다", buttons = listOf("결제"))
+        repeat(2) { coordinator.refresh() }
+        assertEquals(1, display.paymentNotices)
+        assertFalse(coordinator.paymentEntrySpoken)
+        val started = requireNotNull(display.paymentSpeechStarted)
+        started()
+        assertTrue(coordinator.paymentEntrySpoken)
+        assertEquals(3, sent.size)
+        assertTrue(display.shown.isEmpty())
+
+        coordinator.close()
+        started()
+        assertFalse(coordinator.paymentEntrySpoken)
     }
 
     @Test fun integrated313BlockedOrAmbiguousTargetIsRejected() {

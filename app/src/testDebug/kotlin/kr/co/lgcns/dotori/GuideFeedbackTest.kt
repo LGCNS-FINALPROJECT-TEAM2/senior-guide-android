@@ -38,7 +38,7 @@ class GuideFeedbackTest {
     private var visible = false
     private var stops = 0
     private var finish: (() -> Unit)? = null
-    private val speech = GuideSpeech({ _, done -> finish = done }, { stops++; finish = null })
+    private val speech = GuideSpeech({ _, _, done -> finish = done }, { stops++; finish = null })
     private val display = RailDisplay(object : HighlightDisplay {
         override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
             visible = true

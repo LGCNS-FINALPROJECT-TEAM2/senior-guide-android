@@ -17,6 +17,7 @@ internal interface BookingDisplay {
     fun card(card: ReserveCard, select: (Boolean) -> Unit, beginVoice: () -> ((String) -> Unit)?)
     fun highlight(box: PixelBox)
     fun edit()
+    fun paymentEntry(line: String, button: PixelBox, started: () -> Unit)
 }
 
 internal class BookingCoordinator(
@@ -34,6 +35,9 @@ internal class BookingCoordinator(
     private var currentCard: ReserveConfirmFlow? = null
     private var editing: Journey? = null
     private var checkedPaymentNotice: PaymentNotice? = null
+    private var paymentEntryWindow: Int? = null
+    var paymentEntrySpoken = false
+        private set
     val window get() = previous?.window ?: checkedPaymentNotice?.window
 
     fun attach(session: GuideSession, slots: Map<String, String>): Boolean {
@@ -84,6 +88,24 @@ internal class BookingCoordinator(
             checkedPaymentNotice = null
             active.invalidate()
         }
+        val payment = frame.paymentEntry
+        val line = map.edges.singleOrNull { it.id == "e10c-to-payment" }?.say
+        if (payment != null && line != null && !SensitiveScreen.isSensitive(frame.elements)) {
+            if (paymentEntryWindow != frame.window) {
+                invalidate()
+                paymentEntryWindow = frame.window
+                paymentEntrySpoken = false
+                previous = frame
+                display.paymentEntry(line, payment) {
+                    if (previous === frame) paymentEntrySpoken = true
+                }
+            }
+            return
+        }
+        if (frame.elements.isNotEmpty()) {
+            paymentEntryWindow = null
+            paymentEntrySpoken = false
+        }
         val env = environment() ?: return invalidate()
         if (frame == previous && lastScreen?.env == env) return
         if (previous != null && (previous != frame || lastScreen?.env?.let { it != env } == true)) {
@@ -117,6 +139,8 @@ internal class BookingCoordinator(
         flow?.stop()
         flow = null
         checkedPaymentNotice = null
+        paymentEntryWindow = null
+        paymentEntrySpoken = false
         invalidate()
         clearCard()
     }

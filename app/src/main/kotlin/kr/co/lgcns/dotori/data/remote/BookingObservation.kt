@@ -9,17 +9,18 @@ import kr.co.lgcns.dotori.perception.privacy.protectedLabel
 internal class BookingLabels {
     private val elements = mutableListOf<UiText>()
     private val buttons = mutableMapOf<Int, Pair<String, PixelBox>>()
+    private val paymentButtons = mutableMapOf<Int, PixelBox>()
     private val markers = setOf(
         "어디로 떠나볼까요?", "열차 조회", "장바구니", "출발역 도착역 바꾸기",
         "이전날", "다음날", "조회옵션", "새로고침", "좌석 선택", "운행 정보", "일반실", "특실",
-        "순방향", "역방향", "창측", "내측", "닫기", "예매", "바로 예매",
+        "순방향", "역방향", "창측", "내측", "닫기", "예매", "바로 예매", RESERVED, "결제",
     )
     private val field = Regex("""(?:출발역|도착역|가는날|인원|좌석|선택한 좌석|선택 좌석|출발 시각|출발시간|출발시각|선택한 열차)[ ,:]+.{1,65}""")
     private val blocked = Regex("결제|인증번호|비밀번호|카드번호|회원번호|로그인하기|계좌번호")
 
     fun accept(raw: String, owner: Int? = null, bounds: PixelBox? = null, selected: Boolean = false): Boolean {
-        if (protectedLabel(raw) || blocked.containsMatchIn(raw.filterNot(Char::isWhitespace))) return false
         val value = raw.trim().replace(Regex("""\s+"""), " ").removeSuffix(", 버튼")
+        if (protectedLabel(raw) || value != "결제" && blocked.containsMatchIn(value.filterNot(Char::isWhitespace))) return false
         val label = when {
             selected && seat.matches(value) -> "선택 좌석 $value"
             value in markers || field.matches(value) -> value
@@ -30,6 +31,8 @@ internal class BookingLabels {
             val button = label to bounds
             if (buttons.put(owner, button)?.let { it != button } == true) return false
         }
+        if (label == "결제" && owner != null && bounds != null &&
+            paymentButtons.put(owner, bounds)?.let { it != bounds } == true) return false
         elements += UiText(if (owner == null) "TEXT" else "BUTTON", label)
         return true
     }
@@ -39,15 +42,22 @@ internal class BookingLabels {
         val button = buttons.values.singleOrNull()
         if (button != null && (!button.second.valid || !viewport.contains(button.second) ||
                 covers.any { it.overlaps(button.second) })) return null
-        return BookingObservation(window, elements.distinct(), button?.second)
+        val payment = paymentButtons.values.singleOrNull()?.takeIf { bounds ->
+            button == null && elements.any { it.text == RESERVED } &&
+                bounds.valid && viewport.contains(bounds) && covers.none { it.overlaps(bounds) }
+        }
+        return BookingObservation(window, elements.distinct(), button?.second, payment)
     }
 
     companion object {
+        private const val RESERVED = "승차권 예약이 완료되었습니다"
         val seat = Regex("""\d{1,2}호차[ ,]*\d{1,3}[A-Za-z]""")
     }
 }
 
-internal data class BookingObservation(val window: Int, val elements: List<UiText>, val target: PixelBox?)
+internal data class BookingObservation(
+    val window: Int, val elements: List<UiText>, val target: PixelBox?, val paymentEntry: PixelBox? = null,
+)
 
 /** Carry confirmed home fields forward, never substitute a search time or a goal for an actual train. */
 internal class BookingJourney(private val map: Connectome) {
