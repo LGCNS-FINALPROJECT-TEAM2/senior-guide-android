@@ -27,6 +27,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- debug 전용 「디자인 견본」. 화면을 묶음과 번호로 연다. -->
+        <activity
+            android:name=".DesignGalleryActivity"
+            android:exported="true"
+            android:label="디자인 견본"
+            android:taskAffinity="kr.co.lgcns.dotori.design"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <activity android:name=".MapCheckActivity" android:exported="true"
             android:label="@string/map_check_title" android:excludeFromRecents="true"
             android:taskAffinity="${applicationId}.mapcheck">
