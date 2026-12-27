@@ -23,10 +23,14 @@ internal class BookingLabels {
         val value = raw.trim().replace(Regex("""\s+"""), " ").removeSuffix(", 버튼")
         if (protectedLabel(raw) || value != "결제" && blocked.containsMatchIn(value.filterNot(Char::isWhitespace))) return false
         // KorailTalk combines the side and direction with the seat details in one label.
-        // Only keep the fixed screen markers, with no seat details from that label.
-        seatMarkers.find(value)?.let {
-            elements += UiText("TEXT", it.groupValues[1])
-            elements += UiText("TEXT", it.groupValues[2])
+        // Keep fixed markers and, for a selected node, its validated seat number locally.
+        seatMarkers.find(value)?.let { marker ->
+            elements += UiText("TEXT", marker.groupValues[1])
+            elements += UiText("TEXT", marker.groupValues[2])
+            if (selected) {
+                val seatNumber = value.substring(marker.range.last + 1).trimStart(' ', ',')
+                if (seat.matches(seatNumber)) elements += UiText("TEXT", "선택 좌석 $seatNumber")
+            }
             return true
         }
         val label = when {

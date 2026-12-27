@@ -6,6 +6,10 @@ import kr.co.lgcns.dotori.BuildConfig
 import kr.co.lgcns.dotori.data.route.KorailV6
 import kr.co.lgcns.dotori.data.route.UiText
 import kr.co.lgcns.dotori.guide.engine.*
+import kr.co.lgcns.dotori.guide.highlight.HighlightCommand
+import kr.co.lgcns.dotori.guide.highlight.HighlightDisplay
+import kr.co.lgcns.dotori.guide.highlight.HighlightPresenter
+import kr.co.lgcns.dotori.interaction.overlay.Box
 import kr.co.lgcns.dotori.guide.confirm.ReserveCard
 import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
@@ -149,10 +153,12 @@ class GuideSessionTest {
         var choose: ((Boolean) -> Unit)? = null
         var beginListening: (() -> ((String) -> Unit)?)? = null
         val shown = mutableListOf<PixelBox>()
+        var highlighted: PixelBox? = null
+            private set
         var edits = 0
         var paymentNotices = 0
         var paymentSpeechStarted: (() -> Unit)? = null
-        override fun clear() { card = null; choose = null; beginListening = null }
+        override fun clear() { card = null; choose = null; beginListening = null; highlighted = null }
         override fun card(card: ReserveCard, select: (Boolean) -> Unit, beginVoice: () -> ((String) -> Unit)?) {
             this.card = card
             choose = select
@@ -163,7 +169,7 @@ class GuideSessionTest {
             paymentNotices++
             paymentSpeechStarted = started
         }
-        override fun highlight(box: PixelBox) { shown += box }
+        override fun highlight(box: PixelBox, step: String) { shown += box; highlighted = box }
     }
 
     private val display = Display()
@@ -231,6 +237,49 @@ class GuideSessionTest {
         assertSame(pendingCard, display.card)
         assertEquals(3, sent.size)
         assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313ChangingSelectedCompositeSeatRequiresFreshApproval() {
+        fun compositeSeatPage(selectedSeat: String): BookingObservation {
+            val labels = BookingLabels()
+            assertTrue(labels.accept("좌석 선택"))
+            for (seat in listOf("6A", "7A")) {
+                assertTrue(labels.accept("창측 순방향 18호차 $seat", selected = seat == selectedSeat))
+            }
+            assertTrue(labels.accept("내측 순방향 18호차 6B"))
+            listOf("예매", "닫기").forEachIndexed { index, label ->
+                assertTrue(labels.accept(label, index, target.bounds))
+            }
+            return requireNotNull(labels.finish(42, PixelBox(0, 0, 1080, 2400), emptyList()))
+        }
+
+        toRealCard(seatObservation = compositeSeatPage("6A"))
+        val oldPress = requireNotNull(display.choose)
+        oldPress(true)
+        allow313()
+        assertEquals(target.bounds, display.highlighted)
+
+        observed = compositeSeatPage("7A")
+        coordinator.refresh()
+        assertNull(display.highlighted)
+        assertEquals(5, sent.size)
+        assertFalse("confirmation" in sent.last().body)
+        sent.last().reply("CONFIRM") {
+            put("source", "MAP")
+            putJsonObject("target") { put("idx", 0) }
+            putJsonObject("confirm") { put("kind", "BOOK"); put("confirmId", "new"); put("say", "재확인") }
+        }
+        assertEquals("18호차 7A, 어른 1명", (display.card as ReserveCard.Journey).journey.seat)
+        oldPress(true)
+        assertEquals(5, sent.size)
+        assertEquals(listOf(target.bounds), display.shown)
+
+        requireNotNull(display.choose)(true)
+        assertEquals(6, sent.size)
+        assertNull(display.highlighted)
+        allow313("new")
+        assertEquals(target.bounds, display.highlighted)
+        assertEquals(2, display.shown.size)
     }
 
     private fun allow313(id: String = "c313") = sent.last().reply("GUIDE") {
@@ -409,6 +458,77 @@ class GuideSessionTest {
         observed = observed!!.copy(window = 43)
         allow313()
         assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun protected313RecoverySpeaksOncePerFreshApprovalEvenWhenTheConfirmIdIsReused() {
+        val spoken = mutableListOf<String>()
+        val presenter = HighlightPresenter(object : HighlightDisplay {
+            override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>) = true
+            override fun hide() = Unit
+        }) { step, _ -> spoken += step }
+        var bookingStep = ""
+        var area = Box(0f, 0f, 0f, 0f)
+        val speakingDisplay = object : BookingDisplay by display {
+            override fun clear() {
+                display.clear()
+                presenter.hide()
+            }
+            override fun highlight(box: PixelBox, step: String) {
+                display.highlight(box, step)
+                bookingStep = step
+                area = Box(box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat())
+                presenter.show(step, area, "예매 버튼을 눌러 주세요.")
+            }
+        }
+        coordinator = BookingCoordinator(KorailV6.map, { observed }, { env }, speakingDisplay)
+        toRealCard()
+        requireNotNull(display.choose)(true)
+        allow313()
+        assertEquals(1, spoken.size)
+
+        val slots = requireNotNull(session.bookingSlots)
+        for ((index, protectionLabel) in listOf("비밀번호", "결제할 티켓").withIndex()) {
+            val before = sent.size
+            val approval = sent.last()
+            session.protectScreen(blockedWindow = observed!!.window, deviceDetected = true)
+            coordinator.close()
+            assertTrue(session.isProtected)
+            assertNull(display.highlighted)
+            observed = BookingObservation(observed!!.window, listOf(UiText("TEXT", protectionLabel)), null)
+            assertFalse(coordinator.recoverProtection(session, slots))
+            assertEquals(before, sent.size)
+            assertEquals(index + 1, spoken.size)
+
+            val bounds = PixelBox(350, 600 + 100 * index, 700, 680 + 100 * index)
+            observed = seatPage("18호차 ${7 + index}D").copy(window = 43 + index, target = bounds)
+            assertTrue(coordinator.recoverProtection(session, slots))
+            coordinator.refresh()
+            val request = sent.last()
+            assertEquals(before + 1, sent.size)
+            assertEquals(approval.body["sessionId"], request.body["sessionId"])
+            assertNotEquals(approval.body["snapshotId"], request.body["snapshotId"])
+            request.reply("CONFIRM") {
+                put("source", "MAP")
+                putJsonObject("target") { put("idx", 0) }
+                putJsonObject("confirm") { put("kind", "BOOK"); put("confirmId", "c313"); put("say", "다시 확인") }
+            }
+            assertNotNull(display.card)
+            assertNull(display.highlighted)
+            assertEquals(index + 1, spoken.size)
+            requireNotNull(display.choose)(true)
+            allow313()
+            assertEquals(bounds, display.highlighted)
+            assertEquals(index + 2, spoken.size)
+
+            repeat(2) { coordinator.refresh() }
+            assertTrue(presenter.show(bookingStep, area, "예매 버튼을 눌러 주세요."))
+            presenter.scrollStarted()
+            presenter.scrollSettled()
+            assertTrue(presenter.show(bookingStep, area, "예매 버튼을 눌러 주세요."))
+            assertEquals(index + 2, spoken.size)
+            assertEquals(before + 2, sent.size)
+        }
+        assertEquals(3, spoken.distinct().size)
     }
 
     @Test fun protected313RecoveryRequiresFreshApprovalAtNewBounds() {

@@ -15,7 +15,7 @@ import kr.co.lgcns.dotori.perception.privacy.PaymentNotice
 internal interface BookingDisplay {
     fun clear()
     fun card(card: ReserveCard, select: (Boolean) -> Unit, beginVoice: () -> ((String) -> Unit)?)
-    fun highlight(box: PixelBox)
+    fun highlight(box: PixelBox, step: String)
     fun edit()
     fun paymentEntry(line: String, button: PixelBox, started: () -> Unit)
 }
@@ -180,7 +180,10 @@ internal class BookingCoordinator(
                 clearCard()
                 val live = read() ?: return invalidate()
                 if (live.button === lastScreen?.button && live.journey == lastScreen?.journey &&
-                    command.target.idx == live.button.index) display.highlight(live.button.bounds)
+                    command.target.idx == live.button.index) {
+                    // A fresh approval gets a new snapshot. Redraws keep the same speech key.
+                    display.highlight(live.button.bounds, "booking:${command.snapshotId}")
+                }
             }
             ConfirmCommand.AskWhatToChange -> {
                 editing = lastScreen?.journey

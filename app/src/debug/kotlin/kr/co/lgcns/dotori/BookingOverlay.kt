@@ -147,9 +147,9 @@ internal class BookingOverlay(
         }
     }
 
-    override fun highlight(box: PixelBox) {
+    override fun highlight(box: PixelBox, step: String) {
         val area = box.area()
-        border.show("booking", area, "예매 버튼을 눌러 주세요.", emptyList(), listOf(area))
+        border.show(step, area, "예매 버튼을 눌러 주세요.", emptyList(), listOf(area))
     }
     override fun edit() {
         Toast.makeText(service, "예매를 보류했어요. 내용을 수정해 주세요.", Toast.LENGTH_SHORT).show()
