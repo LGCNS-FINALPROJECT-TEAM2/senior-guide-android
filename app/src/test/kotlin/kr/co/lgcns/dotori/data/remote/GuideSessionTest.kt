@@ -1900,6 +1900,63 @@ class GuideSessionTest {
         assertFalse(session.guideNext(frame, env))
     }
 
+    @Test fun interruptDuringWaitKeepsTheSessionUntilClose() {
+        open()
+        assertTrue(session.guideNext(frame, env))
+        val old = sent.last()
+        old.waiting()
+        val latePoll = checkNotNull(tick)
+
+        session.interrupt()
+        session.interrupt()
+        assertNull(tick)
+        latePoll()
+        old.guide()
+        assertEquals(listOf("intent", "next"), sent.map { it.request.url.pathSegments.last() })
+        assertEquals(1, results.size)
+        assertFalse(session.guideNext(frame, env))
+        assertFalse(session.retryBusy())
+
+        session.guideEnd()
+        session.guideEnd()
+        val close = sent.last()
+        assertEquals(listOf("intent", "next", "end"), sent.map { it.request.url.pathSegments.last() })
+        assertEquals(old.body["sessionId"], close.body["sessionId"])
+        assertEquals(JsonPrimitive("USER_STOP"), close.body["endType"])
+        assertFalse(session.resume())
+    }
+
+    @Test fun resumeAfterInterruptSendsOneFreshScreenWithTheSameSessionAndGoal() {
+        open()
+        val goal = session.currentGoal
+        assertTrue(session.guideNext(frame, env))
+        val old = sent.last()
+        session.interrupt()
+        assertTrue(old.cancelled)
+        old.guide()
+        assertEquals(1, results.size)
+        assertEquals(goal, session.currentGoal)
+        assertTrue(session.resume())
+        assertFalse(session.resume())
+
+        val fresh = frame.copy(buttons = frame.buttons + (RailControl.DATE to listOf(10, 110, 300, 160)))
+        val collect = FirstHomeRequest({ fresh }, { env }, homeTimer, session::guideNext)
+        collect.start()
+        settleHome()
+        val resumed = sent.last()
+        assertEquals(listOf("intent", "next", "next"), sent.map { it.request.url.pathSegments.last() })
+        assertEquals(old.body["sessionId"], resumed.body["sessionId"])
+        assertNotEquals(old.body["requestId"], resumed.body["requestId"])
+        assertNotEquals(old.body["snapshotId"], resumed.body["snapshotId"])
+        assertNotEquals(old.body["screen"], resumed.body["screen"])
+        assertEquals(goal, session.currentGoal)
+        assertNull(resumed.body["goal"])
+        old.guide()
+        assertEquals(1, results.size)
+        resumed.guide()
+        assertSame(fresh, results.last().second)
+    }
+
     @Test fun mismatchedReplyNeverReachesRenderer() {
         open()
         for (key in listOf("sessionId", "snapshotId", "requestId")) {

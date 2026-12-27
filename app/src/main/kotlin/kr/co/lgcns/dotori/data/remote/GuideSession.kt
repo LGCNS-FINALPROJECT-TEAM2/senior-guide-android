@@ -109,6 +109,7 @@ internal class GuideSession(
     private var pausedRetry: PausedRetry? = null
     val needsFreshHome: Boolean get() = pausedRetry != null && pending == null
     private var closed = false
+    private var interrupted = false
     private val gate = GuideCloseGate()
     private val retry = WaitRetry(timer, { request ->
         // Keep the utterance id but invalidate callbacks from every previous poll.
@@ -122,7 +123,7 @@ internal class GuideSession(
     })
 
     fun guideIntent(text: String, type: GuideInput, installed: Set<String>): Boolean {
-        if (closed || pending != null || pausedRetry != null || text.isBlank() || text.length > 500) return false
+        if (closed || interrupted || pending != null || pausedRetry != null || text.isBlank() || text.length > 500) return false
         detachBooking()
         val fields = buildJsonObject {
             putJsonArray("installedApps") { supportedPackages.filter { it in installed }.forEach { add(it) } }
@@ -178,7 +179,7 @@ internal class GuideSession(
     private fun nextScreen(
         frame: RailFrame, env: RailEnvironment, snapshotId: String, requestId: String, scrollStuck: String?,
     ): Boolean {
-        if (closed || held || flow != null || pendingQuestion != null || session == null || pending != null || pausedRetry != null ||
+        if (closed || interrupted || held || flow != null || pendingQuestion != null || session == null || pending != null || pausedRetry != null ||
             env.versionName.isBlank() || env.versionCode <= 0) return false
         if (currentGoal?.get("package")?.jsonPrimitive?.content?.let { it != PrivacyGuard.RAIL } == true) return false
         // Use the current window measured for this frame, not the maximum display size.
@@ -201,7 +202,7 @@ internal class GuideSession(
     fun bindBooking(
         guide: ContinuousGuide, read: () -> BookingScreen?, emit: (ConfirmCommand) -> Unit,
     ): BookingFlow? {
-        if (closed || held || pendingQuestion != null || session == null || pending != null ||
+        if (closed || interrupted || held || pendingQuestion != null || session == null || pending != null ||
             pausedRetry != null || flow != null || !guide.isGuiding) return null
         return BookingFlow(guide, timer, read, emit, ::sendBooking, ::cancelBookingRequest, ::id)
             .also { flow = it }
@@ -438,6 +439,26 @@ internal class GuideSession(
         clearBusyRetry()
         call?.cancel()
         call = null
+    }
+
+    /** 503 keeps the session and goal while discarding all work from the old screen. */
+    fun interrupt() {
+        if (closed || interrupted) return
+        interrupted = true
+        scrollTurn = null
+        detachBooking()
+        pending = null
+        clearBusyRetry()
+        retry.cancel()
+        call?.cancel()
+        call = null
+    }
+
+    /** The caller must collect a fresh screen before requesting the next step. */
+    fun resume(): Boolean {
+        if (closed || !interrupted) return false
+        interrupted = false
+        return true
     }
 
     fun guideEnd(completed: Boolean = false) {

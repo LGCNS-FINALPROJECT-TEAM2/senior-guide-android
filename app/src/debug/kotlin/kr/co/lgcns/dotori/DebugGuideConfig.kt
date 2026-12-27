@@ -279,22 +279,18 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun onMenuEffect(effect: GuideEffect) {
         when (effect) {
             GuideEffect.Interrupted -> {
+                session?.interrupt()
                 resetHome()
                 handler.removeCallbacks(reread)
+                setGuideWaiting(false)
+                armed = null
                 display?.hide()
-                suspendBooking()
+                speech.cancel()
+                handler.removeCallbacks(refreshBooking)
+                booking?.close()
+                booking = null
             }
-            GuideEffect.Resumed -> if (railReader?.localGuide == true) {
-                val guide = guideIdentity
-                handler.postDelayed({
-                    if (guide === guideIdentity && menu?.canGuide == true) {
-                        railReader?.currentWindow()?.let { window ->
-                            // Rebind after the 503 overlay is gone so its removal cannot invalidate the restored hint.
-                            screenChanged(PrivacyGuard.RAIL, window)?.let(::scheduleRefresh)
-                        }
-                    }
-                }, 120L)
-            }
+            GuideEffect.Resumed -> resumeAfterMenu()
             GuideEffect.Continued -> if (railReader?.localGuide == true) {
                 display?.continueFromHere()
                 handler.removeCallbacks(reread)
@@ -302,6 +298,28 @@ internal class DebugGuideConfig : DotoriApplication() {
             }
             else -> Unit
         }
+    }
+
+    private fun resumeAfterMenu() {
+        val owner = session ?: return
+        if (!owner.resume()) return
+        if (!cards.isConfirmed) {
+            if (owner.currentGoal == null) accepting = true
+            return
+        }
+        val guide = guideIdentity
+        handler.postDelayed({
+            if (owner !== session || guide !== guideIdentity || menu?.canGuide != true) return@postDelayed
+            if (railReader?.localGuide == true) {
+                // Rebind after the 503 overlay is gone so its removal cannot invalidate the restored hint.
+                railReader?.currentWindow()?.let { window ->
+                    screenChanged(PrivacyGuard.RAIL, window)?.let(::scheduleRefresh)
+                }
+            } else {
+                message = "코레일톡 홈 화면을 다시 확인합니다."
+                firstHome.start()
+            }
+        }, 120L)
     }
 
     override val receivesGuideTaps = true
