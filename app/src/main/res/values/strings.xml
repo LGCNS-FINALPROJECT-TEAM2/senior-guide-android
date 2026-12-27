@@ -70,7 +70,7 @@
     <string name="menu_waiting">기다리는 중</string>
     <string name="menu_off_track_first">다른 곳이 열렸어요. 이어서 할게요</string>
     <string name="menu_off_track_ask">안내를 끝낼까요?</string>
-    <string name="menu_pay_yourself">결제는 직접 해 주세요. 기다리고 있을게요</string>
+    <string name="menu_pay_yourself">여기부터는 직접 해 주세요. 다 하시면 이어서 도와드릴게요</string>
     <!-- 확정본 314 결제 문구에 맞춘 임시 문구 -->
     <string name="menu_login_yourself">로그인은 직접 해 주세요. 기다리고 있을게요</string>
     <string name="menu_ended_title">안내를 끝냈어요</string>

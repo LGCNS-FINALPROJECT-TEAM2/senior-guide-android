@@ -64,6 +64,10 @@ class RailCoverTest {
 
     @Test fun unknownOrReplacedButtonNeverExemptsAnotherWindow() {
         for (id in listOf(null, -1, 99)) assertNull(withTori(button(3f), id).homeFrame())
+        assertFalse(coversRailWindow(5, 3, TYPE_ACCESSIBILITY_OVERLAY, 44, 42, 44))
+        assertTrue(coversRailWindow(5, 3, TYPE_ACCESSIBILITY_OVERLAY, 44, 42))
+        assertTrue(coversRailWindow(5, 3, TYPE_ACCESSIBILITY_OVERLAY, 43, 42, 44))
+        assertTrue(coversRailWindow(5, 3, TYPE_APPLICATION, 44, 42, 44))
         assertTrue(coversRailWindow(5, 3, TYPE_APPLICATION, 42, 42))
         assertTrue(coversRailWindow(5, 3, TYPE_ACCESSIBILITY_OVERLAY, -1, -1))
         assertFalse(coversRailWindow(2, 3, TYPE_APPLICATION, 43, null))

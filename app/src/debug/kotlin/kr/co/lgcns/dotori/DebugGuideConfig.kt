@@ -54,11 +54,12 @@ internal class DebugGuideConfig : DotoriApplication() {
         val map = ConnectomeLoader.loadInstalled(this, "connectome/ok01-korail-map_v6.json",
             PrivacyGuard.RAIL) as? ConnectomeLoad.Ready ?: return
         val info = installed(PrivacyGuard.RAIL) ?: return
-        val coordinator = BookingCoordinator(map.map, reader::readBooking, {
+        val overlay = BookingOverlay(service, speech) { soundOn && menu?.canGuide == true }
+        val coordinator = BookingCoordinator(map.map, { reader.readBooking(overlay.currentWindowId()) }, {
             val bounds = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
             RailEnvironment(info.versionName.orEmpty(), info.longVersionCode,
                 service.resources.configuration.fontScale, bounds.width(), bounds.height())
-        }, BookingOverlay(service, speech))
+        }, overlay, settleCardWindow = true)
         if (!coordinator.attach(active, slots)) return
         booking = coordinator
         coordinator.refresh()
@@ -72,9 +73,10 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun bookingEvent(owner: CharSequence?, window: Int) {
         val current = booking ?: return
         if (menu?.canGuide == false) return
-        if (owner != null && owner.toString() != PrivacyGuard.RAIL) return suspendBooking()
+        // A card can trigger a window event without changing the active rail screen.
+        val activeWindow = railReader?.currentWindow() ?: return suspendBooking()
         handler.removeCallbacks(refreshBooking)
-        if (owner == null || current.window != window) current.invalidate()
+        if (current.window != activeWindow) current.invalidate()
         handler.postDelayed(refreshBooking, 80L)
     }
     private var cards = StartCardFlow()
@@ -295,7 +297,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                 speech.cancel()
                 handler.removeCallbacks(refreshBooking)
                 booking?.close()
-                booking = null
+                if (session?.isProtected != true) booking = null
             }
             GuideEffect.Resumed -> resumeAfterMenu()
             GuideEffect.ProtectedDone -> railProtectionEvent()
@@ -315,7 +317,8 @@ internal class DebugGuideConfig : DotoriApplication() {
             if (owner.currentGoal == null) accepting = true
             return
         }
-        scheduleContinuation(owner)
+        if (owner.isProtected) handler.post { if (session === owner) railProtectionEvent() }
+        else scheduleContinuation(owner)
     }
 
     private fun scheduleContinuation(owner: GuideSession) {
@@ -338,16 +341,38 @@ internal class DebugGuideConfig : DotoriApplication() {
         val owner = session ?: return false
         val reader = railReader ?: return owner.isProtected
         if (!cards.isConfirmed && !owner.isProtected) return false
-        val kind = reader.protectionKind()
-        if (kind != null) {
+        val coordinator = booking
+        val map = coordinator?.map?.takeIf { !owner.isProtected && menu?.canGuide == true }
+        val check = reader.protectionCheck(map)
+        if (check != null) {
+            val notice = check.notice
+            if (coordinator != null && map != null && notice != null) {
+                handler.removeCallbacks(refreshBooking)
+                if (coordinator.inspectPaymentNotice(owner, notice, { reader.readPaymentNotice(map) }, {
+                        display?.hide()
+                        speech.cancelScreen()
+                    }) { action ->
+                        if (action is GuideAction.Ask || action is GuideAction.PickByUser) {
+                            renderer()?.presenter?.showBubble("payment-notice", "화면을 직접 확인해 주세요.",
+                                listOf(notice.bounds.area()))
+                        }
+                    }) return true
+            }
             val wasProtected = owner.isProtected
             owner.protectScreen(deviceDetected = true)
-            if (!wasProtected && owner.isProtected) showProtection(kind)
+            if (!wasProtected && owner.isProtected) showProtection(check.kind)
             return owner.isProtected
         }
         if (!owner.isProtected) return false
+        val slots = owner.bookingSlots
+        if (coordinator != null && slots != null && coordinator.recoverProtection(owner, slots)) {
+            menu?.protectedLeft()
+            handler.postDelayed(refreshBooking, 80L)
+            return true
+        }
         val fresh = reader.readHome() ?: return true
         if (owner.recoverProtection(fresh)) {
+            booking = null
             menu?.protectedLeft()
             scheduleContinuation(owner)
         }
@@ -355,6 +380,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     private fun showProtection(kind: Protected) {
+        val notifiedBefore = kind == Protected.PAYMENT && booking?.paymentEntrySpoken == true
         resetHome()
         handler.removeCallbacks(reread)
         handler.removeCallbacks(refreshBooking)
@@ -363,8 +389,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         display?.hide()
         speech.cancel()
         booking?.close()
-        booking = null
-        menu?.protectedEntered(kind, notifiedBefore = false)
+        menu?.protectedEntered(kind, notifiedBefore)
     }
 
     override val receivesGuideTaps = true

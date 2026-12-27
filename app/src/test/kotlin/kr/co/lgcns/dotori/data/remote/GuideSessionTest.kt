@@ -150,6 +150,8 @@ class GuideSessionTest {
         var beginListening: (() -> ((String) -> Unit)?)? = null
         val shown = mutableListOf<PixelBox>()
         var edits = 0
+        var paymentNotices = 0
+        var paymentSpeechStarted: (() -> Unit)? = null
         override fun clear() { card = null; choose = null; beginListening = null }
         override fun card(card: ReserveCard, select: (Boolean) -> Unit, beginVoice: () -> ((String) -> Unit)?) {
             this.card = card
@@ -157,12 +159,16 @@ class GuideSessionTest {
             beginListening = beginVoice
         }
         override fun edit() { edits++ }
+        override fun paymentEntry(line: String, button: PixelBox, started: () -> Unit) {
+            paymentNotices++
+            paymentSpeechStarted = started
+        }
         override fun highlight(box: PixelBox) { shown += box }
     }
 
     private val display = Display()
     private var observed: BookingObservation? = null
-    private val coordinator = BookingCoordinator(KorailV6.map, { observed }, { env }, display)
+    private var coordinator = BookingCoordinator(KorailV6.map, { observed }, { env }, display)
 
     private fun observe(vararg text: String, buttons: List<String> = emptyList()): BookingObservation {
         val labels = BookingLabels()
@@ -176,7 +182,11 @@ class GuideSessionTest {
         buttons = listOf("예매", "닫기"),
     )
 
-    private fun toRealCard(seat: String? = "18호차 6C", updatedDate: String? = null) {
+    private fun toRealCard(
+        seat: String? = "18호차 6C",
+        updatedDate: String? = null,
+        seatObservation: BookingObservation = seatPage(seat),
+    ) {
         assertTrue(session.guideIntent("가상 요청", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
         sent.last().reply("OPEN_APP") {
             putJsonObject("app") { put("package", PrivacyGuard.RAIL) }
@@ -195,7 +205,7 @@ class GuideSessionTest {
                 "도착역 대전 선택됨", "출발역 도착역 바꾸기", "가는날, 2026년 12월 24일(목) 12:00", "인원, 어른 1명, 버튼")),
             observe(buttons = trains + listOfNotNull(updatedDate)),
             observe("출발 시각 15:45", buttons = trains + listOf("좌석 선택", "바로 예매", "운행 정보", "일반실")),
-            seatPage(seat),
+            seatObservation,
         ).forEach { observed = it; coordinator.refresh() }
         assertEquals(3, sent.size)
         sent.last().reply("CONFIRM") {
@@ -204,6 +214,22 @@ class GuideSessionTest {
             putJsonObject("confirm") { put("kind", "BOOK"); put("confirmId", "c313"); put("say", "확인") }
         }
         assertNotNull(display.card)
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun integrated313ReadsCompositeKorailSeatLabelsAndKeepsTheCardBeforeApproval() {
+        val seatObservation = observe(
+            "좌석 선택", "창측 순방향 가상 좌석 A", "내측 순방향 가상 좌석 B",
+            buttons = listOf("예매", "닫기"),
+        )
+        assertTrue(seatObservation.elements.none { "가상 좌석" in it.text })
+        toRealCard(seatObservation = seatObservation)
+        val pendingCard = display.card
+
+        coordinator.refresh()
+
+        assertSame(pendingCard, display.card)
+        assertEquals(3, sent.size)
         assertTrue(display.shown.isEmpty())
     }
 
@@ -385,6 +411,79 @@ class GuideSessionTest {
         assertTrue(display.shown.isEmpty())
     }
 
+    @Test fun protected313RecoveryRequiresFreshApprovalAtNewBounds() {
+        toRealCard()
+        val oldChoice = requireNotNull(display.choose)
+        oldChoice(true)
+        val approval = sent.last()
+        allow313()
+        assertEquals(listOf(target.bounds), display.shown)
+
+        session.protectScreen(blockedWindow = 42, deviceDetected = true)
+        coordinator.close()
+        assertNull(display.card)
+        val count = sent.size
+        oldChoice(true)
+        observed = BookingObservation(42, listOf(UiText("TEXT", "결제할 티켓")), null)
+        assertFalse(coordinator.recoverProtection(session, requireNotNull(session.bookingSlots)))
+        approval.reply("GUIDE") { putJsonObject("target") { put("idx", 0) } }
+        assertEquals(count, sent.size)
+        assertEquals(listOf(target.bounds), display.shown)
+
+        val newBounds = PixelBox(350, 600, 700, 680)
+        observed = seatPage("18호차 7D").copy(window = 43, target = newBounds)
+        assertTrue(coordinator.recoverProtection(session, requireNotNull(session.bookingSlots)))
+        coordinator.refresh()
+        val request = sent.last()
+        assertEquals(count + 1, sent.size)
+        assertEquals(approval.body["sessionId"], request.body["sessionId"])
+        assertNotEquals(approval.body["requestId"], request.body["requestId"])
+        assertNotEquals(approval.body["snapshotId"], request.body["snapshotId"])
+        assertFalse("confirmation" in request.body)
+        assertEquals(listOf(target.bounds), display.shown)
+
+        request.reply("CONFIRM") {
+            put("source", "MAP")
+            putJsonObject("target") { put("idx", 0) }
+            putJsonObject("confirm") { put("kind", "BOOK"); put("confirmId", "fresh"); put("say", "다시 확인") }
+        }
+        requireNotNull(display.choose)(true)
+        allow313("fresh")
+        assertEquals(listOf(target.bounds, newBounds), display.shown)
+    }
+
+    @Test fun protectionCancelsApprovalRereadWhileCardWindowIsClosing() {
+        coordinator = BookingCoordinator(KorailV6.map, { observed }, { env }, display, settleCardWindow = true)
+        toRealCard()
+        requireNotNull(display.choose)(true)
+        assertNull(display.card)
+        assertEquals(3, sent.size)
+        val deferred = requireNotNull(tick)
+
+        session.protectScreen(blockedWindow = 42, deviceDetected = true)
+        coordinator.close()
+        deferred()
+        assertEquals(3, sent.size)
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun paymentEntryIsOfferedOnceAndOnlyStartedSpeechCounts() {
+        toRealCard()
+        observed = observe("승차권 예약이 완료되었습니다", buttons = listOf("결제"))
+        repeat(2) { coordinator.refresh() }
+        assertEquals(1, display.paymentNotices)
+        assertFalse(coordinator.paymentEntrySpoken)
+        val started = requireNotNull(display.paymentSpeechStarted)
+        started()
+        assertTrue(coordinator.paymentEntrySpoken)
+        assertEquals(3, sent.size)
+        assertTrue(display.shown.isEmpty())
+
+        coordinator.close()
+        started()
+        assertFalse(coordinator.paymentEntrySpoken)
+    }
+
     @Test fun integrated313BlockedOrAmbiguousTargetIsRejected() {
         val labels = BookingLabels()
         assertFalse(labels.accept("카드번호"))
@@ -394,6 +493,89 @@ class GuideSessionTest {
         assertNull(labels.finish(1, viewport, listOf(bounds)))
         labels.accept("예매", 2, bounds)
         assertNull(labels.finish(1, viewport, emptyList()))
+    }
+
+    private fun paymentNotice(signal: String? = null, full: Boolean = false, reverse: Boolean = false,
+        covered: Boolean = false, window: Int = 43): PaymentNotice? {
+        val source = KorailV6.map
+        val map = if (full) source else source.copy(screens = source.screens.filter {
+            it.key in setOf("K6P_PAYMENT", "K0N_NOTICE")
+        })
+        val box = PixelBox(10, 300, 300, 380)
+        val labels = PaymentNotice.Collector()
+        val markers = listOf("결제할 티켓", "닫기")
+        for (value in (if (reverse) markers.reversed() else markers) + listOfNotNull("가상정보987654", signal)) {
+            val button = value == "닫기"
+            if (!labels.accept(value, if (button) 2 else null, if (button) box else null)) break
+        }
+        return labels.finish(map, window, PixelBox(0, 0, 1080, 2400), if (covered) listOf(box) else emptyList())
+    }
+
+    @Test fun paymentTieAllowsOnlyVisibleCloseAndNoPrivateText() {
+        open()
+        val guide = ContinuousGuide { KorailV6.map }
+        assertTrue(guide.start("book_ticket", emptyMap()))
+        val owner = requireNotNull(session.bindBooking(guide, { null }, { commands.add(it) }))
+        val notice = requireNotNull(paymentNotice())
+        assertFalse(session.askAboutClose(owner, env, notice, { paymentNotice(window = 44) }) { fail() })
+        assertTrue(session.askAboutClose(owner, env, notice, { paymentNotice(reverse = true) }) { fail() })
+        assertEquals(2, sent.size)
+        val body = sent.last().body
+        val screen = body.getValue("screen").jsonObject
+        assertEquals(1, screen.size)
+        val element = screen.getValue("elements").jsonArray.single().jsonObject
+        assertEquals("닫기", element.getValue("text").jsonPrimitive.content)
+        assertEquals(6, element.size)
+        assertFalse(listOf("987654", "결제할", "image", "confirmation", "input").any { it in body.toString() })
+        owner.onScreen(listOf(UiText("TEXT", "카드번호")))
+        assertTrue(sent.last().cancelled)
+        sent.last().reply("STOP") { put("reason", "SENSITIVE_SCREEN") }
+        assertFalse(session.askAboutClose(owner, env, notice, { notice }) { fail() })
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun confirmedPaymentOrObscuredCloseNeverCreatesNotice() {
+        assertNull(paymentNotice(full = true))
+        assertNull(paymentNotice(covered = true))
+        for (signal in listOf("보안 키패드", "결제수단", "비밀번호", "본인 인증", "예매"))
+            assertNull(paymentNotice(signal))
+        assertFalse(StationGuard(false).acceptLabel("결제할 티켓", true))
+    }
+
+    @Test fun bookingPaymentTieClearsOldCardAndSendsOnlyOneMaskedInquiry() {
+        toRealCard()
+        val oldChoice = requireNotNull(display.choose)
+        val notice = requireNotNull(paymentNotice())
+        var beforeRequest = 0
+        fun inspect() = coordinator.inspectPaymentNotice(session, notice, { paymentNotice() }, { beforeRequest++ }) { fail() }
+
+        assertTrue(inspect())
+        assertNull(display.card)
+        assertTrue(inspect())
+        oldChoice(true)
+        assertEquals(1, beforeRequest)
+        assertEquals(4, sent.size)
+        val inquiry = sent.last()
+        val element = inquiry.body.getValue("screen").jsonObject.getValue("elements").jsonArray.single().jsonObject
+        assertEquals("닫기", element.getValue("text").jsonPrimitive.content)
+        assertFalse(listOf("987654", "결제할", "image", "confirmation", "input").any { it in inquiry.body.toString() })
+        inquiry.reply("GUIDE") {
+            put("source", "MAP")
+            put("tapPolicy", "GUIDE")
+            putJsonObject("target") { put("idx", 0) }
+        }
+        assertTrue(display.shown.isEmpty())
+    }
+
+    @Test fun protectedInputNeverEvaluatesText() {
+        var reads = 0
+        for (blocked in listOf(PrivacyGuard.sensitive(true, false, false),
+            PrivacyGuard.sensitive(false, true, false), PrivacyGuard.sensitive(false, false, true))) {
+            assertNull(PrivacyGuard.readLabels(blocked) { reads++; "가상 입력" })
+        }
+        assertEquals(0, reads)
+        assertEquals("닫기", PrivacyGuard.readLabels(false) { reads++; "닫기" })
+        assertEquals(1, reads)
     }
 
     private fun startBooking() {

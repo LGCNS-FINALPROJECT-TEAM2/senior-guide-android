@@ -16,6 +16,7 @@ import kr.co.lgcns.dotori.guide.state.GoalConversation
 import kr.co.lgcns.dotori.guide.state.GoalStep
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.privacy.*
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -79,6 +80,8 @@ internal class GuideSession(
     private data class Pending(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
         val requestId: String, val scrollStuck: String? = null, val booking: BookingFlow? = null,
+        val noticeWindow: Int? = null,
+        val onAmbiguous: ((GuideAction) -> Unit)? = null,
     )
     private val serverScroll = ServerScroll(::id)
     var scrollTurn: ScrollTurn? = null
@@ -205,10 +208,11 @@ internal class GuideSession(
 
     fun bindBooking(
         guide: ContinuousGuide, read: () -> BookingScreen?, emit: (ConfirmCommand) -> Unit,
+        settleCardWindow: Boolean = false,
     ): BookingFlow? {
         if (closed || interrupted || isProtected || held || pendingQuestion != null || session == null || pending != null ||
             pausedRetry != null || flow != null || !guide.isGuiding) return null
-        return BookingFlow(guide, timer, read, emit, ::sendBooking, ::cancelBookingRequest, ::id)
+        return BookingFlow(guide, timer, read, emit, ::sendBooking, ::cancelBookingRequest, ::id, settleCardWindow)
             .also { flow = it }
     }
 
@@ -225,14 +229,52 @@ internal class GuideSession(
         call = null
     }
 
+    private fun canSendBooking(owner: BookingFlow) = owner === flow && !closed && !interrupted &&
+        !isProtected && !held && pendingQuestion == null && session != null && pending == null && pausedRetry == null
+
+    // Mixed payment/notice match. Rebuild the screen from one known control, never raw labels.
+    fun askAboutClose(
+        owner: BookingFlow, env: RailEnvironment, notice: PaymentNotice,
+        read: () -> PaymentNotice?, answer: (GuideAction) -> Unit,
+    ): Boolean {
+        fun current() = read()?.let { it.window == notice.window && it.bounds == notice.bounds } == true
+        val box = notice.bounds
+        if (owner.waitingForInput || !canSendBooking(owner) || !box.valid ||
+            !PixelBox(0, 0, env.screenW, env.screenH).contains(box)) return false
+        val screen = buildJsonObject {
+            putJsonArray("elements") {
+                addJsonObject {
+                    put("idx", 0)
+                    put("role", "BUTTON")
+                    put("text", "닫기")
+                    put("src", "A11Y")
+                    put("clickable", true)
+                    putJsonArray("bounds") { box.pixels().forEach { add(it) } }
+                }
+            }
+        }
+        val request = ConfirmRequest(id(), id())
+        val fields = bookingFields(env, screen, request) ?: return false
+        owner.invalidate()
+        if (!current() || owner.waitingForInput || !canSendBooking(owner)) return false
+        send(Pending(RetryKind.NEXT, request.snapshotId, fields, null, request.requestId,
+            booking = owner, noticeWindow = notice.window) { action ->
+            if (flow === owner && !owner.waitingForInput && current()) answer(action)
+        })
+        return true
+    }
+
     private fun sendBooking(owner: BookingFlow, request: ConfirmRequest, screen: BookingScreen): Boolean {
-        if (owner !== flow || closed || held || pendingQuestion != null || session == null || pending != null ||
-            pausedRetry != null) return false
-        val env = screen.env
-        if (env.versionName.isBlank() || env.versionCode <= 0) return false
-        val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return false
-        val payload = screen.payload() ?: return false
-        val fields = buildJsonObject {
+        if (!canSendBooking(owner)) return false
+        val fields = bookingFields(screen.env, screen.payload() ?: return false, request) ?: return false
+        send(Pending(RetryKind.NEXT, request.snapshotId, fields, null, request.requestId, booking = owner))
+        return true
+    }
+
+    private fun bookingFields(env: RailEnvironment, payload: JsonObject, request: ConfirmRequest): JsonObject? {
+        if (env.versionName.isBlank() || env.versionCode <= 0) return null
+        val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return null
+        return buildJsonObject {
             putJsonObject("app") {
                 put("package", PrivacyGuard.RAIL)
                 put("versionName", env.versionName)
@@ -248,8 +290,6 @@ internal class GuideSession(
                 }
             }
         }
-        send(Pending(RetryKind.NEXT, request.snapshotId, fields, null, request.requestId, booking = owner))
-        return true
     }
 
     private fun request(route: String, body: JsonObject): Request {
@@ -314,7 +354,7 @@ internal class GuideSession(
                 if (returned != null && returned != session) return@receive fail(null)
                 val stop = reply.action as? GuideAction.Stop
                 if (stop?.reason == "SENSITIVE_SCREEN") {
-                    protectScreen(item.frame?.window)
+                    protectScreen(item.frame?.window ?: item.noticeWindow)
                     result(stop, item.frame)
                     return@receive
                 }
@@ -322,7 +362,12 @@ internal class GuideSession(
             if (item.booking != null) {
                 pending = null
                 val action = reply.action
-                if (GuideResponseInterpreter.consentRevoked(action) || action is GuideAction.Done) {
+                if (item.onAmbiguous != null && !GuideResponseInterpreter.consentRevoked(action)) {
+                    when (action) {
+                        is GuideAction.Stop, is GuideAction.Ask, is GuideAction.PickByUser -> item.onAmbiguous.invoke(action)
+                        else -> Unit
+                    }
+                } else if (GuideResponseInterpreter.consentRevoked(action) || action is GuideAction.Done) {
                     closed = true
                     session = null
                     detachBooking()
@@ -470,9 +515,14 @@ internal class GuideSession(
     }
 
     /** Only a freshly verified home can release protection. A STOP still applies to its original window. */
-    fun recoverProtection(frame: RailFrame): Boolean {
+    fun recoverProtection(frame: RailFrame): Boolean = recoverProtectionAt(frame.window)
+
+    /** The booking coordinator matches a freshly read booking screen before calling this. */
+    fun recoverBookingProtection(window: Int): Boolean = recoverProtectionAt(window)
+
+    private fun recoverProtectionAt(window: Int): Boolean {
         val heldScreen = protection ?: return false
-        if (closed || interrupted || (frame.window == heldScreen.blockedWindow && !heldScreen.deviceDetected)) return false
+        if (closed || interrupted || (window == heldScreen.blockedWindow && !heldScreen.deviceDetected)) return false
         protection = null
         return true
     }

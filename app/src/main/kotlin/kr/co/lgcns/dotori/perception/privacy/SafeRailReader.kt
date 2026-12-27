@@ -3,6 +3,7 @@ package kr.co.lgcns.dotori.perception.privacy
 import android.accessibilityservice.AccessibilityService
 import kr.co.lgcns.dotori.data.remote.BookingLabels
 import kr.co.lgcns.dotori.data.remote.BookingObservation
+import kr.co.lgcns.dotori.data.route.Connectome
 import android.app.KeyguardManager
 import android.graphics.Rect
 import android.os.Build
@@ -22,12 +23,15 @@ import kr.co.lgcns.dotori.perception.scroll.VisibleRailList
 
 internal fun coversRailWindow(
     layer: Int, activeLayer: Int, type: Int, windowId: Int, toriWindowId: Int?,
+    bookingCardWindowId: Int? = null,
 ): Boolean {
     if (layer <= activeLayer) return false
-    val ownButton = type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
-        windowId >= 0 && windowId == toriWindowId
-    return !ownButton
+    val ownOverlay = type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+        windowId >= 0 && (windowId == toriWindowId || windowId == bookingCardWindowId)
+    return !ownOverlay
 }
+
+internal data class RailProtectionCheck(val kind: Protected, val notice: PaymentNotice? = null)
 
 /** Visible labels are used only for local guidance. No tree escapes this reader. Only called for an explicit guide operation. */
 internal class SafeRailReader(
@@ -54,37 +58,59 @@ internal class SafeRailReader(
         return node.takeIf { PrivacyGuard.allows(it.packageName, connected(), locked, interactive, blocked) }
     }
 
-    private fun activeRoot(): AccessibilityNodeInfo? = activeRailRoot()?.takeUnless {
-        sensitive(it) || it.window?.title?.let { title -> protectedLabel(title.toString()) } == true
+    private fun activeRoot(paymentNotice: Boolean = false): AccessibilityNodeInfo? = activeRailRoot()?.takeUnless {
+        sensitive(it) || it.window?.title?.toString()?.let { title ->
+            protectedLabel(title) && !(paymentNotice && title.trim() == PrivacyGuard.TICKET)
+        } == true
     }
 
     /** Checks only local protection evidence. Never reads input values or descendants of an editable node. */
-    fun protectionKind(): Protected? = try {
-        detectProtection()
+    fun protectionKind(): Protected? = protectionCheck()?.kind
+
+    fun protectionCheck(map: Connectome? = null): RailProtectionCheck? = try {
+        detectProtection(map)
     } catch (_: SecurityException) {
         null
     }
 
-    private fun detectProtection(): Protected? {
+    private fun detectProtection(map: Connectome?): RailProtectionCheck? {
         val root = activeRailRoot() ?: return null
         fun kind(label: String): Protected {
             val compact = label.filterNot(Char::isWhitespace)
             return if (listOf("결제", "카드번호", "계좌번호", "송금").any { it in compact })
                 Protected.PAYMENT else Protected.LOGIN
         }
-        root.window?.title?.toString()?.takeIf(::protectedLabel)?.let { return kind(it) }
         val evidence = ScreenEvidence()
+        val form = kr.co.lgcns.dotori.data.route.ScreenEvidence()
+        var visibleInput = false
+        var inputWithValue = false
+        var ticketSeen = false
+        fun protectedKind(label: String): Protected? {
+            if (map != null && label.trim() == PrivacyGuard.TICKET) {
+                ticketSeen = true
+                return null
+            }
+            return kind(label).takeIf { protectedLabel(label) }
+        }
+        root.window?.title?.toString()?.let(::protectedKind)?.let { return RailProtectionCheck(it) }
         var remaining = 600
         fun visit(node: AccessibilityNodeInfo, clickableAncestor: Boolean, depth: Int): Protected? {
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return null
             if (node.isVisibleToUser && (node.isPassword || markedSensitive(node))) return Protected.LOGIN
-            if (node.isEditable) return null
+            if (node.isEditable) {
+                if (node.isVisibleToUser) {
+                    visibleInput = true
+                    if (!node.isShowingHintText) inputWithValue = true
+                }
+                return null
+            }
             val button = clickableAncestor || node.isClickable
             if (node.isVisibleToUser) {
                 for (value in listOfNotNull(node.text, node.contentDescription)) {
                     val label = value.toString()
-                    if (protectedLabel(label)) return kind(label)
+                    protectedKind(label)?.let { return it }
                     if (evidence.blocked(label, button)) return Protected.PAYMENT
+                    form.observe(label, button)
                 }
             }
             for (index in 0 until node.childCount) {
@@ -93,7 +119,12 @@ internal class SafeRailReader(
             }
             return null
         }
-        return visit(root, false, 0)
+        visit(root, false, 0)?.let { return RailProtectionCheck(it) }
+        if (ticketSeen) {
+            val notice = if (!visibleInput && map != null) readPaymentNotice(map) else null
+            return RailProtectionCheck(Protected.PAYMENT, notice)
+        }
+        return RailProtectionCheck(Protected.LOGIN).takeIf { inputWithValue && form.classify(hasInput = true).blocked }
     }
 
     fun currentWindow(): Int? = try { activeRoot()?.windowId } catch (_: SecurityException) { null }
@@ -112,14 +143,25 @@ internal class SafeRailReader(
 
     private val itemKeys by lazy { RailItemKeys() }
 
-    fun readBooking(): BookingObservation? {
+    fun readBooking(bookingCardWindowId: Int? = null): BookingObservation? {
         val labels = BookingLabels()
-        val screen = try { collect(booking = labels) } catch (_: SecurityException) { null } ?: return null
+        val screen = try { collect(booking = labels, bookingCardWindowId = bookingCardWindowId) } catch (_: SecurityException) { null } ?: return null
         return labels.finish(screen.window, screen.viewport, screen.covers)
     }
 
-    private fun collect(detectStation: Boolean = false, booking: BookingLabels? = null): RailTargets? {
-        val root = activeRoot() ?: return null
+    fun readPaymentNotice(map: Connectome): PaymentNotice? {
+        val notice = PaymentNotice.Collector()
+        val targets = try { collect(notice = notice) } catch (_: SecurityException) { null } ?: return null
+        return notice.finish(map, targets.window, targets.viewport, targets.covers)
+    }
+
+    private fun collect(
+        detectStation: Boolean = false,
+        booking: BookingLabels? = null,
+        notice: PaymentNotice.Collector? = null,
+        bookingCardWindowId: Int? = null,
+    ): RailTargets? {
+        val root = activeRoot(paymentNotice = notice != null) ?: return null
         val local = mutableListOf<LocalLabel>()
         val swapBounds = mutableSetOf<PixelBox>()
         val hits = mutableListOf<ButtonHit>()
@@ -130,7 +172,7 @@ internal class SafeRailReader(
         fun visit(node: AccessibilityNodeInfo, button: Owner?, area: ScrollArea?, depth: Int): Boolean {
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return false
             if (node.isEditable) {
-                if (booking != null) return false
+                if (booking != null || notice != null) return false
                 // Do not read text, contentDescription, bounds or descendants of any input.
                 if (node.childCount != 0) {
                     return guard.skipWrappedSearch(
@@ -170,8 +212,16 @@ internal class SafeRailReader(
                 else -> button
             }
             if (node.isVisibleToUser || owner?.list != null) {
-                for (value in listOfNotNull(node.text, node.contentDescription)) {
+                val labels = PrivacyGuard.readLabels(sensitive(node)) {
+                    listOfNotNull(node.text, node.contentDescription)
+                } ?: return false
+                for (value in labels) {
                     val label = value.toString()
+                    if (notice != null) {
+                        val enabled = owner?.takeIf { it.visible && (it.list == null || it.list.bounds.contains(it.box)) }
+                        if (!notice.accept(label, enabled?.id, enabled?.box, node.isVisibleToUser)) return false
+                        continue
+                    }
                     if (!guard.acceptLabel(label, owner == null, node.isVisibleToUser)) return false
                     if (booking != null && node.isVisibleToUser) {
                         val enabled = owner?.takeIf { it.visible && (it.list == null || it.list.bounds.contains(it.box)) }
@@ -205,13 +255,15 @@ internal class SafeRailReader(
         }
         if (!visit(root, null, null, 0)) return null
         val station = guard.finish() ?: return null
-        if (activeRoot()?.windowId != root.windowId) return null
+        if (activeRoot(paymentNotice = notice != null)?.windowId != root.windowId) return null
         val windows = service.windows
         val active = windows.singleOrNull { it.id == root.windowId } ?: return null
         val viewport = Rect().also(active::getBoundsInScreen).box()
             .intersect(service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.box())
         val ownButton = toriWindowId()
-        val covers = windows.filter { coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton) }
+        val covers = windows.filter {
+            coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton, bookingCardWindowId)
+        }
             .map { Rect().also(it::getBoundsInScreen).box() }
         return RailTargets(root.windowId, viewport, if (station) emptyList() else hits, covers, station = station,
             labels = local, swapBounds = swapBounds.toList(),

@@ -3,6 +3,7 @@ package kr.co.lgcns.dotori
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
+import android.os.Build
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
@@ -36,13 +37,29 @@ import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 internal class BookingOverlay(
     private val service: DotoriAccessibilityService,
     private val speech: GuideSpeech,
+    private val canSpeak: () -> Boolean,
 ) : BookingDisplay {
     private val windows = service.getSystemService(WindowManager::class.java)
     private val microphone = SpeechInput(service.applicationContext)
-    private val border = HighlightPresenter(HighlightOverlay(service, windows, service::avoid)) { _, line ->
-        speech.readScreen(line)
+    private var paymentEntryStarted: (() -> Unit)? = null
+    private val border = HighlightPresenter(HighlightOverlay(service, windows, service::avoid)) { step, line ->
+        if (canSpeak()) speech.readScreen(line) {
+            if (step == "payment-entry") paymentEntryStarted?.invoke()
+        }
     }
     private var dismiss: (() -> Unit)? = null
+    private var cardView: ComposeView? = null
+
+    fun currentWindowId(): Int? {
+        val view = cardView?.takeIf { it.isAttachedToWindow } ?: return null
+        val node = view.createAccessibilityNodeInfo() ?: return null
+        return try {
+            node.windowId.takeIf { it >= 0 }
+        } finally {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) node.recycle()
+        }
+    }
 
     private class Owner : SavedStateRegistryOwner {
         override val lifecycle = LifecycleRegistry(this)
@@ -55,7 +72,10 @@ internal class BookingOverlay(
     }
 
     override fun clear() {
+        if (paymentEntryStarted != null) speech.cancelScreen()
+        paymentEntryStarted = null
         microphone.cancel()
+        cardView = null
         dismiss?.invoke()
         dismiss = null
         border.hide()
@@ -119,6 +139,7 @@ internal class BookingOverlay(
         }
         try {
             windows.addView(view, params)
+            cardView = view
         } catch (_: WindowManager.BadTokenException) {
             clear()
         } catch (_: SecurityException) {
@@ -132,5 +153,10 @@ internal class BookingOverlay(
     }
     override fun edit() {
         Toast.makeText(service, "예매를 보류했어요. 내용을 수정해 주세요.", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun paymentEntry(line: String, button: PixelBox, started: () -> Unit) {
+        paymentEntryStarted = started
+        border.showBubble("payment-entry", line, listOf(button.area()))
     }
 }

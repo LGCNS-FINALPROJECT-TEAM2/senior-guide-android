@@ -7,20 +7,20 @@ import android.speech.tts.UtteranceProgressListener
 
 /** Screen changes may interrupt overlay directions, but never a question or a notice. */
 internal class GuideSpeech(
-    private val play: (String, () -> Unit) -> Unit,
+    private val play: (String, () -> Unit, () -> Unit) -> Unit,
     private val stop: () -> Unit,
 ) {
     private var screenOwner: Any? = null
 
-    fun readScreen(message: String) {
+    fun readScreen(message: String, started: () -> Unit = {}) {
         val owner = Any()
         screenOwner = owner
-        play(message) { if (screenOwner === owner) screenOwner = null }
+        play(message, { if (screenOwner === owner) started() }) { if (screenOwner === owner) screenOwner = null }
     }
 
     fun read(message: String, resume: () -> Unit) {
         screenOwner = null
-        play(message, resume)
+        play(message, {}, resume)
     }
 
     fun cancelScreen() {
@@ -38,7 +38,7 @@ internal class DebugGuideSpeech(private val context: Context, private val handle
     private var reader: TextToSpeech? = null
     private var completion: Runnable? = null
 
-    fun read(message: String, resume: () -> Unit) {
+    fun read(message: String, started: () -> Unit, resume: () -> Unit) {
         cancel()
         val done = object : Runnable {
             override fun run() {
@@ -61,7 +61,9 @@ internal class DebugGuideSpeech(private val context: Context, private val handle
                 } ?: return@post done.run()
                 if (engine.setVoice(voice) != TextToSpeech.SUCCESS) return@post done.run()
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) = Unit
+                    override fun onStart(id: String?) {
+                        handler.post { if (completion === done) started() }
+                    }
                     override fun onDone(id: String?) { handler.post(done) }
                     @Deprecated("Android TTS callback")
                     override fun onError(id: String?) { handler.post(done) }
