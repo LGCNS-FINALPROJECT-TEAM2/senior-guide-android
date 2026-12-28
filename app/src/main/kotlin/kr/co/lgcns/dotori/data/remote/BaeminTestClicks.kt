@@ -1,6 +1,9 @@
 package kr.co.lgcns.dotori.data.remote
 
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -46,13 +49,16 @@ internal class BaeminTestClicks(private val write: (String) -> Unit) {
         clear()
         val idx = if (screen.changed) null else screen.source.clickedButton(source, clickableParent)
         write(buildJsonObject {
-            put("clicked_at", clickedAt.toString())
+            put("time", CLICK_TIME.format(clickedAt))
             put("trace_id", screen.traceId?.let(::JsonPrimitive) ?: JsonNull)
-            put("clicked_idx", idx?.let(::JsonPrimitive) ?: JsonPrimitive("UNKNOWN"))
+            put("app", screen.source.packageName)
+            put("tapped_idx", idx?.let(::JsonPrimitive) ?: JsonPrimitive("UNKNOWN"))
         }.toString())
     }
 
     private companion object {
+        val CLICK_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSXXX", Locale.ROOT)
+            .withZone(ZoneId.of("Asia/Seoul"))
         // Server trace identifiers are hex or UUID. Drop malformed header values from logs.
         val TRACE_ID = Regex("[0-9a-fA-F]{16}|[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
     }

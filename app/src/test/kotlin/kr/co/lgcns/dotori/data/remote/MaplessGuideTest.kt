@@ -280,9 +280,10 @@ class MaplessGuideTest {
         // The user tapped the other button via its child label.
         clicks.clicked(1, clickedAt, label.bounds, option.bounds)
         assertEquals(buildJsonObject {
-            put("clicked_at", clickedAt.toString())
+            put("time", "2026-12-29T15:12:03.456+09:00")
             put("trace_id", "0123456789abcdef")
-            put("clicked_idx", 1)
+            put("app", FOOD)
+            put("tapped_idx", 1)
         }, Json.parseToJsonElement(clickLogs.single()))
     }
 
@@ -294,10 +295,14 @@ class MaplessGuideTest {
         tick!!()
         sent.last().guide(traceId = "1111222233334444")
 
-        clicks.clicked(1, clickedAt, option.bounds, option.bounds)
+        clicks.clicked(1, Instant.parse("2026-12-29T15:12:03Z"), option.bounds, option.bounds)
         val logged = Json.parseToJsonElement(clickLogs.single()).jsonObject
-        assertEquals(JsonPrimitive("UNKNOWN"), logged["clicked_idx"])
-        assertEquals(JsonNull, logged["trace_id"])
+        assertEquals(buildJsonObject {
+            put("time", "2026-12-30T00:12:03.000+09:00")
+            put("trace_id", JsonNull)
+            put("app", FOOD)
+            put("tapped_idx", "UNKNOWN")
+        }, logged)
     }
 
     @Test fun clickAfterContentChangeDoesNotReuseAButtonNumber() {
@@ -306,7 +311,7 @@ class MaplessGuideTest {
         sent.last().guide()
         clicks.contentChanged(1)
         clicks.clicked(1, clickedAt, menu.elements[1].bounds, null)
-        assertEquals(JsonPrimitive("UNKNOWN"), Json.parseToJsonElement(clickLogs.single()).jsonObject["clicked_idx"])
+        assertEquals(JsonPrimitive("UNKNOWN"), Json.parseToJsonElement(clickLogs.single()).jsonObject["tapped_idx"])
     }
 
     @Test fun cancelledScreenAndUnrelatedWindowsCannotProduceClickRecords() {
