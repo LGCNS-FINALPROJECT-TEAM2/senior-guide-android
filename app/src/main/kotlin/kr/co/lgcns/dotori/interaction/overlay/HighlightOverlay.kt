@@ -47,6 +47,7 @@ class HighlightOverlay(
     )
 
     val isShowing: Boolean get() = overlay.isShowing
+    private var shownStep: String? = null
 
     /**
      * [command]를 그린다. Show를 띄우는 데 성공했을 때만 true를 돌려준다. 그때 [onShown]을 부른다
@@ -62,12 +63,17 @@ class HighlightOverlay(
         onShown: (HighlightCommand.Show) -> Unit = {},
     ): Boolean = when (command) {
         is HighlightCommand.Show -> {
-            overlay.hide()
-            val view = HighlightView(context, command.target, command.message, neighbors, keepClear, onArea,
-                allowInteriorGap, command.choices)
-            // 말풍선만 보일 때는 창을 띄우기 전에 놓을 자리를 본다. 자리가 없으면 화면에 아무것도 보이지 않으므로 실패로 돌려준다.
-            // 창 추가 성공만으로 표시 성공 · 발화를 확정하지 않는다(12/24 석주님 리뷰 ②). 강조선이 있으면 말풍선만 생략하고 성공이다.
-            val shown = view.aloneFits(windowManager) && overlay.show { view }
+            val shown = if (shownStep == command.step &&
+                overlay.current?.updateTarget(command, neighbors, keepClear) == true) {
+                true
+            } else {
+                overlay.hide()
+                val view = HighlightView(context, command.target, command.message, neighbors, keepClear, onArea,
+                    allowInteriorGap, command.choices)
+                // 말풍선만 그릴 때는 가리지 않고 배치할 자리가 있어야 한다.
+                view.aloneFits(windowManager) && overlay.show { view }
+            }
+            shownStep = command.step.takeIf { shown }
             if (shown) onShown(command) else onArea(emptyList())
             shown
         }
@@ -82,6 +88,7 @@ class HighlightOverlay(
         apply(command, neighbors, keepClear)
 
     override fun hide() {
+        shownStep = null
         overlay.hide()
         onArea(emptyList())
     }
@@ -105,15 +112,26 @@ class HighlightOverlay(
 internal class HighlightView(
     context: Context,
     /** null이면 강조 없이 말풍선만 그린다. */
-    private val target: Box?,
+    private var target: Box?,
     private val message: String,
-    private val neighbors: List<Box>,
-    private val keepClear: List<Box>,
+    private var neighbors: List<Box>,
+    private var keepClear: List<Box>,
     private val onArea: (List<Box>) -> Unit = {},
     private val allowInteriorGap: Boolean = false,
     private val choices: List<Box> = emptyList(),
 ) : View(context) {
     private var lastArea: List<Box>? = null
+
+    /** 같은 안내의 좌표가 확정되면 기존 창에서 다음 프레임만 다시 그린다. */
+    fun updateTarget(command: HighlightCommand.Show, adjacent: List<Box>, avoid: List<Box>): Boolean {
+        if (!isAttachedToWindow || target == null || command.target == null ||
+            message != command.message || choices != command.choices) return false
+        target = command.target
+        neighbors = adjacent
+        keepClear = avoid
+        invalidate()
+        return true
+    }
 
     /** 그린 곳을 화면 기준으로 알린다. 같은 값이면 다시 부르지 않는다. */
     private fun report(area: List<Box>) {

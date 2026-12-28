@@ -44,11 +44,14 @@ internal class RailDisplay(
 
     private var menu: () -> GuideMenuSession? = { null }
     private var allowSpeech: () -> Boolean = { true }
-    val presenter = HighlightPresenter(overlay) { _, line -> if (allowSpeech()) speech.readScreen(line) }
+    val presenter = HighlightPresenter(overlay) { _, line, started ->
+        if (allowSpeech()) speech.readScreen(line, started)
+    }
     private val map by lazy(loadMap)
     private var trial: KorailTrial? = null
     private var tapTarget: Pair<PixelBox, UiText>? = null
     private var highlightedTarget: PixelBox? = null
+    private var homeWindow: Int? = null
     private var arrivalWindow: Int? = null
     private data class TrainFrame(
         val window: Int, val viewport: PixelBox, val covers: List<PixelBox>,
@@ -62,6 +65,7 @@ internal class RailDisplay(
     private var scan: TrainScan? = null
 
     fun showsArrivalIn(window: Int) = arrivalWindow == window && presenter.isShowing
+    fun showsHomeIn(window: Int) = homeWindow == window && presenter.isShowing
 
     fun start(goal: JsonObject?): Boolean {
         hide()
@@ -82,6 +86,7 @@ internal class RailDisplay(
     fun clearTap() {
         tapTarget = null
         highlightedTarget = null
+        homeWindow = null
         arrivalWindow = null
     }
 
@@ -155,6 +160,7 @@ internal class RailDisplay(
             val area = display.target.area()
             if (presenter.show(display.id, area, display.say, display.keep - area, display.keep)) {
                 highlightedTarget = display.target
+                if (current.onHome) homeWindow = screen.window
                 if (display.isArrival) arrivalWindow = screen.window
                 current.highlightShown()
                 menu()?.stepChanged(display.id, display.say)
@@ -190,6 +196,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         val isArrival get() = id == "e03b-arrival"
     }
     private val engine = ContinuousGuide { map }.apply { start("book_ticket", slots) }
+    val onHome get() = engine.screen == "K1_MAIN"
     private var last: GuideTurn? = null
     private var lastWindow: Int? = null
     private var displayedEdge: Connectome.Edge? = null

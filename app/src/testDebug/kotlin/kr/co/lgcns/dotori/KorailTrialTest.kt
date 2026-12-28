@@ -24,6 +24,29 @@ class KorailTrialTest {
         labels = ui.mapIndexed { i, item ->
             LocalLabel(item.text, PixelBox(2,i*42,220,i*42+38).takeIf { item.role == "BUTTON" })
         })
+    @Test fun unchangedHomeRetainsArrivalAndDateUntilTheTargetIsLost() {
+        for (arrival in listOf("부산", "대전")) {
+            var draws = 0
+            val overlay = object : HighlightDisplay {
+                override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
+                    draws++
+                    return true
+                }
+                override fun hide() = Unit
+            }
+            val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {})) { KorailV6.map }
+            assertTrue(display.start(target))
+            val screen = frame(home(arrival, other))
+            display.render(screen)
+            assertTrue(display.showsHomeIn(screen.window))
+            assertFalse(display.showsHomeIn(screen.window + 1))
+            display.render(screen)
+            assertEquals(1, draws)
+            display.render(null)
+            assertFalse(display.showsHomeIn(screen.window))
+        }
+    }
+
     @Test fun throughSeatWithManualDateTap() {
         val r = route()
         fun see(ui: List<UiText>) = r.next(frame(ui))
