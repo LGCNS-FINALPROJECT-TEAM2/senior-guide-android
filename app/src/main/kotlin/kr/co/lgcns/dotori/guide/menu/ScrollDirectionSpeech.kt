@@ -1,7 +1,7 @@
 package kr.co.lgcns.dotori.guide.menu
 
 /** 305 스크롤 안내의 방향(서버가 보낸 방향, #36 통합에서 석주님이 전달). */
-enum class ScrollDirection { UP, DOWN }
+enum class ScrollDirection { UP, DOWN, UNKNOWN }
 
 /**
  * 305 스크롤 안내를 읽을지 정한다(3.2.1.3, APP-06-07 처리 ⑨, 12/24 석주님 #60 리뷰).

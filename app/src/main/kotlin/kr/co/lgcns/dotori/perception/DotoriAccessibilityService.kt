@@ -261,6 +261,9 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         // Never retain the event or inspect its text. Other packages only invalidate.
         val update = if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && event.packageName == null) {
             val changes = event.windowChanges
+            // Only a pure bounds update can preserve a local home hint during revalidation.
+            if (changes == AccessibilityEvent.WINDOWS_CHANGE_BOUNDS && reader.localGuide &&
+                app.localHomeBounds(event.windowId, reader.currentWindow())) return
             app.windowChanged(
                 event.windowId,
                 boundsChanged = changes and AccessibilityEvent.WINDOWS_CHANGE_BOUNDS != 0,
