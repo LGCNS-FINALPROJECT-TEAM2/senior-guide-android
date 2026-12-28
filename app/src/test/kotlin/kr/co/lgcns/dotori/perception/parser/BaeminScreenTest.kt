@@ -2,16 +2,27 @@ package kr.co.lgcns.dotori.perception.parser
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import kr.co.lgcns.dotori.data.remote.GuideSender
+import kr.co.lgcns.dotori.guide.wait.Cancelable
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.guide.response.GuideAction
 import kr.co.lgcns.dotori.guide.response.GuideResponseInterpreter
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -88,6 +99,11 @@ class BaeminScreenTest {
         val candidates = popup.candidates.associateBy { it.idx }
 
         assertEquals(true, candidates.getValue(111).isPopup)
+        assertEquals(true, candidates.getValue(107).isPopup)
+        assertEquals(true, candidates.getValue(16).isPopup)
+        assertFalse(candidates.getValue(16).clickable)
+        assertNull(candidates.getValue(16).parentIdx)
+        assertEquals(Position.Hold.MISSING, reply(popup, 16))
         assertEquals(true, candidates.getValue(112).isPopup)
         assertEquals(111, candidates.getValue(112).parentIdx)
         assertFalse(candidates.getValue(112).clickable)
@@ -99,6 +115,103 @@ class BaeminScreenTest {
         assertEquals(Position.Hold.COVERED, reply(popup, 200))
         assertEquals(Position.Hold.STALE, reply(dismissed, 111, popup.snapshotId))
         assertEquals(Position.Highlight(PixelBox(900, 2039, 1035, 2174)), reply(dismissed, 95))
+    }
+
+    @Test fun oneMockNextRequestIncludesBothCloseButtonsAndOmitsUnknownMembership() {
+        val popup = fixture("bCurrent", "/device/baemin-popup-structure-1221.json")
+        val selectedIds = setOf(7, 16, 107, 111, 112, 200, 201)
+        val body = buildJsonObject {
+            put("sessionId", "mock-session")
+            put("requestId", "mock-next")
+            put("snapshotId", popup.snapshotId)
+            put("stuck", "NONE")
+            putJsonObject("app") {
+                put("package", "com.sampleapp")
+                put("versionName", "16.36.1")
+                put("versionCode", 1)
+            }
+            putJsonObject("screen") {
+                putJsonArray("elements") {
+                    for (candidate in popup.candidates.filter { it.idx in selectedIds }) {
+                        add(buildJsonObject {
+                            put("idx", candidate.idx)
+                            put("role", if (candidate.clickable) "BUTTON" else "TEXT")
+                            put("src", "A11Y")
+                            put("clickable", candidate.clickable)
+                            putJsonArray("bounds") { candidate.bounds.pixels().forEach { add(it) } }
+                            candidate.parentIdx?.let { put("parentIdx", it) }
+                            candidate.isPopup?.let { put("isPopup", it) }
+                        })
+                    }
+                }
+            }
+        }
+        val request = Request.Builder().url("https://example.invalid/v1/guide/next")
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        var sent = 0
+        val mock = GuideSender { actual, respond ->
+            sent++
+            assertEquals("/v1/guide/next", actual.url.encodedPath)
+            val buffer = Buffer()
+            requireNotNull(actual.body).writeTo(buffer)
+            val parsed = Json.parseToJsonElement(buffer.readUtf8()).jsonObject
+            val elements = parsed.getValue("screen").jsonObject.getValue("elements").jsonArray
+                .map { it.jsonObject }
+            val byId = elements.associateBy { it.getValue("idx").jsonPrimitive.int }
+            assertEquals(selectedIds, byId.keys)
+            assertEquals(selectedIds.size, elements.size)
+            assertEquals(true, byId.getValue(111).getValue("isPopup").jsonPrimitive.boolean)
+            assertEquals(false, byId.getValue(200).getValue("isPopup").jsonPrimitive.boolean)
+            assertEquals(true, byId.getValue(16).getValue("isPopup").jsonPrimitive.boolean)
+            assertFalse("parentIdx" in byId.getValue(16))
+            assertFalse("isPopup" in byId.getValue(7))
+            assertEquals(false, byId.getValue(112).getValue("clickable").jsonPrimitive.boolean)
+            assertEquals(111, byId.getValue(112).getValue("parentIdx").jsonPrimitive.int)
+            assertEquals(false, byId.getValue(201).getValue("isPopup").jsonPrimitive.boolean)
+            assertEquals(200, byId.getValue(201).getValue("parentIdx").jsonPrimitive.int)
+            respond(Result.success(
+                """{"requestId":"mock-next","snapshotId":"bCurrent","status":"GUIDE","source":"MAP","target":{"idx":111}}"""
+            ))
+            Cancelable {}
+        }
+
+        mock.send(request) { result ->
+            val response = GuideResponseInterpreter.next(result.getOrThrow())
+            val action = response.action as GuideAction.Highlight
+            assertEquals(Position.Highlight(PixelBox(903, 260, 1038, 395)),
+                popup.guidePosition(action.target, requireNotNull(response.key)))
+        }
+        assertEquals(1, sent)
+    }
+
+    @Test fun modalOptionSheetMarksItsTitleAndButtonsWithoutMarkingTheBackdrop() {
+        val panel = PixelBox(0, 1200, 1080, 2340)
+        val choice = PixelBox(30, 1550, 680, 1670)
+        val nodes = listOf(
+            BaeminNode(null, viewport),
+            BaeminNode(0, PixelBox(0, 0, 1080, 1200), clickable = true, closeLabel = true),
+            BaeminNode(0, panel),
+            BaeminNode(2, PixelBox(30, 1260, 600, 1350), hasLabel = true, optionSheetTitle = true),
+            BaeminNode(2, choice, clickable = true, requiredOptionLabel = true),
+            BaeminNode(0, button, clickable = true),
+        )
+        val sheet = screen("modal-option", nodes)
+        val candidates = sheet.candidates.associateBy { it.idx }
+        assertEquals(true, candidates.getValue(3).isPopup)
+        assertFalse(candidates.getValue(3).clickable)
+        assertEquals(true, candidates.getValue(4).isPopup)
+        assertEquals(false, candidates.getValue(5).isPopup)
+        assertNull(candidates.getValue(1).isPopup)
+        assertEquals(Position.Hold.MISSING, reply(sheet, 3))
+        assertEquals(Position.Hold.COVERED, reply(sheet, 5))
+
+        val attached = requireNotNull(collectBaeminScreen("attached", panel, listOf(
+            BaeminNode(null, panel),
+            nodes[3].copy(parentIndex = 0),
+            nodes[4].copy(parentIndex = 0),
+        ), attachedBottomWindow = true))
+        assertEquals(listOf(true, true), attached.candidates.map { it.isPopup })
+        assertFalse(attached.candidates.first().clickable)
     }
 
     @Test fun missingPopupTitleLeavesMembershipUnknownAndHoldsCoordinates() {

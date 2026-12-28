@@ -91,6 +91,10 @@ internal class SafeBaeminReader(
                 visible = visible,
                 closeLabel = labels.any { it.toString().trim() == "닫기" },
                 timeSaleLabel = labels.any { "타임세일" in it },
+                optionSheetTitle = labels.any { it.toString().trim() in listOf(
+                    "옵션 선택", "필수 옵션 선택", "옵션을 선택해 주세요", "옵션을 선택해주세요"
+                ) },
+                heading = node.isHeading,
                 requiredOptionLabel = labels.any { it.toString().trim() in listOf("필수", "필수 선택") },
                 minimumOrderLabel = labels.any { "최소주문금액" in it.filterNot(Char::isWhitespace) },
                 addToCartLabel = labels.any { it.toString().trim() == "담기" },
@@ -111,7 +115,15 @@ internal class SafeBaeminReader(
         val covers = windows.filter {
             coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton)
         }.map { Rect().also(it::getBoundsInScreen).box() }
-        return collectBaeminScreen(snapshotId, viewport, nodes, covers)?.let { Capture(root.windowId, it) }
+        val parent = active.parent
+        val parentBounds = parent?.let { Rect().also(it::getBoundsInScreen).box() }
+        val attachedBottomWindow = parent != null && parent.layer < active.layer &&
+            parent.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+            parent.root?.packageName?.toString() == BAEMIN && parentBounds != null &&
+            parentBounds.contains(viewport) && viewport.top > parentBounds.top &&
+            viewport.bottom == parentBounds.bottom
+        return collectBaeminScreen(snapshotId, viewport, nodes, covers, attachedBottomWindow)
+            ?.let { Capture(root.windowId, it) }
     }
 
     private fun Rect.box() = PixelBox(left, top, right, bottom)

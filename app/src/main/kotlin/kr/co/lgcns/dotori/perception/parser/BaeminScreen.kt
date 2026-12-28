@@ -17,6 +17,8 @@ internal data class BaeminNode(
     val editable: Boolean = false,
     val closeLabel: Boolean = false,
     val timeSaleLabel: Boolean = false,
+    val optionSheetTitle: Boolean = false,
+    val heading: Boolean = false,
     val requiredOptionLabel: Boolean = false,
     val minimumOrderLabel: Boolean = false,
     val addToCartLabel: Boolean = false,
@@ -46,12 +48,18 @@ internal fun collectBaeminScreen(
     viewport: PixelBox,
     nodes: List<BaeminNode>,
     covers: List<PixelBox> = emptyList(),
+    attachedBottomWindow: Boolean = false,
 ): BaeminScreen? {
     if (snapshotId.isBlank() || !viewport.valid) return null
     if (nodes.withIndex().any { (index, node) ->
             node.parentIndex?.let { it !in 0 until index } == true
         }) return null
-    val popup = findBaeminPopup(nodes, viewport)
+    val wholeOptionWindow = attachedBottomWindow && nodes.any {
+        it.visible && (it.optionSheetTitle || it.requiredOptionLabel)
+    }
+    val popup = if (wholeOptionWindow) null else findBaeminPopup(nodes, viewport)
+    fun popupMembership(index: Int): Boolean? =
+        if (wholeOptionWindow) true else popup?.membership(index, nodes)
     val optionFooter = findOptionFooter(nodes, viewport)
     val owners = arrayOfNulls<Int>(nodes.size)
     val excluded = BooleanArray(nodes.size)
@@ -65,7 +73,7 @@ internal fun collectBaeminScreen(
         if (node.clickable) {
             // A rejected click owner must not pass its labels to a more distant ancestor.
             if (!usable || node.bounds == viewport || candidates.size == MAX_CANDIDATES) continue
-            val inPopup = popup?.membership(index, nodes)
+            val inPopup = popupMembership(index)
             candidates += BaeminCandidate(index, node.bounds, clickable = true, isPopup = inPopup,
                 coveredOnScreen = (popup != null && inPopup != true) ||
                     optionFooter?.blocks(index, nodes) == true)
@@ -73,14 +81,18 @@ internal fun collectBaeminScreen(
             continue
         }
 
-        val owner = parent?.let { owners[it] } ?: continue
+        val owner = parent?.let { owners[it] }
         owners[index] = owner
-        if (node.hasLabel && usable && nodes[owner].bounds.contains(node.bounds) &&
-            candidates.size < MAX_CANDIDATES
-        ) {
-            val inPopup = popup?.membership(owner, nodes)
+        if (!node.hasLabel || !usable || candidates.size == MAX_CANDIDATES) continue
+        if (owner != null && nodes[owner].bounds.contains(node.bounds)) {
+            val inPopup = popupMembership(owner)
             candidates += BaeminCandidate(index, node.bounds, clickable = false, parentIdx = owner,
                 isPopup = inPopup)
+        } else if (owner == null && (node.heading || node.timeSaleLabel || node.optionSheetTitle) &&
+            popupMembership(index) == true
+        ) {
+            // A confirmed heading describes the popup but cannot become a click target.
+            candidates += BaeminCandidate(index, node.bounds, clickable = false, isPopup = true)
         }
     }
     return BaeminScreen(snapshotId, viewport, candidates.toList(), covers)
@@ -115,18 +127,22 @@ private fun findBaeminPopup(nodes: List<BaeminNode>, viewport: PixelBox): Baemin
     val dismiss = dismissAreas.firstOrNull() ?: return null
     val container = requireNotNull(nodes[dismiss].parentIndex)
     if (dismissAreas.size != 1) return BaeminPopup(container, dismiss, null)
-    val titleBranches = nodes.indices.filter { nodes[it].visible && nodes[it].timeSaleLabel }
+    val titles = nodes.indices.filter { nodes[it].visible && (nodes[it].timeSaleLabel || nodes[it].optionSheetTitle) }
+    val titleBranches = titles
         .mapNotNull { nodes.branchUnder(it, container) }.distinct()
     val content = titleBranches.singleOrNull()?.takeIf { branch ->
-        branch != dismiss && nodes[branch].bounds.top >= nodes[dismiss].bounds.bottom &&
-            nodes.indices.any { index ->
-                val node = nodes[index]
-                node.visible && node.enabled && node.closeLabel &&
-                    nodes.branchUnder(index, container) == branch &&
-                    generateSequence(index) { nodes[it].parentIndex }
-                        .takeWhile { it != container }
-                        .any { nodes[it].clickable && nodes[it].enabled && nodes[it].visible }
-            }
+        if (branch == dismiss || !nodes[branch].bounds.valid ||
+            nodes[branch].bounds.top < nodes[dismiss].bounds.bottom
+        ) return@takeIf false
+        val titleIsOption = titles.any { nodes[it].optionSheetTitle && nodes.branchUnder(it, container) == branch }
+        nodes.indices.any { index ->
+            val node = nodes[index]
+            node.visible && node.enabled && nodes.branchUnder(index, container) == branch &&
+                if (titleIsOption) node.requiredOptionLabel || node.addToCartLabel
+                else node.closeLabel && generateSequence(index) { nodes[it].parentIndex }
+                    .takeWhile { it != container }
+                    .any { nodes[it].clickable && nodes[it].enabled && nodes[it].visible }
+        }
     }
     return BaeminPopup(container, dismiss, content)
 }
