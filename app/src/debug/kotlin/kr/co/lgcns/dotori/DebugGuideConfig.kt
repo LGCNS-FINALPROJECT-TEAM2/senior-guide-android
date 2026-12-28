@@ -102,6 +102,8 @@ internal class DebugGuideConfig : DotoriApplication() {
     private var message by mutableStateOf("")
     private var options by mutableStateOf(emptyList<String>())
     private var accepting by mutableStateOf(true)
+    private var buttonsOnly by mutableStateOf(false)
+    private var ending = false
     private var openRail by mutableStateOf(false)
     private var cardValues by mutableStateOf<String?>(null)
     private var canRetry by mutableStateOf(false)
@@ -167,6 +169,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             return
         }
         resetHome()
+        buttonsOnly = false
         setGuideWaiting(false)
         armed = null
         railReader?.localGuide = false
@@ -198,6 +201,10 @@ internal class DebugGuideConfig : DotoriApplication() {
             android.widget.Toast.makeText(this, "외부 AI 동의가 철회되어 안내를 종료했습니다.", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
+        if (kr.co.lgcns.dotori.guide.input.AnswerPrompt.endsRequest(action)) {
+            endUnclear((action as? GuideAction.Stop)?.say)
+            return
+        }
         if (action is GuideAction.OpenApp && action.packageName == PrivacyGuard.RAIL) {
             offerStart()
             return
@@ -207,6 +214,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                 if (frame != null) guideService?.let { MainActivity.openFromTori(it) }
                 val prompt = kr.co.lgcns.dotori.guide.input.AnswerPrompt.from(action, null) ?: return
                 options = prompt.options
+                buttonsOnly = prompt.limitReached
                 accepting = true
                 prompt.question.also { speech.read(it) {} }
             }
@@ -269,6 +277,24 @@ internal class DebugGuideConfig : DotoriApplication() {
         }
     }
 
+    /** 후보도 없이 되묻기 한도에 닿았다. 알린 뒤 입력을 다시 열지 않고 처음 화면으로 돌아간다. */
+    private fun endUnclear(say: String?) {
+        val owner = session ?: return
+        ending = true
+        accepting = false
+        options = emptyList()
+        openRail = false
+        message = say ?: getString(R.string.answer_limit_end)
+        // 이미 열려 있던 메뉴도 닫는다.
+        menu?.stepChanged("limit-end", message)
+        val shownAt = android.os.SystemClock.uptimeMillis()
+        speech.read(message) {
+            // 음성이 없는 폰에서도 문장을 읽을 시간은 남긴다.
+            val left = (END_NOTICE_MS - (android.os.SystemClock.uptimeMillis() - shownAt)).coerceAtLeast(0)
+            handler.postDelayed({ if (owner === session) closeGuide() }, left)
+        }
+    }
+
     private fun offerStart() {
         cardValues = railCardValues(session?.currentGoal)
         val inRail = railReader?.currentWindow() != null
@@ -279,11 +305,14 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     override fun requestMenu(): Boolean {
-        if (!super.requestMenu()) return false
+        // 끝난다고 알리는 중에는 메뉴의 「수정하기」로 입력을 다시 열지 않는다.
+        if (ending || !super.requestMenu()) return false
         display?.hide()
         suspendBooking()
         return true
     }
+
+    override val canEditRequest get() = !ending && session?.pickOptions == null
 
     override fun onMenuEffect(effect: GuideEffect) {
         when (effect) {
@@ -313,6 +342,13 @@ internal class DebugGuideConfig : DotoriApplication() {
     private fun resumeAfterMenu() {
         val owner = session ?: return
         if (!owner.resume()) return
+        val choices = owner.pickOptions
+        if (choices != null && !owner.isProtected) {
+            // 메뉴에서 돌아와도 후보 버튼만 다시 보인다. 이미 고른 답은 다시 보내지 않는다.
+            if (choices.isNotEmpty()) receive(requireNotNull(owner.pendingQuestion), null)
+            else message = "고른 답의 결과를 확인하지 못했습니다. 안내를 종료하고 다시 시작해 주세요."
+            return
+        }
         if (!cards.isConfirmed) {
             if (owner.currentGoal == null) accepting = true
             return
@@ -496,7 +532,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun GuideControls() {
         val request = goal ?: return
         GuidePanel(useMap, { useMap = it; reportScroll = false }, reportScroll, { reportScroll = it },
-            message, accepting, options, cards.card.takeIf { openRail }, cardValues, request, session == null,
+            message, accepting, options, buttonsOnly, cards.card.takeIf { openRail }, cardValues, request, session == null,
             edit = {
                 cards.edit()
                 openRail = false
@@ -550,8 +586,14 @@ internal class DebugGuideConfig : DotoriApplication() {
         clear()
         message = ""
         options = emptyList()
+        buttonsOnly = false
+        ending = false
         accepting = true
         openRail = false
         super.closeGuide()
+    }
+
+    private companion object {
+        const val END_NOTICE_MS = 3_000L
     }
 }

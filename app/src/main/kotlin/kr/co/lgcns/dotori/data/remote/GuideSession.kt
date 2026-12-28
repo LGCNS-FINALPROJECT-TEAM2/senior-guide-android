@@ -1,6 +1,7 @@
 package kr.co.lgcns.dotori.data.remote
 
 import kr.co.lgcns.dotori.perception.scroll.toScrollResult
+import kr.co.lgcns.dotori.guide.input.AnswerPrompt
 import kr.co.lgcns.dotori.guide.engine.ServerScroll
 import kr.co.lgcns.dotori.perception.scroll.ScrollOutcome
 import java.io.IOException
@@ -105,6 +106,13 @@ internal class GuideSession(
     private var held = false
     var pendingQuestion: GuideAction.Ask? = null
         private set
+    // 답을 보낸 뒤 서버 응답을 확인하지 못했으면 같은 질문에 다시 보내지 않는다.
+    private var picked = false
+
+    /** 되묻기 한도에 닿은 질문에서 지금 누를 수 있는 후보. 한도 질문이 아니면 null, 이미 골랐으면 빈 목록이다. */
+    val pickOptions: List<String>?
+        get() = pendingQuestion?.takeIf { it.limitReached }
+            ?.let { if (picked) emptyList() else AnswerPrompt.limitOptions(it.ask.options) }
     private var pending: Pending? = null
     private var call: Cancelable? = null
     // The timer must not capture a request body or frame after navigation.
@@ -131,6 +139,11 @@ internal class GuideSession(
     fun guideIntent(text: String, type: GuideInput, installed: Set<String>): Boolean {
         if (closed || interrupted || isProtected || pending != null || pausedRetry != null || text.isBlank() || text.length > 500)
             return false
+        val choices = pickOptions
+        if (choices != null) {
+            if (type != GuideInput.BUTTON || text !in choices) return false
+            picked = true
+        }
         detachBooking()
         val fields = buildJsonObject {
             putJsonArray("installedApps") { supportedPackages.filter { it in installed }.forEach { add(it) } }
@@ -397,6 +410,7 @@ internal class GuideSession(
         session = intent.sessionId
         val action = if (step is GoalStep.PassOn) step.action else GuideResponseInterpreter.intent(intent)
         if (action is GuideAction.Wait) return action
+        picked = false
         if (action is GuideAction.Ask) {
             pendingQuestion = action
             val prefix = intent.notices.joinToString("\n") { it.text }
@@ -460,7 +474,7 @@ internal class GuideSession(
             currentGoal = action.goal
         }
         if (action is GuideAction.Notify && action.goal != null) currentGoal = action.goal
-        if (GuideResponseInterpreter.consentRevoked(action)) {
+        if (GuideResponseInterpreter.consentRevoked(action) || action is GuideAction.Stop && action.limitReached) {
             // 서버가 이미 종료했다. UI의 닫기 콜백보다 먼저 후속 송신을 막는다.
             closed = true
             session = null

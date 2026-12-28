@@ -24,7 +24,10 @@ sealed interface GuideAction {
     data class ConfirmBeforeTap(val target: C1Target, val confirm: C1Confirm) : GuideAction
 
     /** 질문을 보여 주고 대답을 intent로 보낸다. */
-    data class Ask(val ask: C1Ask, val say: String?, val reason: String?) : GuideAction
+    data class Ask(val ask: C1Ask, val say: String?, val reason: String?) : GuideAction {
+        /** 서버가 되묻기 한도에 닿았다고 알린 질문이다(C4 clarify_limit). 횟수는 서버가 세고 앱은 이 값만 본다. */
+        val limitReached: Boolean get() = reason == CLARIFY_LIMIT && ask.type == "QUESTION"
+    }
 
     /** 앱을 열거나 목표 앱으로 돌아간다. */
     data class OpenApp(
@@ -49,7 +52,10 @@ sealed interface GuideAction {
     data class Wait(val retryAfterMs: Long, val reason: String, val say: String?) : GuideAction
 
     /** 강조를 멈춘다. [blocked]는 `SCREEN_BLOCKED`일 때 읽어 줄 이유다. */
-    data class Stop(val reason: String, val say: String?, val blocked: C1Blocked?) : GuideAction
+    data class Stop(val reason: String, val say: String?, val blocked: C1Blocked?) : GuideAction {
+        /** 되묻기 한도에 닿았고 고를 후보도 없다. 서버는 이 답을 보내며 세션을 이미 끝냈다. */
+        val limitReached: Boolean get() = reason == CLARIFY_LIMIT
+    }
 
     /** intent GUIDE. 목표를 먼저 반영한 뒤 알림과 say 중 한 쪽만 읽고 현재 화면을 다시 확인한다. */
     data class Notify(
@@ -69,6 +75,8 @@ sealed interface GuideAction {
      */
     data class Reject(val cause: RejectCause, val detail: String) : GuideAction
 }
+
+private const val CLARIFY_LIMIT = "CLARIFY_LIMIT"
 
 enum class TapPolicy { GUIDE, CONFIRM_THEN_GUIDE, SELF_INPUT }
 

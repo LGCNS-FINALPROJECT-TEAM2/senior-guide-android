@@ -37,7 +37,7 @@ internal fun railCardValues(goal: JsonObject?, today: LocalDate = LocalDate.now(
 internal fun GuidePanel(
     useMap: Boolean, chooseMap: (Boolean) -> Unit,
     reportScroll: Boolean, chooseReport: (Boolean) -> Unit,
-    message: String, accepting: Boolean, options: List<String>, card: kr.co.lgcns.dotori.guide.start.StartCard?,
+    message: String, accepting: Boolean, options: List<String>, buttonsOnly: Boolean, card: kr.co.lgcns.dotori.guide.start.StartCard?,
     cardValues: String?, goal: DotoriApplication.Goal, setup: Boolean, edit: () -> Unit,
     close: () -> Unit, retry: (() -> Unit)?, send: (String, String, String, GuideInput) -> Unit, launch: () -> Unit,
 ) {
@@ -72,11 +72,13 @@ internal fun GuidePanel(
                                 })
                             }
                         }
-                        OutlinedTextField(input, { input = it }, label = { Text("요청 또는 추가 답변") })
-                        Button({
-                            send("", "", input.trim(), GuideInput.TEXT)
-                            input = ""
-                        }, enabled = input.isNotBlank() && input.trim().length <= 500) { Text("전송") }
+                        if (!buttonsOnly) {
+                            OutlinedTextField(input, { input = it }, label = { Text("요청 또는 추가 답변") })
+                            Button({
+                                send("", "", input.trim(), GuideInput.TEXT)
+                                input = ""
+                            }, enabled = input.isNotBlank() && input.trim().length <= 500) { Text("전송") }
+                        }
                     }
                 }
                 if (card != null) kr.co.lgcns.dotori.ui.start.StartCardView(
