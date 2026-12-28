@@ -11,6 +11,7 @@ import android.os.Looper
 import android.view.WindowManager
 import androidx.compose.runtime.*
 import kr.co.lgcns.dotori.data.remote.*
+import kr.co.lgcns.dotori.data.route.AppSupport
 import kr.co.lgcns.dotori.data.route.ConnectomeLoad
 import kr.co.lgcns.dotori.data.route.ConnectomeLoader
 import kr.co.lgcns.dotori.guide.menu.GuideEffect
@@ -202,6 +203,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             offerStart()
             return
         }
+        if (action is GuideAction.OpenApp && checkOtherApp()) return
         message = when {
             action is GuideAction.Ask -> {
                 if (frame != null) guideService?.let { MainActivity.openFromTori(it) }
@@ -267,6 +269,27 @@ internal class DebugGuideConfig : DotoriApplication() {
             }
             else -> "이 응답에서는 강조하지 않습니다. 안내를 종료하세요."
         }
+    }
+
+    /** 커넥톰이 없는 앱은 지원 상태부터 묻는다. 화면을 읽어 보내는 일은 3.3.2.3 뒤에 잇는다. */
+    private fun checkOtherApp(): Boolean {
+        val owner = session ?: return false
+        val before = message
+        message = "확인해 볼게요."
+        val asked = owner.checkSupport { support ->
+            if (owner !== session || activeSource == null) return@checkSupport
+            when (support) {
+                is AppSupport.Refused -> {
+                    message = support.say
+                    speech.read(support.say) { if (owner === session && activeSource != null) closeGuide() }
+                }
+                AppSupport.Learning -> message = "안내할 수 있는 앱입니다. 화면 읽기는 아직 연결하지 않았습니다."
+                AppSupport.Supported -> message = "커넥톰이 있는 앱입니다. 이 폰에는 아직 커넥톰이 없습니다."
+                AppSupport.Hold -> message = "안내할 수 있는 앱인지 확인하지 못했습니다. 종료 후 다시 시작하세요."
+            }
+        }
+        if (!asked) message = before
+        return asked
     }
 
     private fun offerStart() {

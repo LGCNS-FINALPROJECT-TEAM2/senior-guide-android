@@ -1,0 +1,299 @@
+package kr.co.lgcns.dotori.data.remote
+
+import kr.co.lgcns.dotori.data.route.AppSupport
+import kr.co.lgcns.dotori.guide.response.GuideAction
+import kr.co.lgcns.dotori.guide.response.GuideHttpError
+import kr.co.lgcns.dotori.guide.wait.Cancelable
+import kr.co.lgcns.dotori.guide.wait.RetryTimer
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.bounds.Position
+import kr.co.lgcns.dotori.perception.parser.BaeminNode
+import kr.co.lgcns.dotori.perception.parser.collectBaeminScreen
+import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
+import kotlinx.serialization.json.*
+import okhttp3.Request
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.IOException
+
+/** 커넥톰 없는 앱: 지원 상태 응답과 다음 안내 응답을 재생한다. 화면과 메뉴는 가상 값이다. */
+class MaplessGuideTest {
+    private class Sent(val request: Request, val callback: (Result<String>) -> Unit) {
+        var cancelled = false
+        val path get() = request.url.encodedPath
+        val body: JsonObject by lazy {
+            Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+        }
+        fun reply(status: String, extra: JsonObjectBuilder.() -> Unit = {}) = callback(Result.success(buildJsonObject {
+            put("sessionId", "s")
+            put("status", status)
+            for (k in listOf("requestId", "utteranceId", "snapshotId")) body[k]?.let { put(k, it) }
+            extra()
+        }.toString()))
+        fun support(value: String, reason: String? = null) = callback(Result.success(buildJsonObject {
+            put("package", request.url.pathSegments.last())
+            put("category", JsonNull)
+            put("support", value)
+            put("reason", reason)
+        }.toString()))
+        fun guide(idx: Int = 2, text: String = "담기", source: String = "AI", confidence: Double = 0.95) = reply("GUIDE") {
+            put("source", source)
+            put("confidence", confidence)
+            put("say", "담기를 눌러 주세요")
+            putJsonObject("target") { put("idx", idx); put("text", text) }
+        }
+    }
+
+    private val sent = mutableListOf<Sent>()
+    private val results = mutableListOf<GuideAction>()
+    private val errors = mutableListOf<GuideHttpError?>()
+    private val decisions = mutableListOf<AppSupport>()
+    private val answers = mutableListOf<MaplessAnswer>()
+    private var tick: (() -> Unit)? = null
+    private val session = GuideSession(
+        GuideTransport.Connection.create("https://example.test", "a.b.c")!!,
+        GuideSender { request, callback ->
+            Sent(request, callback).also { sent += it }.let { item -> Cancelable { item.cancelled = true } }
+        },
+        RetryTimer { _, task -> tick = task; Cancelable { tick = null } },
+        { action, _ -> results += action }, { errors += it }, {}, {},
+    )
+    private val env = RailEnvironment("16.33.1", 26001179, 1.3f, 1080, 2400)
+
+    private fun button(idx: Int, text: String?, top: Int, enabled: Boolean = true) = MaplessElement(
+        idx, MaplessElement.Role.BUTTON, PixelBox(0, top, 1080, top + 100), text, clickable = true, enabled = enabled)
+    private val title = MaplessElement(0, MaplessElement.Role.TEXT, PixelBox(0, 0, 1080, 90), "가상 메뉴")
+    private fun screen(
+        vararg items: MaplessElement, pkg: String = FOOD, window: Int = 1, snapshot: String = "snap-1",
+    ) = MaplessScreen(pkg, snapshot, window, items.toList())
+    private val menu = screen(title, button(1, "옵션", 200), button(2, "담기", 400))
+
+    private fun open(pkg: String = FOOD) {
+        assertTrue(session.guideIntent("가상 주문", GuideInput.TEXT, supportedPackages))
+        sent.last().reply("OPEN_APP") {
+            putJsonObject("app") { put("package", pkg) }
+            putJsonObject("goal") { put("package", pkg); put("task", "order_food") }
+        }
+    }
+    private fun check() = session.checkSupport { decisions += it }
+    private fun ask(on: MaplessScreen = menu) = session.guideNextWithoutMap(on, env) { answers += it }
+    private fun learning() { open(); assertTrue(check()); sent.last().support("LEARNING") }
+    private fun nextCount() = sent.count { it.path == "/v1/guide/next" }
+
+    @Test fun learningAppAsksServerWithItsOwnPackageAndMaskedScreen() {
+        open()
+        assertFalse("지원 상태를 묻기 전", ask())
+        assertTrue(check())
+        assertEquals("GET", sent.last().request.method)
+        assertEquals("/v1/apps/$FOOD", sent.last().path)
+        assertFalse("답이 오기 전", ask())
+        sent.last().support("LEARNING")
+        assertEquals(listOf<AppSupport>(AppSupport.Learning), decisions)
+        assertTrue(ask())
+        val body = sent.last().body
+        assertEquals(JsonPrimitive(FOOD), body.getValue("app").jsonObject["package"])
+        assertEquals(JsonPrimitive("NONE"), body["stuck"])
+        assertFalse("목표는 서버가 갖고 있다", "goal" in body)
+        val items = body.getValue("screen").jsonObject.getValue("elements").jsonArray
+        assertEquals(listOf(0, 1, 2), items.map { it.jsonObject.getValue("idx").jsonPrimitive.int })
+        assertTrue("확정 전인 칸은 보내지 않는다", items.none { "isPopup" in it.jsonObject })
+        sent.last().guide()
+        assertTrue(answers.single().action is GuideAction.Highlight)
+        assertSame(menu, answers.single().screen)
+        assertTrue("커넥톰 안내 콜백으로 새지 않는다", results.none { it is GuideAction.Highlight })
+    }
+
+    @Test fun onlyLearningStartsAndOthersSendNothing() {
+        for ((value, expected) in listOf(
+            "SUPPORTED" to AppSupport.Supported,
+            "EXCLUDED" to AppSupport.Refused("이유"),
+            "BLOCKED" to AppSupport.Refused("이유"),
+            "NOT_YET" to AppSupport.Hold,
+        )) {
+            MaplessGuideTest().run {
+                open()
+                assertTrue(check())
+                sent.last().support(value, "이유")
+                assertEquals(value, expected, decisions.single())
+                assertFalse(value, ask())
+                assertEquals(value, 0, nextCount())
+                assertTrue(value, answers.isEmpty())
+            }
+        }
+    }
+
+    @Test fun decisionIsReusedButHoldCanBeAskedAgain() {
+        open()
+        assertTrue(check())
+        assertFalse("묻는 중에는 겹쳐 묻지 않는다", check())
+        sent.last().callback(Result.failure(IOException()))
+        assertEquals(AppSupport.Hold, decisions.last())
+        assertTrue(check())
+        sent.last().support("LEARNING")
+        val count = sent.size
+        assertTrue(check())
+        assertEquals(AppSupport.Learning, decisions.last())
+        assertEquals("같은 안내에서는 다시 묻지 않는다", count, sent.size)
+    }
+
+    @Test fun railGoalNeverUsesMaplessRoute() {
+        open(PrivacyGuard.RAIL)
+        assertFalse(check())
+        assertFalse(ask(screen(button(1, "열차 조회", 200), pkg = PrivacyGuard.RAIL)))
+        assertEquals(1, sent.size)
+    }
+
+    @Test fun screenThatCannotBeAnalyzedMakesNoProgress() {
+        learning()
+        val bad = mapOf(
+            "빈 화면" to screen(),
+            "글자만" to screen(title),
+            "이름 없는 버튼" to screen(title, button(1, null, 200)),
+            "꺼진 버튼" to screen(button(1, "담기", 200, enabled = false)),
+            "번호 중복" to screen(button(1, "담기", 200), button(1, "옵션", 400)),
+            "화면 밖" to screen(button(1, "담기", 2350)),
+            "보호할 글자" to screen(button(1, "담기", 200), button(2, "카드번호", 400)),
+            "입력 칸 값" to screen(button(1, "담기", 200),
+                MaplessElement(2, MaplessElement.Role.INPUT, PixelBox(0, 400, 1080, 500), "값")),
+            "번호표 없음" to screen(button(1, "담기", 200), snapshot = " "),
+            "없는 부모" to screen(button(1, "담기", 200),
+                MaplessElement(2, MaplessElement.Role.TEXT, PixelBox(0, 210, 90, 250), "담기", parentIdx = 9)),
+            "다른 앱" to screen(button(1, "담기", 200), pkg = "other.app"),
+        )
+        for ((name, value) in bad) assertFalse(name, ask(value))
+        assertEquals(0, nextCount())
+        assertTrue(answers.isEmpty())
+    }
+
+    @Test fun progressIsHiddenAndLearningIsAnnouncedOnce() {
+        learning()
+        ask()
+        sent.last().guide()
+        ask()
+        sent.last().guide()
+        assertEquals(listOf(true, false), answers.map { it.firstLearning })
+        assertTrue(answers.all { it.progress == null })
+    }
+
+    @Test fun learnSourceAloneDoesNotGuide() {
+        learning()
+        ask()
+        sent.last().guide(source = "LEARN", confidence = 0.5)
+        assertTrue("점수가 낮으면 짚지 않는다", answers.single().action is GuideAction.PickByUser)
+        MaplessGuideTest().run {
+            open()
+            check()
+            sent.last().support("NOT_YET")
+            assertFalse(ask())
+            // 지원 상태를 모르는 채 도착한 LEARN 응답은 받을 요청이 없다.
+            assertEquals(0, nextCount())
+            assertTrue(answers.isEmpty())
+        }
+    }
+
+    @Test fun onlyNewScreenIsJudgedAfterChange() {
+        learning()
+        ask()
+        val old = sent.last()
+        session.screenChanged()
+        assertTrue(old.cancelled)
+        val cart = screen(button(5, "주문하기", 600), window = 2, snapshot = "snap-2")
+        assertTrue(ask(cart))
+        assertNotEquals(old.body["snapshotId"], sent.last().body["snapshotId"])
+        old.guide()
+        assertTrue("옛 화면의 답", answers.isEmpty())
+        sent.last().guide(5, "주문하기")
+        assertSame(cart, answers.single().screen)
+    }
+
+    @Test fun cancelledSupportAnswerCannotStartGuide() {
+        open()
+        check()
+        val late = sent.last()
+        session.interrupt()
+        assertTrue(late.cancelled)
+        late.support("LEARNING")
+        assertTrue(session.resume())
+        assertTrue(decisions.isEmpty())
+        assertFalse(ask())
+        assertEquals(0, nextCount())
+    }
+
+    @Test fun cancelledNextAnswerCannotResumeGuide() {
+        for (stop in listOf<GuideSession.() -> Unit>({ interrupt() }, { guideEnd() }, { protectScreen(1) })) {
+            MaplessGuideTest().run {
+                learning()
+                ask()
+                val late = sent.last()
+                session.stop()
+                assertTrue(late.cancelled)
+                late.guide()
+                assertTrue(answers.isEmpty())
+            }
+        }
+    }
+
+    @Test fun waitAsksAgainForSameScreenAndStopsAfterChange() {
+        learning()
+        ask()
+        val first = sent.last()
+        first.reply("WAIT") { put("reason", "AI_PENDING"); put("retryAfterMs", 300) }
+        tick!!()
+        assertEquals(JsonPrimitive("WAITING"), sent.last().body["stuck"])
+        assertEquals(first.body["snapshotId"], sent.last().body["snapshotId"])
+        val poll = sent.last()
+        session.screenChanged()
+        poll.guide()
+        assertTrue(answers.isEmpty())
+    }
+
+    @Test fun targetOutsideThisScreenIsRejected() {
+        for ((idx, text) in listOf(9 to "담기", 0 to "가상 메뉴", 2 to "주문하기")) {
+            MaplessGuideTest().run {
+                learning()
+                ask()
+                sent.last().guide(idx, text)
+                assertTrue(answers.isEmpty())
+                assertEquals(1, errors.size)
+            }
+        }
+    }
+
+    /** 3.3.2.3이 붙인 번호와 snapshotId가 요청을 거쳐 그대로 돌아오는지 본다. 글자는 가상 값이다. */
+    @Test fun baeminScreenNumbersSurviveTheRoundTrip() {
+        val row = PixelBox(0, 300, 1080, 500)
+        val name = PixelBox(40, 320, 600, 380)
+        val read = requireNotNull(collectBaeminScreen("baemin-7", PixelBox(0, 0, 1080, 2400), listOf(
+            BaeminNode(null, PixelBox(0, 0, 1080, 2400)),
+            BaeminNode(0, row, clickable = true),
+            BaeminNode(1, name, hasLabel = true),
+        )))
+        val current = MaplessScreen(FOOD, read.snapshotId, 1, read.candidates.map {
+            MaplessElement(it.idx, if (it.clickable) MaplessElement.Role.BUTTON else MaplessElement.Role.TEXT,
+                it.bounds, text = if (it.clickable) null else "가상 메뉴", clickable = it.clickable,
+                parentIdx = it.parentIdx)
+        })
+        learning()
+        assertTrue("버튼 이름이 자식 글자에만 있어도 보낸다", ask(current))
+        val body = sent.last().body
+        assertEquals(JsonPrimitive("baemin-7"), body["snapshotId"])
+        assertEquals(JsonPrimitive(1), body.getValue("screen").jsonObject.getValue("elements").jsonArray
+            .last().jsonObject["parentIdx"])
+        sent.last().guide(2, "가상 메뉴")
+        val answer = answers.single()
+        val target = (answer.action as GuideAction.Highlight).target
+        assertEquals(Position.Highlight(row), read.guidePosition(target, answer.screen.snapshotId))
+    }
+
+    @Test fun sensitiveScreenStopsAndProtects() {
+        learning()
+        ask()
+        sent.last().reply("STOP") { put("reason", "SENSITIVE_SCREEN") }
+        assertTrue(session.isProtected)
+        assertTrue(answers.isEmpty())
+        assertFalse(ask())
+    }
+
+    private companion object { const val FOOD = "com.sampleapp" }
+}
