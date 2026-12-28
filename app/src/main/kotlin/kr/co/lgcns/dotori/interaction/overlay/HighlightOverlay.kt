@@ -64,7 +64,7 @@ class HighlightOverlay(
         is HighlightCommand.Show -> {
             overlay.hide()
             val view = HighlightView(context, command.target, command.message, neighbors, keepClear, onArea,
-                allowInteriorGap)
+                allowInteriorGap, command.choices)
             // 말풍선만 보일 때는 창을 띄우기 전에 놓을 자리를 본다. 자리가 없으면 화면에 아무것도 보이지 않으므로 실패로 돌려준다.
             // 창 추가 성공만으로 표시 성공 · 발화를 확정하지 않는다(12/24 석주님 리뷰 ②). 강조선이 있으면 말풍선만 생략하고 성공이다.
             val shown = view.aloneFits(windowManager) && overlay.show { view }
@@ -111,6 +111,7 @@ internal class HighlightView(
     private val keepClear: List<Box>,
     private val onArea: (List<Box>) -> Unit = {},
     private val allowInteriorGap: Boolean = false,
+    private val choices: List<Box> = emptyList(),
 ) : View(context) {
     private var lastArea: List<Box>? = null
 
@@ -140,7 +141,7 @@ internal class HighlightView(
      * 강조 대상이 있으면 강조선은 보이므로 늘 true다(말풍선만 생략하는 기존 동작).
      */
     fun aloneFits(windowManager: WindowManager): Boolean {
-        if (target != null) return true
+        if (target != null || choices.isNotEmpty()) return true
         if (message.isBlank()) return false
         val metrics = windowManager.currentWindowMetrics
         val bars = metrics.windowInsets.getInsets(WindowInsets.Type.systemBars())
@@ -189,13 +190,7 @@ internal class HighlightView(
         fun Box.local() = Box(left + dx, top + dy, right + dx, bottom + dy)
         val aim = target
         val side = aim?.let { HighlightFit.side(it, neighbors, dp) }
-        if (aim != null) {
-            val local = aim.local()
-            val shape = if (side == HighlightSide.INSIDE) {
-                HighlightFit.inside(local, dp)
-            } else {
-                HighlightGeometry.shape(local, dp, width.toFloat(), height.toFloat())
-            }
+        fun outline(shape: HighlightShape) {
             val corner = DotoriTokens.HIGHLIGHT_CORNER_DP * dp
             paint.style = Paint.Style.STROKE
             paint.color = DotoriTokens.HIGHLIGHT_OUTER_ARGB.toInt()
@@ -206,8 +201,16 @@ internal class HighlightView(
             canvas.drawRoundRect(shape.stroke.toRectF(), corner, corner, paint)
         }
 
+        if (aim != null) {
+            val local = aim.local()
+            outline(if (side == HighlightSide.INSIDE) HighlightFit.inside(local, dp)
+                else HighlightGeometry.shape(local, dp, width.toFloat(), height.toFloat()))
+        }
+        for (choice in choices) outline(HighlightFit.inside(choice.local(), dp))
+
         val drawn = aim?.let { if (side == HighlightSide.INSIDE) it else HighlightFit.outsideReach(it, dp) }
-        if (message.isBlank()) return report(listOfNotNull(drawn))
+        val outlines = listOfNotNull(drawn) + choices
+        if (message.isBlank()) return report(outlines)
         // 말풍선: 테두리 바깥에, 비켜야 할 곳을 덮지 않는 쪽으로(BubblePlacement).
         val pad = BUBBLE_PADDING_DP * dp
         val margin = DotoriTokens.OVERLAY_SCREEN_MARGIN_DP * dp
@@ -217,7 +220,7 @@ internal class HighlightView(
         // 시스템 바 높이. 창이 시스템 바 위까지 덮으므로 말풍선이 시계 · 배터리 · 내비게이션 바를 가리지 않게 뺀다.
         val bars = rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())
         // 같은 화면의 다른 선택지도 덮지 않는다(305 역 목록, 303 열차 목록).
-        val avoid = (keepClear + neighbors.filter { it != aim }).map { it.local() }
+        val avoid = (keepClear + choices + neighbors.filter { it != aim }).map { it.local() }
         val spot = if (aim == null) BubblePlacement.alone(
             bubbleWidth = textWidth + 2 * pad,
             bubbleHeight = layout.height + 2 * pad,
@@ -244,7 +247,7 @@ internal class HighlightView(
             safeBottom = bars?.bottom?.toFloat() ?: 0f,
         )
         // 놓을 자리가 없으면(가는날 · 역 교환 아이콘 등을 덮게 되면) 말풍선은 보류하고 강조만 남긴다. 안내는 음성으로 간다.
-        if (!spot.clear) return report(listOfNotNull(drawn))
+        if (!spot.clear) return report(outlines)
         val box = spot.box
         val tailSize = BUBBLE_TAIL_DP * dp
         paint.style = Paint.Style.FILL
@@ -273,7 +276,7 @@ internal class HighlightView(
         layout.draw(canvas)
         canvas.restore()
         val tailArea = spot.tailArea?.let { Box(it.left - dx, it.top - dy, it.right - dx, it.bottom - dy) }
-        report(listOfNotNull(drawn, Box(box.left - dx, box.top - dy, box.right - dx, box.bottom - dy), tailArea))
+        report(outlines + listOfNotNull(Box(box.left - dx, box.top - dy, box.right - dx, box.bottom - dy), tailArea))
     }
 
     private fun Box.toRectF() = RectF(left, top, right, bottom)

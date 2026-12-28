@@ -3,6 +3,7 @@ package kr.co.lgcns.dotori
 import kr.co.lgcns.dotori.data.route.*
 import kr.co.lgcns.dotori.guide.menu.ScrollDirection
 import kr.co.lgcns.dotori.perception.resolver.LocalLabel
+import kr.co.lgcns.dotori.perception.resolver.RailChoices
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kotlinx.serialization.json.*
@@ -140,6 +141,27 @@ class KorailTrialTest {
             assertEquals(initial.say, restored.say)
             assertNull(restored.target)
         }
+    }
+
+    @Test fun mapShowsOnlyTheCurrentTrainOrSeatChoices() {
+        val r = route()
+        val first = PixelBox(10, 120, 300, 190)
+        val second = PixelBox(10, 195, 300, 265)
+        val passengerSeat = PixelBox(15, 130, 65, 200)
+        val nextCarSeat = PixelBox(90, 125, 140, 195)
+        val offered = RailChoices(trains = listOf(first), unreadTrains = listOf(second))
+        val list = frame(trains).copy(choices = offered)
+        assertEquals(listOf(first), r.next(list)?.choices)
+        assertEquals(listOf(second), r.next(list)?.unreadTrains)
+        assertNull(r.next(list.copy(scrolling = true)))
+        assertEquals(listOf(second), r.next(frame(compactTrains).copy(
+            choices = RailChoices(trains = listOf(second)),
+        ))?.choices)
+        assertTrue(r.next(frame(sheet).copy(choices = offered))?.choices.orEmpty().isEmpty())
+        val car = frame(seats).copy(choices = RailChoices(seats = listOf(passengerSeat)))
+        assertEquals(listOf(passengerSeat), r.next(car)?.choices)
+        assertEquals(listOf(nextCarSeat), r.next(car.copy(choices = RailChoices(seats = listOf(nextCarSeat))))?.choices)
+        assertNull(r.next(frame(payment).copy(choices = offered)))
     }
 
     @Test fun doNotRestoreTrainPromptWithoutSameWindowAndCompactHeader() {

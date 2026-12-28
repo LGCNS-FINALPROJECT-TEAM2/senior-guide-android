@@ -429,6 +429,7 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     override fun moving(value: Boolean) {
         if (value) {
+            display?.discardChoices()
             display?.clearTap()
             handler.removeCallbacks(reread)
             handler.removeCallbacks(launchCheck)

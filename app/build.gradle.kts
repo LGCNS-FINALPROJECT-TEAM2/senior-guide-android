@@ -57,6 +57,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation("com.google.mlkit:text-recognition-korean:16.0.1")
     testImplementation(libs.junit)
     implementation(libs.okhttp)
     add("probeImplementation", libs.gson)
