@@ -2,6 +2,7 @@ package kr.co.lgcns.dotori.perception
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
+import android.os.Build
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.ContextCompat
 import kr.co.lgcns.dotori.DotoriApplication
@@ -32,6 +34,8 @@ import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
 import kr.co.lgcns.dotori.perception.privacy.SafeRailReader
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import java.time.Instant
 
 // SM-S948N reported another window change 1.37 s after the initial unlock burst.
 // Only the fallback waits for quiet. Normal rail events still refresh after 80 ms.
@@ -210,6 +214,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!app.canReadScreen) {
+            app.baeminTestClicks?.clear()
             baeminReader.invalidate()
             shade.clear()
             refresh.removeCallbacks(afterShade)
@@ -221,6 +226,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         if (statusBar.ignore(this, event, app.trackedRailWindow)) return
         // An overlay redraw must not cancel a pending read of the underlying screen.
         if (event != null && isGuideOverlayEvent(event)) return
+        if (event != null) recordBaeminTestEvent(event)
         if (event != null && (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
                 event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                 event.packageName?.toString() == SafeBaeminReader.BAEMIN && when (event.eventType) {
@@ -275,6 +281,50 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         if (update != null) app.scheduleRefresh(update)
     }
 
+    private fun recordBaeminTestEvent(event: AccessibilityEvent) {
+        val clicks = app.baeminTestClicks ?: return
+        if (app.protecting || !unlockedNow()) {
+            clicks.clear()
+            return
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // The guide overlay can add or remove a window while the same app remains active.
+            val currentWindow = activeWindow()?.takeIf { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }?.id
+            clicks.activeWindowChanged(currentWindow)
+        }
+        if (event.packageName?.toString() != SafeBaeminReader.BAEMIN) return
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> clicks.contentChanged(event.windowId)
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                if (!clicks.tracks(event.windowId)) return
+                val source = event.source
+                var node = source
+                var parent: PixelBox? = null
+                // Resolve only within the source window and never read title, text or input values.
+                for (depth in 0..40) {
+                    val child = node ?: break
+                    if (child.windowId != event.windowId || child.packageName?.toString() != SafeBaeminReader.BAEMIN ||
+                        child.isEditable || child.isPassword ||
+                        Build.VERSION.SDK_INT >= 34 && child.isAccessibilityDataSensitive) return
+                    if (child.isClickable) {
+                        parent = child.clickBounds()
+                        break
+                    }
+                    node = child.parent
+                }
+                val delay = if (event.eventTime > 0) (SystemClock.uptimeMillis() - event.eventTime).coerceAtLeast(0) else 0
+                clicks.clicked(event.windowId, Instant.ofEpochMilli(System.currentTimeMillis() - delay),
+                    source?.clickBounds(), parent)
+            }
+        }
+    }
+
+    private fun AccessibilityNodeInfo.clickBounds(): PixelBox = Rect().also(::getBoundsInScreen).let {
+        PixelBox(it.left, it.top, it.right, it.bottom)
+    }
+
     // A background notification can emit WINDOW_STATE_CHANGED without opening a window above the active app.
     private fun activeAbove(windowId: Int): Int? {
         if (windowId < 0) return null
@@ -310,6 +360,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     // #44: a feedback interruption does not revoke access or end the guide.
     override fun onInterrupt() {
         baeminReader.invalidate()
+        app.baeminTestClicks?.clear()
         app.menu?.silence()
     }
 

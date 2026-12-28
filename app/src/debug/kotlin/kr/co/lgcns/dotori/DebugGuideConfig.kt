@@ -42,6 +42,8 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
     private val speech = DebugGuideSpeech(this, handler).let { GuideSpeech(it::read, it::cancel) }
     private var session: GuideSession? = null
+    override var baeminTestClicks: BaeminTestClicks? = null
+        private set
     private var booking: BookingCoordinator? = null
     private val refreshBooking = Runnable { booking?.refresh() }
     override val bookingWindow: Int? get() = booking?.window
@@ -112,11 +114,12 @@ internal class DebugGuideConfig : DotoriApplication() {
         packageManager.getPackageInfo(name, 0).takeIf { it.applicationInfo?.enabled == true }
     } catch (_: PackageManager.NameNotFoundException) { null }
 
-    private fun begin(base: String, token: String): Boolean {
+    private fun begin(base: String, token: String, recordTestClicks: Boolean): Boolean {
         if (!configure(base, token)) {
             message = "HTTPS 주소와 시험 인증을 확인하세요."
             return false
         }
+        baeminTestClicks = if (recordTestClicks) BaeminTestClicks { android.util.Log.i("BaeminTestClick", it) } else null
         session = GuideSession(
             requireNotNull(connection()), httpSender { handler.post(it) },
             timer,
@@ -146,6 +149,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                     "화면이 바뀌었습니다. 다시 시도를 누르면 코레일톡 홈을 새로 확인합니다."
                 else "같은 요청을 다시 보낼 수 있습니다."
             },
+            testClicks = baeminTestClicks,
         )
         return true
     }
@@ -527,8 +531,8 @@ internal class DebugGuideConfig : DotoriApplication() {
                 message = "수정할 내용을 입력하세요."
             }, close = ::closeGuide,
             retry = if (canRetry) ::retryGuide else null,
-            send = { base, token, text, type ->
-                if (session != null || begin(base, token)) submitGoal(text, type)
+            send = { base, token, text, type, recordTestClicks ->
+                if (session != null || begin(base, token, recordTestClicks)) submitGoal(text, type)
             },
             launch = launch@{
                 if (!openRail) return@launch
@@ -570,6 +574,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         canRetry = false
         session?.guideEnd()
         session = null
+        baeminTestClicks = null
         clear()
         message = ""
         options = emptyList()
