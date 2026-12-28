@@ -15,6 +15,7 @@ internal object KorailDate {
     private val DAY = Regex("(?:([0-9]{4})\\s*년\\s*)?(?<![0-9])([0-9]{1,2})\\s*월\\s*([0-9]{1,2})\\s*일")
     private val WEEKDAY = Regex("\\([월화수목금토일]\\)")
     private val HEADER = Regex("([0-9]{4})\\s*년\\s*([0-9]{1,2})\\s*월")
+    private val SELECTED_DAY = Regex("[0-9]{4}\\s*년\\s*[0-9]{1,2}\\s*월\\s*[0-9]{1,2}\\s*일\\s*\\([월화수목금토일]\\)")
 
     /** 목표 날짜. 형식이 다르거나 없는 날짜면 null이다. */
     fun goal(slots: Map<String, String>): LocalDate? =
@@ -57,6 +58,18 @@ internal object KorailDate {
 
     /** 날짜를 고르는 길(짚을 글자에 날짜 값이 들어가는 길)이 있는 화면인지. */
     fun isCalendar(candidates: List<Connectome.Edge>): Boolean = candidates.any(::picksDay)
+
+    /** 시간대 선택 영역의 선택 날짜는 연도를 포함한 별도 글자다. 달력 칸(버튼)은 제외한다. */
+    fun selectedDayMatches(elements: List<UiText>, goal: LocalDate): Boolean? {
+        if (elements.none { it.role == "TEXT" && it.text == "시간대 선택" }) return null
+        val summary = elements.asSequence()
+            .filter { it.role == "TEXT" && !it.editable }
+            .map { it.text.trim() }
+            .filter(SELECTED_DAY::matches)
+            .distinct()
+            .singleOrNull() ?: return null
+        return sameOnHome(summary, goal)
+    }
 
     /**
      * 달력 머리의 연 · 월을 먼저 맞추고, 그 달에 속한 칸 하나를 짚는다.
