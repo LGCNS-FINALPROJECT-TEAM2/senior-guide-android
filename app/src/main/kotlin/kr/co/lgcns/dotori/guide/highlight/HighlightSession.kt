@@ -24,7 +24,10 @@ sealed interface HighlightCommand {
      * [speak]가 true면 **표시가 성공한 뒤에만** 안내를 읽는다
      * (성공하면 [HighlightSession.displayed]를 부른다). 같은 단계를 다시 보이는 단순 복구는 speak=false다.
      */
-    data class Show(val step: String, val target: Box?, val message: String, val speak: Boolean) : HighlightCommand
+    data class Show(
+        val step: String, val target: Box?, val message: String, val speak: Boolean,
+        val choices: List<Box> = emptyList(),
+    ) : HighlightCommand
 
     data class Hide(val reason: HideReason) : HighlightCommand
 
@@ -65,19 +68,24 @@ class HighlightSession {
      * 강조는 보류하고 말풍선만 보인다(누를 곳 좌표가 없거나 아직 확정되지 않은 화면). 규칙은 [confirmed]와 같다:
      * 늦은 응답 · 스크롤 중 · 종료 뒤에는 보이지 않고, 같은 단계는 한 번만 읽는다.
      */
-    fun bubble(step: String, message: String, seq: Long): HighlightCommand = accept(step, null, message, seq)
+    fun bubble(
+        step: String, message: String, seq: Long, choices: List<Box> = emptyList(),
+    ): HighlightCommand = accept(step, null, message, seq, choices)
 
-    private fun accept(step: String, target: Box?, message: String, seq: Long): HighlightCommand {
+    private fun accept(
+        step: String, target: Box?, message: String, seq: Long, choices: List<Box> = emptyList(),
+    ): HighlightCommand {
         if (closed || moving) return HighlightCommand.Keep
         if (seq <= lastSeq || seq <= staleUpTo) return HighlightCommand.Keep
         lastSeq = seq
         val current = showing
         // 단계 · 위치 · 문구가 모두 같을 때만 그대로 둔다. 같은 단계 · 위치에서 문구만 바뀌면(「아래로」 → 「위로 스크롤해 주세요」)
         // 새 글로 다시 그린다. 단계는 이미 읽었으므로 speak=false(방향이 바뀐 때 읽기는 3.2.1.3, 12/24 석주님 리뷰 ①).
-        if (current != null && current.step == step && current.target == target && current.message == message) {
+        if (current != null && current.step == step && current.target == target && current.message == message &&
+            current.choices == choices) {
             return HighlightCommand.Keep
         }
-        val show = HighlightCommand.Show(step, target, message, speak = step !in spoken)
+        val show = HighlightCommand.Show(step, target, message, speak = step !in spoken, choices = choices)
         showing = show
         return show
     }

@@ -18,6 +18,8 @@ import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import kr.co.lgcns.dotori.perception.resolver.LocalLabel
 import kr.co.lgcns.dotori.perception.resolver.ButtonHit
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
+import kr.co.lgcns.dotori.perception.resolver.RailChoiceCollector
+import kr.co.lgcns.dotori.perception.resolver.RailChoices
 import kr.co.lgcns.dotori.perception.scroll.RailItemKeys
 import kr.co.lgcns.dotori.perception.scroll.VisibleRailList
 
@@ -168,8 +170,12 @@ internal class SafeRailReader(
         val guard = StationGuard(detectStation)
         val entries = if (detectStation) VisibleRailList(itemKeys) else null
         val lists = java.util.IdentityHashMap<ScrollArea, Int>()
+        val choices = if (detectStation && localGuide) RailChoiceCollector() else null
         var remaining = 600
-        fun visit(node: AccessibilityNodeInfo, button: Owner?, area: ScrollArea?, depth: Int): Boolean {
+        fun visit(
+            node: AccessibilityNodeInfo, button: Owner?, area: ScrollArea?, depth: Int,
+            listDepth: Int, trainRow: PixelBox?,
+        ): Boolean {
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return false
             if (node.isEditable) {
                 if (booking != null || notice != null) return false
@@ -206,6 +212,11 @@ internal class SafeRailReader(
                         entries.index(lists.getOrPut(list) { lists.size }, box, index.rowIndex, index.columnIndex)
                 }
             }
+            val currentListDepth = if (node.isScrollable) depth else listDepth
+            val row = if (choices != null && trainRow == null && list != null &&
+                depth == currentListDepth + 2 && node.isEnabled && node.isVisibleToUser &&
+                node.isClickable && node.className?.toString() == "android.widget.Button"
+            ) choices.trainRow(node.box(), list.bounds) else trainRow
             val owner = when {
                 !node.isEnabled -> null
                 node.isClickable -> Owner(remaining, node.box(), node.isVisibleToUser, list)
@@ -233,6 +244,12 @@ internal class SafeRailReader(
                             entries.entry(lists.getOrPut(list) { lists.size }, owner.box, label)
                         }
                     }
+                    if (node.isVisibleToUser && label.length in 1..160 && choices != null) {
+                        if (row != null) choices.trainLabel(row, label)
+                        if (owner?.list != null && owner.visible && owner.list.bounds.contains(owner.box)) {
+                            choices.seat(owner.box, label, node.isSelected)
+                        }
+                    }
                     if (detectStation && node.isVisibleToUser && label.length in 1..160) {
                         val visible = owner?.takeIf {
                             it.visible && (it.list == null || it.list.bounds.contains(it.box))
@@ -249,11 +266,11 @@ internal class SafeRailReader(
                 }
             }
             for (i in 0 until node.childCount) {
-                if (!visit(node.getChild(i) ?: return false, owner, list, depth + 1)) return false
+                if (!visit(node.getChild(i) ?: return false, owner, list, depth + 1, currentListDepth, row)) return false
             }
             return true
         }
-        if (!visit(root, null, null, 0)) return null
+        if (!visit(root, null, null, 0, -1, null)) return null
         val station = guard.finish() ?: return null
         if (activeRoot(paymentNotice = notice != null)?.windowId != root.windowId) return null
         val windows = service.windows
@@ -267,7 +284,8 @@ internal class SafeRailReader(
             .map { Rect().also(it::getBoundsInScreen).box() }
         return RailTargets(root.windowId, viewport, if (station) emptyList() else hits, covers, station = station,
             labels = local, swapBounds = swapBounds.toList(),
-            visibleList = entries?.finish(root.windowId, viewport, covers, station))
+            visibleList = entries?.finish(root.windowId, viewport, covers, station),
+            choices = if (station) RailChoices() else choices?.finish(viewport, covers) ?: RailChoices())
     }
 }
 
