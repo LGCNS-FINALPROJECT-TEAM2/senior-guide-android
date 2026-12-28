@@ -22,7 +22,8 @@ import kotlin.math.roundToInt
  * 다른 앱 위 화면이라 확정본 규칙대로 Compose가 아닌 View로 만든다.
  * 이 버튼 크기의 창만 터치를 받는다. 창 설정은 [ToriButtonOverlay]에 있다.
  */
-@SuppressLint("ViewConstructor")
+// This accessibility overlay is created in code and does not use AppCompat theming.
+@SuppressLint("ViewConstructor", "AppCompatCustomView")
 internal class ToriButtonView(
     context: Context,
     private val onTap: () -> Unit,

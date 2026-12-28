@@ -23,6 +23,7 @@ internal fun PixelBox.area() = Box(left.toFloat(), top.toFloat(), right.toFloat(
 internal class RailDisplay(
     overlay: HighlightDisplay,
     private val speech: GuideSpeech,
+    private val trainReader: TrainReader? = null,
     loadMap: () -> Connectome?,
 ) {
     constructor(
@@ -31,6 +32,7 @@ internal class RailDisplay(
     ) : this(
         HighlightOverlay(service, service.getSystemService(WindowManager::class.java), service::avoid),
         speech,
+        RailTrainReader(service),
         {
             (ConnectomeLoader.loadInstalled(service, "connectome/ok01-korail-map_v6.json",
                 PrivacyGuard.RAIL) as? ConnectomeLoad.Ready)?.map
@@ -48,6 +50,16 @@ internal class RailDisplay(
     private var tapTarget: Pair<PixelBox, UiText>? = null
     private var highlightedTarget: PixelBox? = null
     private var arrivalWindow: Int? = null
+    private data class TrainFrame(
+        val window: Int, val viewport: PixelBox, val covers: List<PixelBox>,
+        val labelsHash: Int, val signature: String?, val keys: List<Long>?,
+        val known: List<PixelBox>, val unread: List<PixelBox>,
+    )
+    private class TrainScan(val frame: TrainFrame) {
+        var pending = false
+        var found = emptyList<PixelBox>()
+    }
+    private var scan: TrainScan? = null
 
     fun showsArrivalIn(window: Int) = arrivalWindow == window && presenter.isShowing
 
@@ -75,7 +87,10 @@ internal class RailDisplay(
 
     fun continueFromHere() = trial?.continueFromHere()
 
+    fun discardChoices() { scan = null }
+
     fun hide() {
+        discardChoices()
         clearTap()
         presenter.hide()
         speech.cancelScreen()
@@ -88,6 +103,7 @@ internal class RailDisplay(
             return null
         }
         val display = current.next(screen)
+        if (display == null || display.unreadTrains.isEmpty()) discardChoices()
         if (current.offTrack) {
             hide()
             menu()?.offTrack()
@@ -102,8 +118,36 @@ internal class RailDisplay(
             if (display.direction != null && activeMenu != null) {
                 presenter.hide()
                 activeMenu.scroll(display.id, display.say, display.direction, display.keep)
-            } else if (presenter.showBubble(display.id, display.say, display.keep)) {
-                menu()?.stepChanged(display.id, display.say)
+            } else {
+                fun showChoices(choices: List<PixelBox>) {
+                    if (presenter.showBubble(display.id, display.say, display.keep, choices.map { it.area() })) {
+                        menu()?.stepChanged(display.id, display.say)
+                    }
+                }
+                if (display.unreadTrains.isEmpty() || trainReader == null) {
+                    showChoices(display.choices)
+                } else {
+                    // Keep a matching frame visible during revalidation. Repeated events must
+                    // neither restart the capture delay nor revive a scan discarded on scroll.
+                    val frame = TrainFrame(screen.window, screen.viewport, screen.covers, screen.labels.hashCode(),
+                        screen.visibleList?.frameSig, screen.visibleList?.keys, display.choices, display.unreadTrains)
+                    val active = scan?.takeIf { it.frame == frame } ?: TrainScan(frame).also { scan = it }
+                    showChoices(display.choices + active.found)
+                    if (!active.pending) {
+                        active.pending = true
+                        trainReader.find(screen.window, display.unreadTrains, { scan === active }) { found ->
+                            if (scan === active) {
+                                active.pending = false
+                                if (found == null) {
+                                    hide()
+                                } else if (active.found != found) {
+                                    active.found = found
+                                    showChoices(display.choices + found)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         } else {
             if (arrivalWindow != null && !display.isArrival) speech.cancelScreen()
@@ -140,6 +184,8 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
     data class Display(
         val id: String, val say: String, val target: PixelBox?, val keep: List<Box>,
         val direction: ScrollDirection? = null,
+        val choices: List<PixelBox> = emptyList(),
+        val unreadTrains: List<PixelBox> = emptyList(),
     ) {
         val isArrival get() = id == "e03b-arrival"
     }
@@ -201,9 +247,9 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         val previous = (last as? GuideTurn.Show)?.step?.edge
         // The compact train header remains visible after the full match tokens scroll off screen.
         // Only restore the current window's pick-by-user bubble, which has no target coordinates.
-        if ((turn == null || turn is GuideTurn.Wait && turn.step.screen == "K0_LOADING") &&
-            lastWindow == screen.window && previous?.id == "e09-pick-train" &&
-            isCompactTrainList(elements)) {
+        val compactTrain = (turn == null || turn is GuideTurn.Wait && turn.step.screen == "K0_LOADING") &&
+            lastWindow == screen.window && previous?.id == "e09-pick-train" && isCompactTrainList(elements)
+        if (compactTrain) {
             event = null
         } else if (turn != null) {
             last = turn
@@ -232,7 +278,15 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         } else null
         // On a scroll screen, the full-window ancestor is not an individual control.
         val keep = buttons.filterNot { direction != null && it.contains(screen.viewport) }.map { it.area() }
-        return Display(edge.id, step.say, target, keep, direction)
+        val currentChoiceScreen = compactTrain || (turn as? GuideTurn.Show)?.step?.edge?.id == edge.id ||
+            (turn == null && lastWindow == screen.window && engine.screen == edge.from)
+        val choices = when (edge.id.takeIf { currentChoiceScreen }) {
+            "e09-pick-train" -> screen.choices.trains
+            "e10a-pick-seat" -> screen.choices.seats
+            else -> emptyList()
+        }
+        val unread = if (currentChoiceScreen && edge.id == "e09-pick-train") screen.choices.unreadTrains else emptyList()
+        return Display(edge.id, step.say, target, keep, direction, choices, unread)
     }
 
     private fun isCompactTrainList(elements: List<UiText>): Boolean {
