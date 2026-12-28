@@ -1,0 +1,159 @@
+package kr.co.lgcns.dotori.perception.parser
+
+import kr.co.lgcns.dotori.guide.response.C1Target
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.bounds.Position
+import kr.co.lgcns.dotori.perception.resolver.BaeminCandidate
+import kr.co.lgcns.dotori.perception.resolver.BaeminTargets
+
+/** 부모가 자식보다 먼저 오는 접근성 수집 결과. 글자 자체는 이 경계를 넘지 않는다. */
+internal data class BaeminNode(
+    val parentIndex: Int?,
+    val bounds: PixelBox,
+    val clickable: Boolean = false,
+    val hasLabel: Boolean = false,
+    val enabled: Boolean = true,
+    val visible: Boolean = true,
+    val editable: Boolean = false,
+    val closeLabel: Boolean = false,
+    val timeSaleLabel: Boolean = false,
+    val requiredOptionLabel: Boolean = false,
+    val minimumOrderLabel: Boolean = false,
+    val addToCartLabel: Boolean = false,
+)
+
+internal class BaeminScreen(
+    val snapshotId: String,
+    private val viewport: PixelBox,
+    val candidates: List<BaeminCandidate>,
+    private val covers: List<PixelBox>,
+) {
+    private val targets = BaeminTargets(snapshotId, viewport, candidates, covers = covers)
+
+    fun guidePosition(target: C1Target, responseSnapshotId: String): Position =
+        targets.guidePosition(target, responseSnapshotId)
+
+    fun matches(other: BaeminScreen): Boolean =
+        snapshotId == other.snapshotId && viewport == other.viewport &&
+            candidates == other.candidates && covers == other.covers
+}
+
+private const val MAX_CANDIDATES = 300 // C1 screen.elements
+
+/** 현재 화면의 수집 순번을 재사용하고, 빠진 요소의 번호는 다른 후보에 다시 붙이지 않는다. */
+internal fun collectBaeminScreen(
+    snapshotId: String,
+    viewport: PixelBox,
+    nodes: List<BaeminNode>,
+    covers: List<PixelBox> = emptyList(),
+): BaeminScreen? {
+    if (snapshotId.isBlank() || !viewport.valid) return null
+    if (nodes.withIndex().any { (index, node) ->
+            node.parentIndex?.let { it !in 0 until index } == true
+        }) return null
+    val popup = findBaeminPopup(nodes, viewport)
+    val optionFooter = findOptionFooter(nodes, viewport)
+    val owners = arrayOfNulls<Int>(nodes.size)
+    val excluded = BooleanArray(nodes.size)
+    val candidates = mutableListOf<BaeminCandidate>()
+    for ((index, node) in nodes.withIndex()) {
+        val parent = node.parentIndex
+        excluded[index] = node.editable || !node.enabled || (parent != null && excluded[parent])
+        if (excluded[index]) continue
+
+        val usable = node.visible && node.bounds.valid && viewport.contains(node.bounds)
+        if (node.clickable) {
+            // A rejected click owner must not pass its labels to a more distant ancestor.
+            if (!usable || node.bounds == viewport || candidates.size == MAX_CANDIDATES) continue
+            val inPopup = popup?.membership(index, nodes)
+            candidates += BaeminCandidate(index, node.bounds, clickable = true, isPopup = inPopup,
+                coveredOnScreen = (popup != null && inPopup != true) ||
+                    optionFooter?.blocks(index, nodes) == true)
+            owners[index] = index
+            continue
+        }
+
+        val owner = parent?.let { owners[it] } ?: continue
+        owners[index] = owner
+        if (node.hasLabel && usable && nodes[owner].bounds.contains(node.bounds) &&
+            candidates.size < MAX_CANDIDATES
+        ) {
+            val inPopup = popup?.membership(owner, nodes)
+            candidates += BaeminCandidate(index, node.bounds, clickable = false, parentIdx = owner,
+                isPopup = inPopup)
+        }
+    }
+    return BaeminScreen(snapshotId, viewport, candidates.toList(), covers)
+}
+
+private data class BaeminPopup(val container: Int, val dismiss: Int, val content: Int?) {
+    fun membership(index: Int, nodes: List<BaeminNode>): Boolean? {
+        val popupContent = content ?: return null
+        val branch = nodes.branchUnder(index, container)
+        return if (branch == dismiss) null else branch == popupContent
+    }
+}
+
+private fun List<BaeminNode>.branchUnder(index: Int, ancestor: Int): Int? {
+    var child = index
+    while (child != ancestor) {
+        val parent = this[child].parentIndex ?: return null
+        if (parent == ancestor) return child
+        child = parent
+    }
+    return null
+}
+
+/** The wide dismiss area and the titled sheet are siblings in the observed in-app popup. */
+private fun findBaeminPopup(nodes: List<BaeminNode>, viewport: PixelBox): BaeminPopup? {
+    val dismissAreas = nodes.indices.filter { index ->
+        val node = nodes[index]
+        node.parentIndex != null && node.visible && node.enabled && node.clickable && node.closeLabel &&
+            node.bounds.valid && node.bounds.left == viewport.left && node.bounds.right == viewport.right &&
+            node.bounds.top == viewport.top && node.bounds.bottom < viewport.bottom
+    }
+    val dismiss = dismissAreas.firstOrNull() ?: return null
+    val container = requireNotNull(nodes[dismiss].parentIndex)
+    if (dismissAreas.size != 1) return BaeminPopup(container, dismiss, null)
+    val titleBranches = nodes.indices.filter { nodes[it].visible && nodes[it].timeSaleLabel }
+        .mapNotNull { nodes.branchUnder(it, container) }.distinct()
+    val content = titleBranches.singleOrNull()?.takeIf { branch ->
+        branch != dismiss && nodes[branch].bounds.top >= nodes[dismiss].bounds.bottom &&
+            nodes.indices.any { index ->
+                val node = nodes[index]
+                node.visible && node.enabled && node.closeLabel &&
+                    nodes.branchUnder(index, container) == branch &&
+                    generateSequence(index) { nodes[it].parentIndex }
+                        .takeWhile { it != container }
+                        .any { nodes[it].clickable && nodes[it].enabled && nodes[it].visible }
+            }
+    }
+    return BaeminPopup(container, dismiss, content)
+}
+
+private data class OptionFooter(val container: Int, val branch: Int?) {
+    fun blocks(index: Int, nodes: List<BaeminNode>): Boolean {
+        val footer = branch ?: return true
+        return nodes.branchUnder(index, container) != footer &&
+            nodes[footer].bounds.overlaps(nodes[index].bounds)
+    }
+}
+
+/** A visible required-option group can be covered by a same-window fixed footer. */
+private fun findOptionFooter(nodes: List<BaeminNode>, viewport: PixelBox): OptionFooter? {
+    val required = nodes.indices.firstOrNull { nodes[it].visible && nodes[it].requiredOptionLabel } ?: return null
+    val minimum = nodes.indices.filter { nodes[it].visible && nodes[it].minimumOrderLabel }
+    val add = nodes.indices.filter { nodes[it].visible && nodes[it].addToCartLabel }
+    for (container in generateSequence(nodes[required].parentIndex) { nodes[it].parentIndex }) {
+        val optionBranch = nodes.branchUnder(required, container) ?: continue
+        val addBranches = add.mapNotNull { nodes.branchUnder(it, container) }.toSet()
+        val footer = minimum.mapNotNull { nodes.branchUnder(it, container) }.distinct().singleOrNull { branch ->
+            val bounds = nodes[branch].bounds
+            branch != optionBranch && branch in addBranches && bounds.valid && viewport.contains(bounds) &&
+                bounds.top >= nodes[required].bounds.bottom
+        }
+        if (footer != null) return OptionFooter(container, footer)
+    }
+    // A readable option row can still be covered by a footer that is absent from the tree.
+    return OptionFooter(required, null)
+}
