@@ -288,7 +288,8 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             else -> null
         } else null
         // On a scroll screen, the full-window ancestor is not an individual control.
-        val keep = buttons.filterNot { direction != null && it.contains(screen.viewport) }.map { it.area() }
+        val keep = buttons.filterNot { direction != null && it.contains(screen.viewport) }.map { it.area() } +
+            listOfNotNull(screen.stationSearchBounds?.takeIf { edge.id == "e03d-scroll-station" }?.area())
         val currentChoiceScreen = compactTrain || (turn as? GuideTurn.Show)?.step?.edge?.id == edge.id ||
             (turn == null && lastWindow == screen.window && engine.screen == edge.from)
         val choices = when (edge.id.takeIf { currentChoiceScreen }) {
