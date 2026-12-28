@@ -396,6 +396,25 @@ class ContinuousGuideTest {
     }
 
     @Test
+    fun calendarSummaryAdvancesWithoutTapAndReturnsToPickingWhenDateChanges() {
+        val g = guide()
+        g.see(home(date = other))
+        assertEquals("e05-pick-date", edge(g.see(date)))
+        assertEquals("e05b-date-done", edge(g.see(date + t("2026년 12월 24일 (목)"))))
+        assertEquals("e05-pick-date", edge(g.see(date + t("2026년 12월 25일 (금)"))))
+    }
+
+    @Test
+    fun ambiguousCalendarSummaryAndDateButtonDoNotCountAsSelection() {
+        val g = guide()
+        g.see(home(date = other))
+        val fullDateButton = date - b("12월 24일 (목)") + b("2026년 12월 24일 (목)")
+        assertEquals("e05-pick-date", edge(g.see(fullDateButton)))
+        assertNull(g.see(date + listOf(t("2026년 12월 24일 (목)"), t("2026년 12월 25일 (금)"))))
+        assertEquals("e05b-date-done", edge(g.see(date + t("2026년 12월 24일 (목)"))))
+    }
+
+    @Test
     fun pickedDateIsCheckedAgainAfterMovingMonth() {
         // 목표 날짜를 고른 뒤 다른 달로 넘기면 고른 상태를 믿지 않는다(석주님 #64 리뷰 3).
         val g = guide()

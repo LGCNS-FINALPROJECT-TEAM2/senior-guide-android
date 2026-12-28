@@ -438,7 +438,11 @@ internal class ContinuousGuide(
             return now
         }
         month = KorailDate.shownMonth(elements)
-        if (month == YearMonth.from(goal)) return now
+        if (month == YearMonth.from(goal)) {
+            // 코레일톡이 날짜 터치를 전달하지 않아도 선택 결과가 보이면 화면에 맞춘다.
+            val picked = KorailDate.selectedDayMatches(elements, goal) ?: return now
+            return now.copy(pickDone = picked).also { session = it }
+        }
         return now.copy(pickDone = false).also { if (month != null) session = it }
     }
 
