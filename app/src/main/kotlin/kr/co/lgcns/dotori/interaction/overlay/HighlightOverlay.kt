@@ -275,7 +275,7 @@ internal class HighlightView(
     /** 밝힌 곳([holes]) 곁의 말풍선 자리. 같은 줄에서 토리([seat])도 덮지 않을 수 있으면 그렇게 하고, 안 되면 토리가 비킨다. */
     private fun near(say: SayBubble, screen: Screen, holes: List<Box>, avoid: List<Box>, seat: Box?): BubbleSpot {
         fun at(keep: List<Box>) = BubblePlacement.place(
-            highlight = around(holes), bubbleWidth = say.width, bubbleHeight = say.height,
+            highlight = around(holes).expand((DotoriTokens.HIGHLIGHT_LINE_DP + DotoriTokens.HIGHLIGHT_HALO_DP) * dp), bubbleWidth = say.width, bubbleHeight = say.height,
             screenWidth = screen.width, screenHeight = screen.height, margin = margin,
             gap = DotoriTokens.BUBBLE_TARGET_GAP_DP * dp, tailHeight = 0f, tailHalfWidth = 0f, corner = 0f,
             keepClear = keep, safeTop = screen.top, safeBottom = screen.bottom,
@@ -347,7 +347,11 @@ internal class HighlightView(
         val beside = plan.spot?.tail == TailDirection.LEFT || plan.spot?.tail == TailDirection.RIGHT
         // 토리를 끄는 동안에는 토리 옆의 말을 숨기고, 손을 떼면 새 자리에 다시 보인다.
         if (plan.spot != null && !(beside && OverlayStage.tori?.dragging == true)) {
-            plan.say?.draw(canvas, plan.spot.box, if (beside) plan.spot.tailArea else null)
+            val near = plan.spot.tail == TailDirection.UP || plan.spot.tail == TailDirection.DOWN
+            plan.say?.draw(
+                canvas, plan.spot.box, tail = if (beside) plan.spot.tailArea else null,
+                point = plan.spot.tailX.takeIf { near }, pointUp = plan.spot.tail == TailDirection.UP,
+            )
         }
         if (plan.sheet != null) drawTori(canvas, plan)
     }

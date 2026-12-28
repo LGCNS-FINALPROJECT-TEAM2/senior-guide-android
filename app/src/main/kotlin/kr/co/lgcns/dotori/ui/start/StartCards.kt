@@ -75,6 +75,7 @@ internal fun StartCardView(
                     primaryLabel = stringResource(R.string.start_yes),
                     onChoice = onChoice,
                     resetKey = resetKey,
+                    check = true,
                 )
             }
             StartCard.EDIT -> DotoriCard(title = stringResource(R.string.start_edit_title), values = heard)
@@ -97,7 +98,7 @@ internal fun StartCardView(
                 body = stringResource(R.string.start_missing_body),
                 tori = ToriPose.Lost,
             ) {
-                SingleButton(label = stringResource(R.string.start_close), onClick = { onClose?.invoke() }, resetKey = resetKey)
+                SingleButton(label = stringResource(R.string.start_close), onClick = { onClose?.invoke() }, resetKey = resetKey, primary = false)
             }
         }
     }

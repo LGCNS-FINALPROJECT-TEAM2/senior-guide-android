@@ -126,14 +126,14 @@ internal fun AgreementSheet(
     val first = Agreement.entries.firstOrNull { it in missing }
     // 누를 때마다 늘어난다. 빠진 줄이 그대로여도 다시 누르면 그 줄이 보이게 민다.
     var presses by remember { mutableIntStateOf(0) }
-    Box(Modifier.fillMaxWidth().rise(rememberEnter()).cardSurface(colors, dimmed = true).semantics { isTraversalGroup = true; paneTitle = title }) {
+    Box(Modifier.fillMaxWidth().rise(rememberEnter()).cardSurface(colors).semantics { isTraversalGroup = true; paneTitle = title }) {
         Column {
             Column(
                 Modifier
                     .weight(1f, fill = false)
                     .fadeEnd(colors.card, DotoriTokens.SCREEN_FADE_DP.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(top = DotoriTokens.CARD_PADDING_TOP_DP.dp),
+                    .padding(top = DotoriTokens.SHEET_PADDING_TOP_DP.dp),
             ) {
                 Text(
                     text = title.keepTogether(),

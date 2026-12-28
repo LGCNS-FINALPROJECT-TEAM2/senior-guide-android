@@ -6,10 +6,12 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.os.Build
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
+import kotlin.math.roundToInt
 
 /**
  * 다른 앱 위의 카드 뒤에 까는 딤. 카드보다 먼저 띄워야 카드 아래에 온다.
@@ -19,14 +21,17 @@ import kr.co.lgcns.dotori.ui.design.DotoriTokens
  *
  * 창의 이름과 자리는 강조와 같다([highlightWindow]). 카드가 떠 있는 동안에는 강조 창을 띄우지 않으므로 창은 셋을 넘지 않는다(딤 · 토리 버튼 · 카드).
  * 그동안의 강조는 이 딤이 대신 그린다([OverlayStage.behindCard]). 카드도 누를 곳도 밝다.
+ *
+ * 뒤 앱을 흐릴 수 있는 폰([canBlur])에서는 딤 대신 화면을 흐리고 옅은 하늘색을 덮는다. 카드를 읽는 동안 뒤의 글이 읽히지 않고, 하던 앱 위라는 것은 색으로 안다.
+ * 그때는 강조도 그리지 않는다. 카드를 닫으면 다시 보인다.
  */
 internal class CardDim(private val context: Context) {
     private val wm = context.getSystemService(WindowManager::class.java)
-    private val window = SingleOverlay<DimView>(add = { wm.addView(it, highlightWindow()) }, remove = { wm.removeViewImmediate(it) })
+    private val window = SingleOverlay<DimView>(add = { wm.addView(it, highlightWindow().apply { if (it.blurred) blurBehind(context) }) }, remove = { wm.removeViewImmediate(it) })
     private val refresh = { window.current?.scene = OverlayStage.behindCard }
 
     fun show() {
-        window.show { DimView(context).apply { alpha = 0f } }
+        window.show { DimView(context, context.canBlur()).apply { alpha = 0f } }
         val view = window.current ?: return
         OverlayStage.onBehindCard = refresh
         refresh()
@@ -42,7 +47,7 @@ internal class CardDim(private val context: Context) {
 }
 
 @SuppressLint("ViewConstructor")
-private class DimView(context: Context) : View(context) {
+private class DimView(context: Context, val blurred: Boolean) : View(context) {
     private val dp = resources.displayMetrics.density
     private val band = Paint()
     private var bandTop = 0f
@@ -86,7 +91,24 @@ private class DimView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (blurred) {
+            canvas.drawColor(DotoriTokens.VEIL_ARGB.toInt())
+            return
+        }
         (sheet ?: arrange().also { sheet = it }).draw(canvas)
         canvas.drawRect(0f, bandTop, width.toFloat(), bandBottom, band)
     }
 }
+
+/** 다른 앱의 화면을 흐릴 수 있는지. 안드로이드 12부터이고, 폰이 지원하지 않거나 배터리 절약 중이면 false다. */
+internal fun Context.canBlur(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && getSystemService(WindowManager::class.java).isCrossWindowBlurEnabled
+
+private fun WindowManager.LayoutParams.blurBehind(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+    blurBehindRadius = (DotoriTokens.VEIL_BLUR_DP * BLUR_RADIUS_RATIO * context.resources.displayMetrics.density).roundToInt()
+}
+
+/** 토큰의 흐림은 표준편차이고 안드로이드의 radius는 그보다 넓은 폭이라 이만큼 곱한다. 가상 폰에서 시안과 나란히 보고 맞춘 값이다. */
+private const val BLUR_RADIUS_RATIO = 2f

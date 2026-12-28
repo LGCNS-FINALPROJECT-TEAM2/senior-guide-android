@@ -50,14 +50,14 @@ internal class ToriMotion(pose: ToriPose = ToriPose.Calm, offline: Boolean = fal
         to(Joint.Fade, if (offline) 1f else 0f)
         when (pose) {
             ToriPose.Calm -> Unit
-            ToriPose.Down -> { to(Joint.LookY, .95f); to(Joint.Pitch, .75f) }
+            ToriPose.Down -> { to(Joint.LookY, 1f); to(Joint.Pitch, 1.25f); to(Joint.Stem, .12f) }
             ToriPose.Lost -> {
                 to(Joint.Roll, -.13f); to(Joint.Turn, -.3f); to(Joint.Bend, -.16f); to(Joint.Flat, 1f); to(Joint.LookY, .45f)
             }
             ToriPose.Joy -> to(Joint.Joy, 1f)
             ToriPose.Nap -> to(Joint.Nap, 1f)
             ToriPose.Listen -> {
-                to(Joint.Bend, .2f); to(Joint.Roll, .08f); to(Joint.Turn, .3f); to(Joint.LookY, .1f); to(Joint.Wide, .4f)
+                to(Joint.Roll, -.17f); to(Joint.Pitch, .12f); to(Joint.Stem, -.15f)
             }
             ToriPose.Think -> {
                 to(Joint.LookX, -.5f); to(Joint.LookY, -.9f); to(Joint.Turn, -.4f); to(Joint.Pitch, -.6f); to(Joint.Bend, -.08f)

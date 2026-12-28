@@ -37,7 +37,7 @@ private fun style(size: Float, line: Float, weight: FontWeight, tracking: Float)
 /** 두 줄의 길이를 맞추지 않고 첫 줄부터 채운다. 낱말 가운데에서 끊지 않는 것은 같다. */
 private val filled = LineBreak(LineBreak.Strategy.Simple, LineBreak.Strictness.Normal, LineBreak.WordBreak.Phrase)
 
-/** 글자 모양. 크기는 28 · 24 · 20 · 18 넷이고, 강조는 크기가 아니라 굵기와 색으로 한다. 색은 쓰는 곳에서 정한다. */
+/** 글자 모양. 카드의 큰 글(27 · 22) 말고는 28 · 24 · 20 · 18 넷이고, 강조는 크기가 아니라 굵기와 색으로 한다. 색은 쓰는 곳에서 정한다. */
 object DotoriType {
     /** 28 굵게. 홈의 인사, 화면 이름, 끝난 카드의 제목. */
     val titleLarge = style(T.TITLE_LARGE_SP, T.TITLE_LARGE_LINE_EM, FontWeight.Bold, T.TITLE_LARGE_TRACKING_EM)
@@ -45,8 +45,20 @@ object DotoriType {
     /** 24 굵게. 알리는 카드의 제목, 다이얼로그, 묻는 카드의 값. */
     val title = style(T.TITLE_SP, T.TITLE_LINE_EM, FontWeight.Bold, T.TITLE_TRACKING_EM)
 
-    /** 20 굵게. 묻는 카드의 묻는 말. */
-    val question = style(T.BODY_SP, T.BODY_LINE_EM, FontWeight.Bold, T.STRONG_TRACKING_EM)
+    /** 27 굵게. 카드에서 가장 큰 글 하나: 값, 값이 없으면 제목. */
+    val key = style(T.KEY_SP, T.KEY_LINE_EM, FontWeight.Bold, T.KEY_TRACKING_EM)
+
+    /** 22 굵게. 값이 세 줄 이상일 때. */
+    val keyMany = style(T.KEY_MANY_SP, T.KEY_MANY_LINE_EM, FontWeight.Bold, T.KEY_MANY_TRACKING_EM)
+
+    /** 24 굵게. 홈의 인사. */
+    val greeting = style(T.GREETING_SP, T.GREETING_LINE_EM, FontWeight.Bold, T.KEY_TRACKING_EM)
+
+    /** 20. 묻는 카드의 묻는 말. */
+    val question = style(T.BODY_SP, T.ROW_LINE_EM, FontWeight.Normal, T.KEY_MANY_TRACKING_EM)
+
+    /** 18. 카드의 본문. */
+    val cardBody = style(T.SMALL_SP, T.NOTE_LINE_EM, FontWeight.Normal, T.STRONG_TRACKING_EM)
 
     /** 20. 본문과 까닭. */
     val body = style(T.BODY_SP, T.BODY_LINE_EM, FontWeight.Normal, T.BODY_TRACKING_EM)
@@ -63,10 +75,10 @@ object DotoriType {
     /** 18, 줄 사이가 넓다. 약관의 본문. 길어서 첫 줄부터 채운다. */
     val terms = style(T.SMALL_SP, T.TERMS_LINE_EM, FontWeight.Normal, 0f).copy(lineBreak = filled)
 
-    /** 20. 보조 버튼, 그리고 기다리거나 쓸 수 없는 버튼. */
-    val label = style(T.BODY_SP, T.LABEL_LINE_EM, FontWeight.Normal, T.BODY_TRACKING_EM)
+    /** 18. 보조 버튼, 그리고 기다리거나 쓸 수 없는 버튼. */
+    val label = style(T.BUTTON_LABEL_SP, T.LABEL_LINE_EM, FontWeight.Normal, T.STRONG_TRACKING_EM)
 
-    /** 20 굵게. 주요 버튼. */
+    /** 18 굵게. 주요 버튼. */
     val labelStrong = label.copy(fontWeight = FontWeight.Bold)
 
     /** 20. 고르는 줄과 목록의 이름. */
@@ -76,14 +88,14 @@ object DotoriType {
     val spoken = row.copy(lineBreak = filled)
 
     /** 20 굵게. 토리가 하는 말의 첫 줄. */
-    val say = style(T.BODY_SP, T.ROW_LINE_EM, FontWeight.Bold, T.STRONG_TRACKING_EM)
+    val say = style(T.BODY_SP, T.ROW_LINE_EM, FontWeight.Bold, T.KEY_MANY_TRACKING_EM)
 }
 
 /** Material 컴포넌트도 네 단계 안에서만 나오게 한다. */
 internal val DotoriTypography = Typography(
     displayLarge = DotoriType.titleLarge, displayMedium = DotoriType.titleLarge, displaySmall = DotoriType.titleLarge,
     headlineLarge = DotoriType.titleLarge, headlineMedium = DotoriType.titleLarge, headlineSmall = DotoriType.title,
-    titleLarge = DotoriType.title, titleMedium = DotoriType.question, titleSmall = DotoriType.question,
+    titleLarge = DotoriType.title, titleMedium = DotoriType.say, titleSmall = DotoriType.say,
     bodyLarge = DotoriType.body, bodyMedium = DotoriType.body, bodySmall = DotoriType.small,
     labelLarge = DotoriType.label, labelMedium = DotoriType.small, labelSmall = DotoriType.small,
 )

@@ -1,8 +1,11 @@
 package kr.co.lgcns.dotori.ui.tori
 
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -14,7 +17,7 @@ import kotlin.math.tanh
 
 /**
  * 토리를 그린다. Compose와 View가 같이 쓴다. 그림을 통째로 돌리지 않고 윤곽의 점마다 자리를 다시 셈해서 몸이 휘어 보인다:
- * 고개 돌리기 → 눌림 → 휨 → 꼭지 → 구르기 순서다. 점이 400개쯤이라 가볍고, 움직일 때만 부른다.
+ * 고개 돌리기 → 눌림 → 휨 → 꼭지 → 구르기 순서다. 점이 2,500개쯤이고, 움직일 때만 부른다.
  */
 internal class ToriPainter {
     /** [depth]가 클수록 고개를 돌릴 때 많이 움직인다(입체로 보임). */
@@ -36,23 +39,43 @@ internal class ToriPainter {
         }
     }
 
-    private val body = Part(ToriPaths.BODY0, 0xFFC8732C.toInt(), 0f, false)
-    private val cap = Part(ToriPaths.CAP0, 0xFF8A3914.toInt(), 0f, true)
+    private val body = Part(ToriPaths.BODY0, 0xFFE5852E.toInt(), 0f, false)
+    private val cap = Part(ToriPaths.CAP0, 0xFFB4470F.toInt(), 0f, true)
     private val parts = listOf(
         body,
-        Part(ToriPaths.BODY1, 0xFFEFA953.toInt(), 34f, false, BODY),
-        Part(ToriPaths.REFL, 0xFFEAA14D.toInt(), 6f, false, BODY, fine = true),
-        Part(ToriPaths.SHADE, 0xFFBD6122.toInt(), 20f, false, BODY),
+        Part(ToriPaths.BODY1, 0xFFFFB650.toInt(), 34f, false, BODY),
         cap,
-        Part(ToriPaths.RIM, 0xFF702C12.toInt(), 10f, true, CAP),
-        Part(ToriPaths.CAP1, 0xFFAE531D.toInt(), 26f, true, CAP),
-        Part(ToriPaths.LIGHT, 0xFFC96A28.toInt(), 28f, true, CAP),
-        Part(ToriPaths.S1, 0xFF7B3111.toInt(), 28f, true, CAP, fine = true),
-        Part(ToriPaths.S2, 0xFF7B3111.toInt(), 28f, true, CAP, fine = true),
-        Part(ToriPaths.S3, 0xFF7B3111.toInt(), 28f, true, CAP, fine = true),
-        Part(ToriPaths.CUT, 0xFFD07B36.toInt(), 10f, true, CAP),
-        Part(ToriPaths.CUT2, 0xFF8A3914.toInt(), 10f, true, CAP, fine = true),
+        Part(ToriPaths.CAP1, 0xFFDA651F.toInt(), 26f, true, CAP),
+        Part(ToriPaths.CUT, 0xFFF29145.toInt(), 10f, true, CAP),
     )
+
+    // 빛과 그늘. 단색 면 위에 투명한 그라데이션만 얹는다. 좌표는 바닥 가운데가 (0, 0)인 그림의 단위다.
+    private val bodyLight = light(RadialGradient(-190f, -300f, 430f, 0x9EFFF3CF.toInt(), 0x00FFF3CF, Shader.TileMode.CLAMP))
+    private val bodyShade = light(LinearGradient(-60f, -420f, 330f, 10f, intArrayOf(0x00C2560E, 0x66B84A08), floatArrayOf(.45f, 1f), Shader.TileMode.CLAMP))
+    private val capLight = light(RadialGradient(-210f, -600f, 400f, 0x99FFC27A.toInt(), 0x00FFC27A, Shader.TileMode.CLAMP))
+    private val capShade = light(LinearGradient(-40f, -760f, 400f, -380f, intArrayOf(0x007A2A02, 0x6B7A2A02), floatArrayOf(.4f, 1f), Shader.TileMode.CLAMP))
+    private val underCap = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x38B4470F }
+
+    private fun light(shader: Shader) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader }
+
+    /** 몸을 그린 뒤, 깍정이를 그리기 전: 몸의 빛과 그늘, 깍정이가 몸에 드리운 그늘. */
+    private fun lightBody(canvas: Canvas) {
+        val saved = canvas.save()
+        canvas.clipPath(body.path)
+        canvas.drawRect(-480f, -560f, 480f, 40f, bodyLight)
+        canvas.drawRect(-480f, -560f, 480f, 40f, bodyShade)
+        canvas.translate(6f, 26f)
+        canvas.drawPath(cap.path, underCap)
+        canvas.restoreToCount(saved)
+    }
+
+    private fun lightCap(canvas: Canvas) {
+        val saved = canvas.save()
+        canvas.clipPath(cap.path)
+        canvas.drawRect(-480f, -920f, 480f, -280f, capLight)
+        canvas.drawRect(-480f, -920f, 480f, -280f, capShade)
+        canvas.restoreToCount(saved)
+    }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
@@ -127,6 +150,7 @@ internal class ToriPainter {
         }
         for (part in parts) {
             if (part.fine && !detail) continue
+            if (part === cap && fade <= 0f) lightBody(canvas)
             fill.color = muted(part.color, fade)
             if (part.clip == NONE) {
                 canvas.drawPath(part.path, fill)
@@ -137,6 +161,7 @@ internal class ToriPainter {
                 canvas.restoreToCount(inner)
             }
         }
+        if (fade <= 0f) lightCap(canvas)
         face(canvas, motion, widthDp)
         canvas.restoreToCount(saved)
     }

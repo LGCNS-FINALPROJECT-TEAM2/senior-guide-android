@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -24,6 +25,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import kr.co.lgcns.dotori.ui.component.CardTop
+import kr.co.lgcns.dotori.ui.component.LocalGlass
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.tori.ToriPainter
 import kotlin.math.roundToInt
@@ -119,7 +121,9 @@ internal fun CardStage(top: Boolean = false, card: @Composable (Modifier) -> Uni
             )
         }
     }
-    Box(stage) { card(Modifier.padding(start = margin, top = margin, end = margin, bottom = below)) }
+    CompositionLocalProvider(LocalGlass provides (!top && context.canBlur())) {
+        Box(stage) { card(Modifier.padding(start = margin, top = margin, end = margin, bottom = below)) }
+    }
 }
 
 /** 이 화면이 든 창을 화면 끝에서 [y]만큼 떨어진 곳으로 옮긴다. */

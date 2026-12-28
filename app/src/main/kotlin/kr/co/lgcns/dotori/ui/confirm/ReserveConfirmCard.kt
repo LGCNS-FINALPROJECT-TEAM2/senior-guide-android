@@ -60,6 +60,7 @@ internal fun ReserveConfirmCard(
                 primaryLabel = stringResource(R.string.start_yes),
                 onChoice = onChoice,
                 resetKey = resetKey,
+                check = true,
             )
         }
         is ReserveCard.Unreadable -> DotoriCard(
@@ -75,6 +76,7 @@ internal fun ReserveConfirmCard(
                 primaryLabel = stringResource(R.string.reserve_checked),
                 onChoice = onChoice,
                 resetKey = resetKey,
+                check = true,
             )
         }
     }

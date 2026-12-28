@@ -77,7 +77,7 @@
     <string name="menu_ended_body">하던 일은 남겨 둘게요</string>
     <string name="answer_limit_end">잘 알아듣지 못했어요</string>
     <!-- 홈과 듣기(109 · 202 · 203). 디자인 견본(12/28)의 글이고 화면 명세 109 · 202 · 203에서 왔다 -->
-    <string name="design_greeting">%1$s님,\n무엇을 도와드릴까요?</string>
+    <string name="design_greeting">%1$s님, 무엇을 도와드릴까요?</string>
     <string name="design_example">내일 대전 가는 기차표</string>
     <string name="design_example_line">예: %1$s</string>
     <string name="design_example_spoken">예를 들면, %1$s</string>

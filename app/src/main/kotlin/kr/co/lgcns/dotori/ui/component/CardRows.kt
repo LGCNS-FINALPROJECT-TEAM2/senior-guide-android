@@ -89,6 +89,8 @@ private val QuietValue = DotoriType.title.copy(fontSize = DotoriTokens.BODY_SP.s
 internal fun ValueRows(values: List<CardValue>, modifier: Modifier = Modifier) {
     val colors = LocalDotoriColors.current
     val differs = values.any { it.changed }
+    val many = values.size >= DotoriTokens.KEY_MANY_FROM
+    val row = if (many) DotoriTokens.VALUE_ROW_MANY_HEIGHT_DP else DotoriTokens.VALUE_ROW_HEIGHT_DP
     Layout(
         contents = listOf(
             {
@@ -96,14 +98,14 @@ internal fun ValueRows(values: List<CardValue>, modifier: Modifier = Modifier) {
                     if (value.icon == null) {
                         Spacer(Modifier.size(DotoriTokens.VALUE_ICON_DP.dp))
                     } else {
-                        Icon(painterResource(value.icon.drawable), contentDescription = null, Modifier.size(DotoriTokens.VALUE_ICON_DP.dp), colors.sub)
+                        Icon(painterResource(value.icon.drawable), contentDescription = null, Modifier.size(DotoriTokens.VALUE_ICON_DP.dp), colors.iconValue)
                     }
                 }
             },
             {
                 values.forEach {
                     val quiet = differs && !it.changed
-                    Text(it.text, color = if (quiet) colors.sub else colors.ink, style = if (quiet) QuietValue else DotoriType.title)
+                    Text(it.text, color = if (quiet) colors.sub else colors.ink, style = if (quiet) QuietValue else if (many) DotoriType.keyMany else DotoriType.key)
                 }
             },
         ),
@@ -115,7 +117,7 @@ internal fun ValueRows(values: List<CardValue>, modifier: Modifier = Modifier) {
         val start = if (roomy) iconSpace else 0
         val lines = texts.map { it.measure(Constraints(maxWidth = (constraints.maxWidth - start).coerceAtLeast(0))) }
         val marks = if (roomy) icons.map { it.measure(Constraints()) } else emptyList()
-        val heights = lines.map { maxOf(it.height, DotoriTokens.VALUE_ROW_HEIGHT_DP.dp.roundToPx()) }
+        val heights = lines.map { maxOf(it.height, row.dp.roundToPx()) }
         val gap = DotoriTokens.VALUE_ROW_GAP_DP.dp.roundToPx()
         layout(start + (lines.maxOfOrNull { it.width } ?: 0), heights.sum() + gap * (lines.size - 1).coerceAtLeast(0)) {
             var y = 0

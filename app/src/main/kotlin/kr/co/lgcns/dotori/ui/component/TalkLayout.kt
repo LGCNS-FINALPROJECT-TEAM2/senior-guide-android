@@ -51,11 +51,4 @@ internal object TalkLayout {
             Stage(low + overlap - wordsGap - words, 0, low)
         }
     }
-
-    /**
-     * 잎의 배율. 잎은 글에 닿지 않게 [wordsTop](잎이 놓이는 기준에서 글까지)보다 [gap] 위에서 끝난다. [reach]는 배율이 1일 때 내려오는 높이다.
-     * [most]보다 크면 왼쪽의 로고에 닿으므로 거기서 멈추고, [least]보다 작아지면 0(두지 않음)이다.
-     */
-    fun leaf(wordsTop: Int, gap: Int, reach: Int, least: Float, most: Float): Float =
-        ((wordsTop - gap).toFloat() / reach).coerceAtMost(most).let { if (it < least) 0f else it }
 }

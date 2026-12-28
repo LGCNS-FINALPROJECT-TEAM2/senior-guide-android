@@ -42,19 +42,19 @@ class TalkLayoutTest {
     }
 
     private fun spaces(tori: Float = T.HOME_TORI_DP, gap: Float = T.HOME_WORDS_GAP_DP) = TalkLayout.Spaces(
-        tori = tori.toInt(), toriLeast = T.TALK_TORI_LEAST_DP.toInt(), toriSeat = T.TALK_SEAT_RATIO, overlap = T.TALK_TORI_OVERLAP_DP.toInt(),
-        wordsGap = gap.toInt(), bottom = T.TALK_BOTTOM_DP.toInt(), tightBottom = T.TALK_BOTTOM_TIGHT_DP.toInt(),
+        tori = tori.toInt(), toriLeast = T.TALK_TORI_LEAST_DP.toInt(), toriSeat = T.TALK_SEAT_RATIO, overlap = -T.HOME_TORI_GAP_DP.toInt(),
+        wordsGap = gap.toInt(), bottom = T.HOME_BOTTOM_DP.toInt(), tightBottom = T.TALK_BOTTOM_TIGHT_DP.toInt(),
     )
 
     private fun stage(words: Int, height: Int = 698, top: Int = 56, group: Int = 68, spaces: TalkLayout.Spaces = spaces()) =
         TalkLayout.stage(height, top, words.coerceAtMost(TalkLayout.wordsRoom(height, top, group, spaces)), group, spaces)
 
-    /** 견본의 109.1: 버튼 그룹은 646, 인사는 246에서 시작한다(상태 표시줄 36을 뺀 값과 비교). */
+    /** 확정 시안의 109.1(360 x 780): 말하기 원은 528, 인사는 126에서 시작한다(상태 표시줄 36을 뺀 값과 비교). */
     @Test fun homeMatchesTheDesign() {
-        val home = stage(words = 114)
-        assertEquals(646 - 36, home.groupTop)
-        assertEquals(246 - 36, home.wordsTop)
-        assertEquals(236, home.tori)
+        val home = stage(words = 32, group = 180)
+        assertEquals(528 - 36, home.groupTop)
+        assertEquals(126 - 36, home.wordsTop)
+        assertEquals(255, home.tori)
     }
 
     /** 듣기 시작해 글이 짧아져도 토리와 버튼은 제자리이고, 글의 아래 끝도 그대로다. */
@@ -68,7 +68,7 @@ class TalkLayoutTest {
 
     @Test fun toriShrinksThenLeavesAsTheWordsGrow() {
         val sizes = (100..620 step 4).map { stage(words = it, group = 130).tori }
-        assertEquals("자리가 있으면 그대로", 236, sizes.first())
+        assertEquals("자리가 있으면 그대로", 255, sizes.first())
         assertEquals("줄기만 한다", sizes.sortedDescending(), sizes)
         assertTrue("60보다 작은 토리는 없다", sizes.all { it == 0 || it >= 60 })
         assertEquals(0, sizes.last())
@@ -91,14 +91,5 @@ class TalkLayoutTest {
         assertEquals(0, placed.tori)
         assertEquals(150 - 8 - 68, placed.groupTop)
         assertEquals(0, TalkLayout.wordsRoom(100, 56, 68, spaces()))
-    }
-
-    private fun leaf(wordsTop: Int) = TalkLayout.leaf(wordsTop, gap = 14, reach = 254, least = T.LEAF_LEAST, most = T.LEAF_MOST)
-
-    @Test fun theLeafEndsAboveTheWords() {
-        assertEquals("109.1", 232 / 254f, leaf(246), .001f)
-        assertEquals("알림이 있는 홈", 138 / 254f, leaf(152), .001f)
-        assertEquals("글이 멀어도 로고에 닿지 않게 멈춘다", T.LEAF_MOST, leaf(400), 0f)
-        assertEquals("글이 상단 바에 붙으면 두지 않는다", 0f, leaf(100), 0f)
     }
 }

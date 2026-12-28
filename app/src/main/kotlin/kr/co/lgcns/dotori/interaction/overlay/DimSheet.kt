@@ -34,7 +34,7 @@ internal data class HighlightScene(
  * 강조 창과 카드 뒤의 딤([CardDim])이 같은 모양을 쓴다. 길은 한 번만 셈해 둔다. 좌표는 창 안의 px다.
  */
 internal class DimSheet(context: Context, width: Float, height: Float, private val brights: List<Bright> = emptyList(), look: List<Box> = emptyList()) {
-    private val color = (if (context.isNight()) DotoriTokens.DIM_DARK_ARGB else DotoriTokens.DIM_ARGB).toInt()
+    private val color = DotoriTokens.DIM_ARGB.toInt()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 

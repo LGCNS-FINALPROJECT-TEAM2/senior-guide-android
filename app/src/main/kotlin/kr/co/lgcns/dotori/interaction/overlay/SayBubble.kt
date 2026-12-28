@@ -21,13 +21,14 @@ import android.text.style.LineHeightSpan
 import android.util.TypedValue
 import androidx.annotation.FontRes
 import androidx.core.graphics.withTranslation
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.menu.ScrollDirection
 import kr.co.lgcns.dotori.ui.component.keepTogether
+import kr.co.lgcns.dotori.ui.component.shadowLayerRadius
 import kr.co.lgcns.dotori.ui.component.withBackArrow
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
-import kotlin.math.ceil
-import kotlin.math.roundToInt
 
 internal fun Context.isNight(): Boolean =
     resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -41,7 +42,7 @@ internal fun splitSay(message: String): Pair<String, String?> {
 private val SentenceEnd = Regex("\\.\\s+|(?<=[?!])\\s+|\\s*\\n\\s*")
 
 /**
- * 토리가 하는 말의 모양: 짙은 면에 흰 글. 첫 문장은 굵게, 나머지는 그 아래에 보통으로 둔다. 상태([status])는 보통 한 줄이다.
+ * 토리가 하는 말의 모양: 흰 면에 먹색 글. 진한 면은 누를 것에만 쓴다. 어두운 화면에서도 같다. 첫 문장은 굵게, 나머지는 그 아래에 보통으로 둔다. 상태([status])는 보통 한 줄이다.
  * 다른 앱 위의 창은 View로 그려서, 글을 재고 그리는 일을 여기 모았다. [maxWidth]는 면의 최대 너비(px)다.
  *
  * @param direction 화면을 밀라는 말이면(305) 누를 곳이 있는 방향. 글 앞에 손가락을 움직일 방향의 화살표가 붙는다. 누를 곳이 아래면 위로 민다.
@@ -67,7 +68,8 @@ internal class SayBubble(
     private val arrowSpace = if (direction == null) 0f else (DotoriTokens.BUBBLE_ARROW_DP + DotoriTokens.BUBBLE_ARROW_GAP_DP) * dp
     private val lines: List<StaticLayout>
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = (if (context.isNight()) DotoriTokens.SAY_DARK_ARGB else DotoriTokens.SAY_ARGB).toInt()
+        color = DotoriTokens.BUBBLE_ARGB.toInt()
+        setShadowLayer(shadowLayerRadius(DotoriTokens.BUBBLE_SHADOW_RADIUS_DP * dp), 0f, DotoriTokens.BUBBLE_SHADOW_Y_DP * dp, DotoriTokens.BUBBLE_SHADOW_ARGB.toInt())
     }
     private val face = Path()
 
@@ -81,7 +83,7 @@ internal class SayBubble(
         } else {
             val (first, rest) = splitSay(message)
             listOfNotNull(
-                layout(first, R.font.kakao_big_sans_bold, DotoriTokens.BODY_SP, DotoriTokens.ROW_LINE_EM, DotoriTokens.STRONG_TRACKING_EM, room),
+                layout(first, R.font.kakao_big_sans_bold, DotoriTokens.BODY_SP, DotoriTokens.ROW_LINE_EM, DotoriTokens.KEY_MANY_TRACKING_EM, room),
                 rest?.let { layout(it, R.font.kakao_big_sans_regular, DotoriTokens.SMALL_SP, DotoriTokens.BUBBLE_DETAIL_LINE_EM, 0f, room) },
             )
         }
@@ -92,7 +94,7 @@ internal class SayBubble(
 
     private fun layout(text: String, @FontRes font: Int, size: Float, line: Float, tracking: Float, room: Int): StaticLayout {
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
-            color = DotoriTokens.ON_SAY_ARGB.toInt()
+            color = DotoriTokens.ON_BUBBLE_ARGB.toInt()
             textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, context.resources.displayMetrics)
             typeface = context.resources.getFont(font)
             letterSpacing = tracking
@@ -121,23 +123,35 @@ internal class SayBubble(
         setTint(paint.color)
     }
 
-    /** [box]에 그린다. 꼬리([tail])가 있으면 토리 옆이라 네 모서리가 같고, 없으면 누를 곳 곁이라 오른쪽 아래 모서리만 작다. */
-    fun draw(canvas: Canvas, box: Box, tail: Box? = null) {
-        val round = DotoriTokens.BUBBLE_CORNER_DP * dp
-        val near = if (tail == null) DotoriTokens.BUBBLE_NEAR_CORNER_DP * dp else round
+    /**
+     * [box]에 그린다. [tail]은 토리 옆에 둘 때 토리를 향하는 옆면의 꼬리다. 누를 곳 곁이면 [point]에 꼬리 끝의 가로 자리를 주고,
+     * [pointUp]이면 위쪽(누를 곳이 말풍선 위), 아니면 아래쪽에서 나온다.
+     */
+    fun draw(canvas: Canvas, box: Box, tail: Box? = null, point: Float? = null, pointUp: Boolean = false) {
+        val round = minOf(DotoriTokens.BUBBLE_CORNER_DP * dp, box.height / 2)
         face.rewind()
-        face.addRoundRect(box.toRectF(), floatArrayOf(round, round, round, round, near, near, round, round), Path.Direction.CW)
-        canvas.drawPath(face, fill)
+        face.addRoundRect(box.toRectF(), round, round, Path.Direction.CW)
+        val arm = Path()
         if (tail != null) {
             val toRight = tail.left >= box.right
             val root = if (toRight) tail.left - 1f else tail.right + 1f // 면과 1px 겹쳐 이음매가 보이지 않게
-            face.rewind()
-            face.moveTo(root, tail.top)
-            face.lineTo(if (toRight) tail.right else tail.left, (tail.top + tail.bottom) / 2)
-            face.lineTo(root, tail.bottom)
-            face.close()
-            canvas.drawPath(face, fill)
+            arm.moveTo(root, tail.top)
+            arm.lineTo(if (toRight) tail.right else tail.left, (tail.top + tail.bottom) / 2)
+            arm.lineTo(root, tail.bottom)
+        } else if (point != null) {
+            val half = DotoriTokens.BUBBLE_POINT_WIDTH_DP * dp / 2
+            val x = point.coerceIn(box.left + round + half, maxOf(box.left + round + half, box.right - round - half))
+            val high = DotoriTokens.BUBBLE_POINT_HEIGHT_DP * dp
+            val root = if (pointUp) box.top + 1f else box.bottom - 1f
+            arm.moveTo(x - half, root)
+            arm.lineTo(x, if (pointUp) box.top - high else box.bottom + high)
+            arm.lineTo(x + half, root)
         }
+        if (!arm.isEmpty) {
+            arm.close()
+            face.op(arm, Path.Op.UNION)
+        }
+        canvas.drawPath(face, fill)
         if (direction != null) drawArrow(canvas, box, up = direction == ScrollDirection.DOWN)
         canvas.withTranslation(box.left + padX + arrowSpace, box.top + padY) {
             lines.forEach {
@@ -153,7 +167,7 @@ internal class SayBubble(
         val half = DotoriTokens.BUBBLE_ARROW_DP * dp * ARROW_HALF * if (up) -1 else 1
         val wing = DotoriTokens.BUBBLE_ARROW_DP * dp * ARROW_WING
         val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = DotoriTokens.ON_SAY_ARGB.toInt()
+            color = DotoriTokens.ON_BUBBLE_ARGB.toInt()
             style = Paint.Style.STROKE
             strokeWidth = DotoriTokens.BUBBLE_ARROW_LINE_DP * dp
             strokeCap = Paint.Cap.ROUND

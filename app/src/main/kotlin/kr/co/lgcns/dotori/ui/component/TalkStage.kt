@@ -42,7 +42,9 @@ import kr.co.lgcns.dotori.ui.tori.ToriPose
  *
  * @param tori 토리의 가장 큰 너비(dp).
  * @param wordsGap 글과 토리의 꼭지 사이(dp).
- * @param wordsModifier 글의 자리를 알아야 할 때 쓴다(홈의 잎은 글 위에서 끝난다).
+ * @param wordsModifier 글이 있는 상자에 더할 것.
+ * @param overlap 버튼 그룹이 토리의 밑을 가리는 만큼(dp). 홈은 떨어져 있어 음수다.
+ * @param bottom 버튼 그룹 아래의 여백(dp).
  * @param onTori 토리를 눌렀을 때. 「말하기」와 같은 일만 준다. 그 버튼이 따로 있으므로 TalkBack은 토리를 읽지 않는다.
  */
 @Composable
@@ -55,6 +57,8 @@ internal fun TalkStage(
     buttons: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     wordsModifier: Modifier = Modifier,
+    overlap: Float = DotoriTokens.TALK_TORI_OVERLAP_DP,
+    bottom: Float = DotoriTokens.TALK_BOTTOM_DP,
     onTori: (() -> Unit)? = null,
 ) {
     val screen = LocalWindowInfo.current.containerSize.height
@@ -73,8 +77,8 @@ internal fun TalkStage(
         val group = groups.first().measure(free)
         val spaces = TalkLayout.Spaces(
             tori = tori.dp.roundToPx(), toriLeast = DotoriTokens.TALK_TORI_LEAST_DP.dp.roundToPx(), toriSeat = DotoriTokens.TALK_SEAT_RATIO,
-            overlap = DotoriTokens.TALK_TORI_OVERLAP_DP.dp.roundToPx(), wordsGap = wordsGap.dp.roundToPx(),
-            bottom = DotoriTokens.TALK_BOTTOM_DP.dp.roundToPx(), tightBottom = DotoriTokens.TALK_BOTTOM_TIGHT_DP.dp.roundToPx(),
+            overlap = overlap.dp.roundToPx(), wordsGap = wordsGap.dp.roundToPx(),
+            bottom = bottom.dp.roundToPx(), tightBottom = DotoriTokens.TALK_BOTTOM_TIGHT_DP.dp.roundToPx(),
         )
         val height = if (constraints.hasBoundedHeight) constraints.maxHeight else screen
         val text = texts.first().measure(free.copy(maxHeight = TalkLayout.wordsRoom(height, bar.height, group.height, spaces)))

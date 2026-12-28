@@ -14,6 +14,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.em
 import kr.co.lgcns.dotori.R
@@ -25,14 +26,14 @@ import kr.co.lgcns.dotori.ui.theme.LocalDotoriColors
  * 폰 아래의 어느 버튼인지 알려 주는 그림이라 TalkBack은 읽지 않는다.
  */
 @Composable
-internal fun BodyText(text: String, modifier: Modifier = Modifier) {
+internal fun BodyText(text: String, modifier: Modifier = Modifier, style: TextStyle = DotoriType.body) {
     val color = LocalDotoriColors.current.sub
     val shown = withBackArrow(text.keepTogether())
     Text(
         text = shown,
         modifier = if (shown.text.length == text.length) modifier else modifier.clearAndSetSemantics { contentDescription = text },
         color = color,
-        style = DotoriType.body,
+        style = style,
         textAlign = TextAlign.Center,
         inlineContent = mapOf(
             ARROW to InlineTextContent(Placeholder(ARROW_EM.em, ARROW_EM.em, PlaceholderVerticalAlign.Center)) {

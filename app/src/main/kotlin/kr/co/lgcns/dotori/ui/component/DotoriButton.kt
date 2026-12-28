@@ -1,18 +1,24 @@
 package kr.co.lgcns.dotori.ui.component
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -27,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
@@ -36,6 +43,7 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -49,9 +57,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
+import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.interaction.haptic.DotoriHaptic
 import kr.co.lgcns.dotori.interaction.haptic.DotoriHaptics
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
+import kr.co.lgcns.dotori.ui.theme.DotoriColors
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 import kr.co.lgcns.dotori.ui.theme.DotoriType
 import kr.co.lgcns.dotori.ui.theme.LocalDotoriColors
@@ -71,7 +81,29 @@ enum class ButtonState {
     Listening,
 }
 
-/** 누를 수 있는 면. 누르면 면이 한 단계 바뀌고 누른 자리에서 리플이 퍼진다. 크기와 자리는 그대로다. */
+/** 버튼 면의 생김새: 그림자, 누르는 동안의 그림자, 둘레의 선(없으면 null). 어두운 화면에는 그림자를 두지 않는다. */
+internal class SurfaceLook(val shades: List<Shade>, val pressed: List<Shade>, val line: ((DotoriColors) -> Color)? = null)
+
+internal val PrimaryLook = SurfaceLook(
+    shades = listOf(
+        Shade(DotoriTokens.ACTION_SHADOW_Y_DP, DotoriTokens.ACTION_SHADOW_RADIUS_DP, DotoriTokens.ACTION_SHADOW_ARGB),
+        Shade(DotoriTokens.ACTION_SHADOW_NEAR_Y_DP, DotoriTokens.ACTION_SHADOW_NEAR_RADIUS_DP, DotoriTokens.ACTION_SHADOW_NEAR_ARGB),
+    ),
+    pressed = listOf(Shade(DotoriTokens.ACTION_SHADOW_PRESSED_Y_DP, DotoriTokens.ACTION_SHADOW_PRESSED_RADIUS_DP, DotoriTokens.ACTION_SHADOW_PRESSED_ARGB)),
+)
+
+private val SecondaryShades = listOf(Shade(DotoriTokens.ACTION_2_SHADOW_Y_DP, DotoriTokens.ACTION_2_SHADOW_RADIUS_DP, DotoriTokens.ACTION_2_SHADOW_ARGB))
+internal val SecondaryLook = SurfaceLook(SecondaryShades, SecondaryShades) { it.action2Line }
+
+/** 보이는 높이 52인 버튼의 누르는 자리를 56으로 넓히는 만큼(위아래 각각). */
+internal val ButtonSpill = ((DotoriTokens.MIN_TOUCH_TARGET_DP - DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP) / 2).dp
+
+/**
+ * 누를 수 있는 면. 누르면 면이 한 단계 바뀌고 누른 자리에서 리플이 퍼진다.
+ * [look]을 준 버튼은 누르는 동안 2 내려가고 조금 작아지며 그림자가 줄어든다. 차지하는 자리는 그대로다.
+ *
+ * @param spill 보이는 면보다 누르는 자리가 넓은 만큼. 누르는 자리는 [modifier]의 크기이고 면은 그 안쪽에 그린다.
+ */
 @Composable
 internal fun PressSurface(
     onClick: () -> Unit,
@@ -81,20 +113,43 @@ internal fun PressSurface(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp),
+    look: SurfaceLook? = null,
+    spill: PaddingValues = PaddingValues(),
     content: @Composable () -> Unit,
 ) {
+    val colors = LocalDotoriColors.current
     val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val fill by animateColorAsState(if (pressed && enabled) pressedColor else color, tween(DotoriTokens.LISTEN_MS), label = "fill")
+    val touched by source.collectIsPressedAsState()
+    val pressed = touched && enabled
+    val fill by animateColorAsState(if (pressed) pressedColor else color, tween(DotoriTokens.LISTEN_MS), label = "fill")
+    val down by animateFloatAsState(if (pressed && look != null) 1f else 0f, tween(DotoriTokens.PRESS_MS), label = "press")
+    val shades = if (look == null || colors.dark) emptyList() else if (pressed) look.pressed else look.shades
+    val line = look?.line?.invoke(colors)
     CompositionLocalProvider(LocalContentColor provides contentColor) {
         Box(
             modifier = modifier
-                .clip(shape)
-                .drawBehind { drawRect(fill) }
-                .clickable(source, ripple(), enabled = enabled, role = Role.Button, onClick = onClick),
+                .graphicsLayer {
+                    translationY = down * DotoriTokens.PRESS_DOWN_DP.dp.toPx()
+                    val size = 1f - down * (1f - DotoriTokens.PRESS_SCALE)
+                    scaleX = size
+                    scaleY = size
+                }
+                .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
             propagateMinConstraints = true,
-        ) { content() }
+        ) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(spill)
+                    .outerShadow(shape, shades)
+                    .then(if (line == null) Modifier else Modifier.border(1.dp, line, shape))
+                    .clip(shape)
+                    .drawBehind { drawRect(fill) }
+                    .indication(source, ripple()),
+            )
+            content()
+        }
     }
 }
 
@@ -180,7 +235,7 @@ fun DotoriPrimaryButton(
             else -> colors.sub
         },
         modifier = modifier
-            .heightIn(min = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp)
+            .heightIn(min = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp + ButtonSpill * 2)
             // 듣거나 기다리는 동안에는 누를 것이 아니라 상태다. 「버튼, 사용할 수 없음」 없이 하는 일의 이름만 한 번 읽는다.
             .then(
                 if (state == ButtonState.Ready) {
@@ -193,6 +248,9 @@ fun DotoriPrimaryButton(
                 },
             ),
         enabled = ready,
+        shape = CircleShape,
+        look = PrimaryLook.takeIf { ready },
+        spill = PaddingValues(vertical = ButtonSpill),
     ) {
         val eyesGap = if (roomy) DotoriTokens.TALK_CELL_GAP_DP else DotoriTokens.WAITING_EYES_GAP_DP
         when (state) {
@@ -232,11 +290,14 @@ fun DotoriSecondaryButton(
     val colors = LocalDotoriColors.current
     PressSurface(
         onClick = onClick,
-        color = if (plain) colors.soft.copy(alpha = 0f) else if (enabled) colors.soft else Color.Transparent,
-        pressedColor = colors.softPressed,
+        color = if (plain) colors.soft.copy(alpha = 0f) else if (enabled) colors.action2 else Color.Transparent,
+        pressedColor = if (plain) colors.softPressed else colors.action2Pressed,
         contentColor = if (!enabled) colors.sub else if (danger) colors.error else colors.ink,
-        modifier = modifier.heightIn(min = DotoriTokens.SECONDARY_BUTTON_HEIGHT_DP.dp),
+        modifier = modifier.heightIn(min = DotoriTokens.SECONDARY_BUTTON_HEIGHT_DP.dp + ButtonSpill * 2),
         enabled = enabled,
+        shape = CircleShape,
+        look = SecondaryLook.takeIf { enabled && !plain },
+        spill = PaddingValues(vertical = ButtonSpill),
     ) {
         ButtonContent(
             label, strong = false, DotoriTokens.BUTTON_PADDING_DP, DotoriTokens.SECONDARY_LEAST_PADDING_DP,
@@ -289,7 +350,7 @@ fun DotoriButtonGroup(
         val rightWidth = if (pair == ButtonPair.STACKED) width else width - gap - leftWidth
         val a = sub?.measure(Constraints.fixedWidth(leftWidth))
         val b = main?.measure(Constraints.fixedWidth(rightWidth))
-        val stackedGap = (if (danger) DotoriTokens.STACKED_DANGER_GAP_DP else DotoriTokens.STACKED_BUTTON_GAP_DP).dp.roundToPx()
+        val stackedGap = (if (danger) DotoriTokens.STACKED_DANGER_GAP_DP else DotoriTokens.STACKED_BUTTON_GAP_DP).dp.roundToPx() - (ButtonSpill * 2).roundToPx()
         val below = if (pair == ButtonPair.STACKED && a != null && b != null) b.height + stackedGap else 0
         layout(width, maxOf(below + (a?.height ?: 0), b?.height ?: 0)) {
             b?.placeRelative(width - rightWidth, 0)
@@ -316,6 +377,7 @@ internal fun GroupSlot(order: Float, button: (@Composable () -> Unit)?) {
  * @param waitingLabel 기다리는 동안 보일 하는 일의 이름(「연결하고 있어요」). 주면 오른쪽이 기다리는 버튼이 되고,
  *   왼쪽(나가는 버튼)은 그대로 눌린다. 끝나면 null로 되돌린다. 그러면 오른쪽을 다시 누를 수 있다.
  * @param danger 주요 쪽이 되돌릴 수 없는 일이면 true. [emphasizePrimary]가 false일 때만 글이 빨간색이 된다.
+ * @param check 주요 버튼이 묻는 말의 답이면 true(「네, 맞아요」 「확인했어요」). 앞에 체크가 붙는다. 「코레일+ 열기」처럼 하는 일이면 두지 않는다.
  */
 @Composable
 fun ChoiceButtons(
@@ -329,6 +391,7 @@ fun ChoiceButtons(
     emphasizePrimary: Boolean = true,
     waitingLabel: String? = null,
     danger: Boolean = false,
+    check: Boolean = false,
 ) {
     val gate = remember(resetKey, waitingLabel == null) { SingleFire() }
     val choose = { choice: Choice -> if (gate.tryFire()) onChoice(choice) }
@@ -342,7 +405,10 @@ fun ChoiceButtons(
             primary = {
                 when {
                     waitingLabel != null -> DotoriPrimaryButton(waitingLabel, {}, state = ButtonState.Waiting)
-                    emphasizePrimary -> DotoriPrimaryButton(primaryLabel, { choose(Choice.Primary) }, enabled = primaryEnabled)
+                    emphasizePrimary -> DotoriPrimaryButton(
+                        primaryLabel, { choose(Choice.Primary) }, enabled = primaryEnabled,
+                        icon = if (check && primaryEnabled) painterResource(R.drawable.ic_check) else null,
+                    )
                     else -> DotoriSecondaryButton(primaryLabel, { choose(Choice.Primary) }, enabled = primaryEnabled, danger = danger)
                 }
             },
@@ -363,7 +429,7 @@ fun WaitingButtons(leaveLabel: String, waitingLabel: String, onLeave: () -> Unit
 private fun DisabledReason(text: String) = BodyText(text, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
 
 /**
- * 버튼이 하나뿐인 카드의 버튼(501 · 404 「닫기」 등). 카드 폭을 채운다.
+ * 버튼이 하나뿐인 카드의 버튼. 할 일이면 카드 폭을 채우고, 나가는 것뿐이면 가운데의 흰 버튼이다.
  * 빠르게 여러 번 눌러도 [onClick]은 한 번만 부른다.
  *
  * @param primary 이 카드에서 할 일이면 true(기본), 그만두는 길뿐이면 false다(306 「끝내기」, 402.4 「끝내기」).
@@ -378,8 +444,13 @@ fun SingleButton(
 ) {
     val gate = remember(resetKey) { SingleFire() }
     val once = { if (gate.tryFire()) onClick() }
-    val wide = modifier.fillMaxWidth()
-    if (primary) DotoriPrimaryButton(label, once, wide) else DotoriSecondaryButton(label, once, wide)
+    if (primary) {
+        DotoriPrimaryButton(label, once, modifier.fillMaxWidth())
+    } else {
+        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            DotoriSecondaryButton(label, once, Modifier.widthIn(min = DotoriTokens.LEAVE_WIDTH_DP.dp))
+        }
+    }
 }
 
 @Preview(name = "버튼 그룹 100%", widthDp = 344)
