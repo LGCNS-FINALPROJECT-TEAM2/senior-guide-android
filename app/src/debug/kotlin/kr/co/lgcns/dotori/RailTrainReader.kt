@@ -16,14 +16,19 @@ import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.perception.resolver.RailChoiceCollector
 
+internal fun interface TrainReader {
+    // null invalidates the entire frame, empty means no confirmed OCR rows.
+    fun find(window: Int, rows: List<PixelBox>, isCurrent: () -> Boolean, result: (List<PixelBox>?) -> Unit)
+}
+
 /** The PoC's fare-and-time check, limited to current train rows and performed on device. */
-internal class RailTrainReader(private val service: DotoriAccessibilityService) {
+internal class RailTrainReader(private val service: DotoriAccessibilityService) : TrainReader {
     private val handler = Handler(Looper.getMainLooper())
     private var queued: Runnable? = null
     private var busy = false
 
-    fun find(window: Int, rows: List<PixelBox>, isCurrent: () -> Boolean, result: (List<PixelBox>) -> Unit) {
-        if (Build.VERSION.SDK_INT < 34) return
+    override fun find(window: Int, rows: List<PixelBox>, isCurrent: () -> Boolean, result: (List<PixelBox>?) -> Unit) {
+        if (Build.VERSION.SDK_INT < 34) return result(emptyList())
         queued?.let(handler::removeCallbacks)
         val task = object : Runnable {
             override fun run() {
@@ -40,18 +45,22 @@ internal class RailTrainReader(private val service: DotoriAccessibilityService) 
     }
 
     @TargetApi(34)
-    private fun capture(window: Int, rows: List<PixelBox>, isCurrent: () -> Boolean, result: (List<PixelBox>) -> Unit) {
-        if (!service.railTrainWindowIsCurrent(window, checkProtection = true)) return
+    private fun capture(window: Int, rows: List<PixelBox>, isCurrent: () -> Boolean, result: (List<PixelBox>?) -> Unit) {
+        fun failed() {
+            busy = false
+            if (isCurrent()) result(if (service.railTrainWindowIsCurrent(window, checkProtection = true)) emptyList() else null)
+        }
+        if (!service.railTrainWindowIsCurrent(window, checkProtection = true)) return failed()
         val active = service.windows.singleOrNull {
             it.id == window && it.isActive && it.type == AccessibilityWindowInfo.TYPE_APPLICATION
-        } ?: return
-        if (active.root?.packageName?.toString() != PrivacyGuard.RAIL) return
+        } ?: return failed()
+        if (active.root?.packageName?.toString() != PrivacyGuard.RAIL) return failed()
         val bounds = Rect().also(active::getBoundsInScreen)
-        if (rows.any { !bounds.contains(it.left, it.top, it.right, it.bottom) }) return
+        if (rows.any { !bounds.contains(it.left, it.top, it.right, it.bottom) }) return failed()
         busy = true
         try {
             service.takeScreenshotOfWindow(window, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
-                override fun onFailure(errorCode: Int) { busy = false }
+                override fun onFailure(errorCode: Int) = failed()
 
                 override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
                     val crop = Rect().apply {
@@ -69,16 +78,18 @@ internal class RailTrainReader(private val service: DotoriAccessibilityService) 
                             finally { if (part !== full) part.recycle() }
                         } finally { full.recycle() }
                     }
-                    if (bitmap == null) {
-                        busy = false
-                        return
+                    if (bitmap == null) return failed()
+                    val client = try {
+                        TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+                    } catch (_: RuntimeException) {
+                        bitmap.recycle()
+                        return failed()
                     }
-                    val client = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
                     try {
                         client.process(InputImage.fromBitmap(bitmap, 0))
                             .addOnCompleteListener(service.mainExecutor) { task ->
                                 try {
-                                    if (isCurrent() && task.isSuccessful && service.railTrainWindowIsCurrent(window)) {
+                                    if (isCurrent() && task.isSuccessful && service.railTrainWindowIsCurrent(window, checkProtection = true)) {
                                         val lines = task.result.textBlocks.flatMap { it.lines }
                                         result(rows.filter { row ->
                                             val local = Rect(row.left, row.top, row.right, row.bottom)
@@ -87,7 +98,7 @@ internal class RailTrainReader(private val service: DotoriAccessibilityService) 
                                             val words = inside.flatMap { it.elements }.map { it.text }
                                             availableTrain(inside.joinToString(" ") { it.text }, words)
                                         })
-                                    }
+                                    } else failed()
                                 } finally {
                                     bitmap.recycle()
                                     client.close()
@@ -97,12 +108,12 @@ internal class RailTrainReader(private val service: DotoriAccessibilityService) 
                     } catch (_: RuntimeException) {
                         bitmap.recycle()
                         client.close()
-                        busy = false
+                        failed()
                     }
                 }
             })
         } catch (_: SecurityException) {
-            busy = false
+            failed()
         }
     }
 }

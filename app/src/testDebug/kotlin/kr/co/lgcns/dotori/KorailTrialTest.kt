@@ -2,6 +2,9 @@ package kr.co.lgcns.dotori
 
 import kr.co.lgcns.dotori.data.route.*
 import kr.co.lgcns.dotori.guide.menu.ScrollDirection
+import kr.co.lgcns.dotori.guide.highlight.HighlightCommand
+import kr.co.lgcns.dotori.guide.highlight.HighlightDisplay
+import kr.co.lgcns.dotori.interaction.overlay.Box
 import kr.co.lgcns.dotori.perception.resolver.LocalLabel
 import kr.co.lgcns.dotori.perception.resolver.RailChoices
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
@@ -141,6 +144,54 @@ class KorailTrialTest {
             assertEquals(initial.say, restored.say)
             assertNull(restored.target)
         }
+    }
+
+    @Test fun identicalRefreshesKeepOutlinesAndDoNotPostponeRecognition() {
+        val draws = mutableListOf<List<Box>>()
+        val callbacks = mutableListOf<(List<PixelBox>?) -> Unit>()
+        val overlay = object : HighlightDisplay {
+            override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
+                draws.add(command.choices)
+                return true
+            }
+            override fun hide() { draws.add(emptyList()) }
+        }
+        val reader = TrainReader { _, _, _, result -> callbacks.add(result) }
+        val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {}), reader) { KorailV6.map }
+        assertTrue(display.start(target))
+        val row = PixelBox(10, 200, 1000, 300)
+        val list = frame(trains).copy(choices = RailChoices(unreadTrains = listOf(row)))
+        repeat(4) { display.render(list.copy()) }
+        callbacks.single()(listOf(row))
+        assertEquals(listOf(row.area()), draws.last())
+        val count = draws.size
+        repeat(4) { display.render(list.copy()) }
+        assertEquals(2, callbacks.size)
+        callbacks.last()(listOf(row))
+        assertEquals(count, draws.size)
+        display.render(list)
+        callbacks.last()(emptyList())
+        assertTrue(draws.last().isEmpty())
+        display.render(list)
+        val stale = callbacks.last()
+        display.discardChoices()
+        display.render(list)
+        stale(listOf(row))
+        assertTrue(draws.last().isEmpty())
+        callbacks.last()(listOf(row))
+        assertEquals(listOf(row.area()), draws.last())
+        display.render(list)
+        callbacks.last()(null)
+        assertFalse(display.presenter.isShowing)
+        display.render(list)
+        callbacks.last()(listOf(row))
+        assertEquals(listOf(row.area()), draws.last())
+        display.render(list)
+        val oldWindow = callbacks.last()
+        display.render(list.copy(window = 2))
+        assertTrue(draws.last().isEmpty())
+        oldWindow(listOf(row))
+        assertTrue(draws.last().isEmpty())
     }
 
     @Test fun mapShowsOnlyTheCurrentTrainOrSeatChoices() {

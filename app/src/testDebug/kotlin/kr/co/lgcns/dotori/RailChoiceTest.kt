@@ -28,6 +28,32 @@ class RailChoiceTest {
         assertTrue(collector.finish(viewport, listOf(first)).trains.isEmpty())
     }
 
+    @Test fun waitingListIsNotBookableByLabelOrVisualFallback() {
+        for (label in listOf("대기신청", "대기 신청", "예약 대기")) {
+            val collector = RailChoiceCollector()
+            collector.trainRow(first, list)
+            collector.trainLabel(first, label)
+            val choices = collector.finish(viewport, emptyList())
+            assertTrue(choices.trains.isEmpty())
+            assertTrue(choices.unreadTrains.isEmpty())
+            assertFalse(availableTrain("12:03 14:15 23,000원 $label", listOf("12:03", "14:15")))
+        }
+    }
+
+    @Test fun fullyVisibleRowsMayTouchEitherEndButNotExtendBeyondIt() {
+        val collector = RailChoiceCollector()
+        val top = PixelBox(5, 100, 395, 185)
+        val bottom = PixelBox(5, 565, 395, 650)
+        for (box in listOf(top, bottom)) {
+            assertEquals(box, collector.trainRow(box, list))
+            collector.trainLabel(box, "예매 가능")
+        }
+        assertNull(collector.trainRow(PixelBox(5, 99, 395, 184), list))
+        assertNull(collector.trainRow(PixelBox(5, 566, 395, 651), list))
+        assertNull(collector.trainRow(list, list))
+        assertEquals(listOf(top, bottom), collector.finish(viewport, emptyList()).trains)
+    }
+
     @Test fun visualFallbackRequiresTwoTimesAndFareAndExcludesSoldOut() {
         val times = listOf("12:03", "14:15")
         assertTrue(availableTrain("12:03 14:15 일반실 23,000원", times))

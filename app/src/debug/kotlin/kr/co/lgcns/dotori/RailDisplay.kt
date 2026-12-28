@@ -23,7 +23,7 @@ internal fun PixelBox.area() = Box(left.toFloat(), top.toFloat(), right.toFloat(
 internal class RailDisplay(
     overlay: HighlightDisplay,
     private val speech: GuideSpeech,
-    private val trainReader: RailTrainReader? = null,
+    private val trainReader: TrainReader? = null,
     loadMap: () -> Connectome?,
 ) {
     constructor(
@@ -50,7 +50,16 @@ internal class RailDisplay(
     private var tapTarget: Pair<PixelBox, UiText>? = null
     private var highlightedTarget: PixelBox? = null
     private var arrivalWindow: Int? = null
-    private var choiceRevision = 0L
+    private data class TrainFrame(
+        val window: Int, val viewport: PixelBox, val covers: List<PixelBox>,
+        val labelsHash: Int, val signature: String?, val keys: List<Long>?,
+        val known: List<PixelBox>, val unread: List<PixelBox>,
+    )
+    private class TrainScan(val frame: TrainFrame) {
+        var pending = false
+        var found = emptyList<PixelBox>()
+    }
+    private var scan: TrainScan? = null
 
     fun showsArrivalIn(window: Int) = arrivalWindow == window && presenter.isShowing
 
@@ -78,7 +87,7 @@ internal class RailDisplay(
 
     fun continueFromHere() = trial?.continueFromHere()
 
-    fun discardChoices() { choiceRevision++ }
+    fun discardChoices() { scan = null }
 
     fun hide() {
         discardChoices()
@@ -89,12 +98,12 @@ internal class RailDisplay(
 
     fun render(screen: RailTargets?): GuideTurn? {
         val current = trial ?: return null
-        val revision = ++choiceRevision
         if (screen == null || screen.scrolling || screen.labels.isEmpty()) {
             hide()
             return null
         }
         val display = current.next(screen)
+        if (display == null || display.unreadTrains.isEmpty()) discardChoices()
         if (current.offTrack) {
             hide()
             menu()?.offTrack()
@@ -115,10 +124,28 @@ internal class RailDisplay(
                         menu()?.stepChanged(display.id, display.say)
                     }
                 }
-                showChoices(display.choices)
-                if (display.unreadTrains.isNotEmpty()) {
-                    trainReader?.find(screen.window, display.unreadTrains, { revision == choiceRevision }) { found ->
-                        if (revision == choiceRevision) showChoices(display.choices + found)
+                if (display.unreadTrains.isEmpty() || trainReader == null) {
+                    showChoices(display.choices)
+                } else {
+                    // Keep a matching frame visible during revalidation. Repeated events must
+                    // neither restart the capture delay nor revive a scan discarded on scroll.
+                    val frame = TrainFrame(screen.window, screen.viewport, screen.covers, screen.labels.hashCode(),
+                        screen.visibleList?.frameSig, screen.visibleList?.keys, display.choices, display.unreadTrains)
+                    val active = scan?.takeIf { it.frame == frame } ?: TrainScan(frame).also { scan = it }
+                    showChoices(display.choices + active.found)
+                    if (!active.pending) {
+                        active.pending = true
+                        trainReader.find(screen.window, display.unreadTrains, { scan === active }) { found ->
+                            if (scan === active) {
+                                active.pending = false
+                                if (found == null) {
+                                    hide()
+                                } else if (active.found != found) {
+                                    active.found = found
+                                    showChoices(display.choices + found)
+                                }
+                            }
+                        }
                     }
                 }
             }
