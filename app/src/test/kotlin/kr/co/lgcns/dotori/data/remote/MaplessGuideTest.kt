@@ -9,7 +9,9 @@ import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.parser.BaeminNode
 import kr.co.lgcns.dotori.perception.parser.collectBaeminScreen
+import kr.co.lgcns.dotori.perception.privacy.BaeminLabel
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
+import kr.co.lgcns.dotori.perception.privacy.maskBaeminLabel
 import kotlinx.serialization.json.*
 import okhttp3.Request
 import okio.Buffer
@@ -67,6 +69,8 @@ class MaplessGuideTest {
     private fun screen(
         vararg items: MaplessElement, pkg: String = FOOD, window: Int = 1, snapshot: String = "snap-1",
     ) = MaplessScreen(pkg, snapshot, window, items.toList())
+    private fun text(idx: Int, value: String, parent: Int, top: Int) = MaplessElement(
+        idx, MaplessElement.Role.TEXT, PixelBox(10, top, 500, top + 50), value, parentIdx = parent)
     private val menu = screen(title, button(1, "옵션", 200), button(2, "담기", 400))
 
     private fun open(pkg: String = FOOD) {
@@ -263,27 +267,41 @@ class MaplessGuideTest {
     /** 3.3.2.3이 붙인 번호와 snapshotId가 요청을 거쳐 그대로 돌아오는지 본다. 글자는 가상 값이다. */
     @Test fun baeminScreenNumbersSurviveTheRoundTrip() {
         val row = PixelBox(0, 300, 1080, 500)
-        val name = PixelBox(40, 320, 600, 380)
         val read = requireNotNull(collectBaeminScreen("baemin-7", PixelBox(0, 0, 1080, 2400), listOf(
             BaeminNode(null, PixelBox(0, 0, 1080, 2400)),
             BaeminNode(0, row, clickable = true),
-            BaeminNode(1, name, hasLabel = true),
+            BaeminNode(1, PixelBox(40, 320, 600, 380), hasLabel = true,
+                label = BaeminLabel(maskBaeminLabel("가상 메뉴"), null)),
+            BaeminNode(1, PixelBox(40, 400, 600, 460), hasLabel = true,
+                label = BaeminLabel(maskBaeminLabel("문의 010-0000-0000"), null)),
         )))
-        val current = MaplessScreen(FOOD, read.snapshotId, 1, read.candidates.map {
-            MaplessElement(it.idx, if (it.clickable) MaplessElement.Role.BUTTON else MaplessElement.Role.TEXT,
-                it.bounds, text = if (it.clickable) null else "가상 메뉴", clickable = it.clickable,
-                parentIdx = it.parentIdx)
-        })
+        // 서버는 고른 글자의 부모 버튼 번호와 그 글자를 함께 준다(C1 parentIdx). 글자 번호가 와도 같은 버튼이다.
+        for (idx in listOf(1, 2)) MaplessGuideTest().run {
+            learning()
+            assertTrue("버튼 이름이 자식 글자에만 있어도 보낸다", ask(read.toMapless(FOOD, 1)))
+            val body = sent.last().body
+            assertEquals(JsonPrimitive("baemin-7"), body["snapshotId"])
+            val items = body.getValue("screen").jsonObject.getValue("elements").jsonArray.map { it.jsonObject }
+            assertEquals(listOf(1, 2, 3), items.map { it.getValue("idx").jsonPrimitive.int })
+            assertFalse("글자가 없는 버튼은 비워 보낸다", "text" in items[0])
+            assertEquals(JsonPrimitive("가상 메뉴"), items[1]["text"])
+            assertEquals(JsonPrimitive(1), items[1]["parentIdx"])
+            assertEquals(JsonPrimitive("문의 [가림]"), items[2]["text"])
+            assertFalse("0000" in body.toString())
+            sent.last().guide(idx, "가상 메뉴")
+            val answer = answers.single()
+            val target = (answer.action as GuideAction.Highlight).target
+            assertEquals(Position.Highlight(row), read.guidePosition(target, answer.screen.snapshotId))
+        }
+    }
+
+    @Test fun labelFromAnotherRowIsRejected() {
+        val rows = screen(button(1, null, 200), text(2, "커피", 1, 210), button(3, null, 400), text(4, "빵", 3, 410))
         learning()
-        assertTrue("버튼 이름이 자식 글자에만 있어도 보낸다", ask(current))
-        val body = sent.last().body
-        assertEquals(JsonPrimitive("baemin-7"), body["snapshotId"])
-        assertEquals(JsonPrimitive(1), body.getValue("screen").jsonObject.getValue("elements").jsonArray
-            .last().jsonObject["parentIdx"])
-        sent.last().guide(2, "가상 메뉴")
-        val answer = answers.single()
-        val target = (answer.action as GuideAction.Highlight).target
-        assertEquals(Position.Highlight(row), read.guidePosition(target, answer.screen.snapshotId))
+        ask(rows)
+        sent.last().guide(1, "빵")
+        assertTrue(answers.isEmpty())
+        assertEquals(1, errors.size)
     }
 
     @Test fun sensitiveScreenStopsAndProtects() {

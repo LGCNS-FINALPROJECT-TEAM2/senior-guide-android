@@ -51,6 +51,8 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     fun readBaeminScreen(snapshotId: String) = baeminReader.readScreen(snapshotId)
 
+    val baeminWindow: Int? get() = baeminReader.window
+
     fun resolveBaeminTarget(target: C1Target, snapshotId: String) =
         baeminReader.guidePosition(target, snapshotId)
 

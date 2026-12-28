@@ -4,6 +4,7 @@ import kr.co.lgcns.dotori.guide.engine.GuideProgress
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.guide.response.GuideAction
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.parser.BaeminScreen
 import kr.co.lgcns.dotori.perception.privacy.protectedLabel
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -76,13 +77,29 @@ internal class MaplessScreen(
         }
     }
 
-    /** 서버가 고른 칸이 이 화면에서 누를 수 있는 그 칸인지 본다. */
+    /**
+     * 서버가 고른 칸이 이 화면에서 누를 수 있는 그 칸인지 본다.
+     * 버튼 안의 글자를 고르면 서버는 버튼 번호와 그 글자를 함께 준다(C1 parentIdx).
+     */
     fun accepts(target: C1Target): Boolean {
         val item = elements.singleOrNull { it.idx == target.idx } ?: return false
         if (button(item) == null) return false
-        return target.text.isNullOrBlank() || target.text == item.text || target.text == item.desc
+        if (target.text.isNullOrBlank()) return true
+        val row = if (item.canTap) elements.filter { it.parentIdx == item.idx } + item else listOf(item)
+        return row.any { target.text == it.text || target.text == it.desc }
     }
 }
+
+/** 3.3.2.3이 읽은 배민 화면. 번호, 좌표, 부모 번호를 바꾸지 않고 가린 글자만 붙인다. */
+internal fun BaeminScreen.toMapless(packageName: String, window: Int) = MaplessScreen(
+    packageName, snapshotId, window, candidates.map {
+        MaplessElement(
+            it.idx, if (it.clickable) MaplessElement.Role.BUTTON else MaplessElement.Role.TEXT, it.bounds,
+            text = labels[it.idx]?.text, desc = labels[it.idx]?.desc,
+            clickable = it.clickable, parentIdx = it.parentIdx, enabled = it.enabled,
+        )
+    },
+)
 
 /** [screen]을 보고 받은 답. [firstLearning]은 이 안내에서 「익히는 중」을 알릴 첫 답에만 true다. */
 internal class MaplessAnswer(val action: GuideAction, val screen: MaplessScreen, val firstLearning: Boolean) {
