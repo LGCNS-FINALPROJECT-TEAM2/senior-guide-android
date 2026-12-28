@@ -191,6 +191,10 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         toriButton.show()
     }
 
+    fun railTrainWindowIsCurrent(window: Int, checkProtection: Boolean = false): Boolean =
+        app.canReadScreen && !app.protecting && reader.localGuide && reader.currentWindow() == window &&
+            (!checkProtection || reader.protectionKind() == null)
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!app.canReadScreen) {
             shade.clear()
