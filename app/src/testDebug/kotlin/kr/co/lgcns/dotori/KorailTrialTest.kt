@@ -9,6 +9,7 @@ import kr.co.lgcns.dotori.perception.resolver.LocalLabel
 import kr.co.lgcns.dotori.perception.resolver.RailChoices
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -74,11 +75,56 @@ class KorailTrialTest {
         assertNotNull(KorailTrial.create(KorailV6.map, response.goal))
     }
 
-    @Test fun stationScrollUsesTheMapDirection() {
+    private fun rows(vararg names: String, up: Boolean = true, window: Int = 1): RailTargets {
+        val base = frame(station("도착역", *names))
+        val list = ScrollArea(PixelBox(0, 84, 240, 84 + 42 * names.size), up, true)
+        return base.copy(window = window, station = true, labels = base.labels.mapIndexed { i, label ->
+            if (i < 2) label else label.copy(list = list)
+        })
+    }
+
+    @Test fun stationScrollUsesTheMapDirectionAtTop() {
         val r = route()
         r.next(frame(home("부산", other)))
-        assertEquals(ScrollDirection.DOWN, r.next(frame(station("도착역", "수원")))?.direction)
+        assertEquals(ScrollDirection.DOWN, r.next(rows("수원", "평택", up = false))?.direction)
         assertNull(r.next(frame(station("도착역", "대전")))?.direction)
+    }
+
+    @Test fun stationPassedThenRecovered() {
+        val r = route()
+        r.next(frame(home("부산", other)))
+        val goal = rows("대전", "김천", "구미", "대구")
+        assertNotNull(r.next(goal)?.target)
+        r.highlightShown()
+        val passed = rows("김천", "구미", "대구", "동대구")
+        repeat(2) {
+            val result = requireNotNull(r.next(passed))
+            assertEquals(ScrollDirection.UP, result.direction)
+            assertEquals("위에 있어요. 화면을 내려 주세요", result.say)
+            assertNull(result.target)
+        }
+        assertNotNull(r.next(goal)?.target)
+    }
+
+    @Test fun stationAboveGoalAfterReverseScroll() {
+        val r = route()
+        r.next(frame(home("부산", other)))
+        r.next(rows("수원", "평택", "대전"))
+        assertEquals(ScrollDirection.DOWN, r.next(rows("서울", "수원", "평택"))?.direction)
+    }
+
+    @Test fun noGuessWithoutConsistentEvidence() {
+        val r = route()
+        r.next(frame(home("부산", other)))
+        val middle = rows("김천", "구미", "대구")
+        val unknown = requireNotNull(r.next(middle))
+        assertEquals(ScrollDirection.UNKNOWN, unknown.direction)
+        assertEquals("위아래로 천천히 밀어 주세요", unknown.say)
+        for (next in listOf(middle.copy(window = 2), rows("구미", "김천", "대구"),
+            rows("구미", "대구", "동대구"), frame(station("도착역", "수원")))) {
+            r.next(rows("대전", "김천", "구미"))
+            assertEquals(ScrollDirection.UNKNOWN, r.next(next)?.direction)
+        }
     }
 
     @Test fun onlyUnexpectedNavigationAfterAnActualHighlightCountsAsDeparture() {

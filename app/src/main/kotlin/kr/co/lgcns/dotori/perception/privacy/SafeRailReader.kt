@@ -255,7 +255,7 @@ internal class SafeRailReader(
                             it.visible && (it.list == null || it.list.bounds.contains(it.box))
                         }
                         if (visible != null && ("바꾸기" in label || "교환" in label)) swapBounds += visible.box
-                        if (localGuide) local += LocalLabel(label.trim(), visible?.box, visible?.id)
+                        if (localGuide) local += LocalLabel(label.trim(), visible?.box, visible?.id, visible?.list)
                     }
                     val control = RailControl.match(label) ?: continue
                     if (owner == null) continue

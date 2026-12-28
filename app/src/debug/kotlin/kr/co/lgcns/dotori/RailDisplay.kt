@@ -196,6 +196,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         val isArrival get() = id == "e03b-arrival"
     }
     private val engine = ContinuousGuide { map }.apply { start("book_ticket", slots) }
+    private val stationDirection = StationDirection()
     val onHome get() = engine.screen == "K1_MAIN"
     private var last: GuideTurn? = null
     private var lastWindow: Int? = null
@@ -236,6 +237,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         if (!engine.isGuiding || screen.scrolling || screen.labels.isEmpty()) return null
         val elements = screen.labels.map { UiText(if (it.button == null) "TEXT" else "BUTTON", it.text) }
         event = engine.onScreen(UUID.randomUUID().toString(), elements)
+        if (engine.screen != "K2_STATION") stationDirection.reset()
         val turn = event
         returnTo?.let { origin ->
             if (engine.screen != origin) return null
@@ -278,7 +280,9 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             else -> edge.selector?.let { screen.selection(it, slots) }
         }
         if (step.highlight && target == null) return null
-        val direction = if (edge.action == "SCROLL") when (edge.scrollDirection) {
+        if (edge.id == "e03c-pick-arrival") stationDirection.remember(screen, target)
+        val direction = if (edge.id == "e03d-scroll-station") stationDirection.resolve(screen)
+        else if (edge.action == "SCROLL") when (edge.scrollDirection) {
             "NEXT" -> ScrollDirection.DOWN
             "PREVIOUS", "PREV" -> ScrollDirection.UP
             else -> null
@@ -293,7 +297,12 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             else -> emptyList()
         }
         val unread = if (currentChoiceScreen && edge.id == "e09-pick-train") screen.choices.unreadTrains else emptyList()
-        return Display(edge.id, step.say, target, keep, direction, choices, unread)
+        val line = if (edge.id == "e03d-scroll-station") when (direction) {
+            ScrollDirection.UP -> "위에 있어요. 화면을 내려 주세요"
+            ScrollDirection.UNKNOWN -> "위아래로 천천히 밀어 주세요"
+            else -> step.say
+        } else step.say
+        return Display(edge.id, line, target, keep, direction, choices, unread)
     }
 
     private fun isCompactTrainList(elements: List<UiText>): Boolean {
