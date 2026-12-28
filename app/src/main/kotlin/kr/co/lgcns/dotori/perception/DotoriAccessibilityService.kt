@@ -29,6 +29,8 @@ import kr.co.lgcns.dotori.interaction.overlay.ToriButtonOverlay
 import kr.co.lgcns.dotori.interaction.overlay.ToriTapRouter
 import kr.co.lgcns.dotori.perception.parser.RailScreen
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
+import kr.co.lgcns.dotori.guide.response.C1Target
+import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
 import kr.co.lgcns.dotori.perception.privacy.SafeRailReader
 
 // SM-S948N reported another window change 1.37 s after the initial unlock burst.
@@ -42,6 +44,15 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     private val reader = SafeRailReader(this, toriWindowId = { toriButton.currentWindowId() }) {
         app.canReadScreen
     }
+
+    private val baeminReader = SafeBaeminReader(this, toriWindowId = { toriButton.currentWindowId() }) {
+        app.canReadScreen && !app.protecting
+    }
+
+    fun readBaeminScreen(snapshotId: String) = baeminReader.readScreen(snapshotId)
+
+    fun resolveBaeminTarget(target: C1Target, snapshotId: String) =
+        baeminReader.guidePosition(target, snapshotId)
 
     // 3.2.1.1 토리 버튼: 버튼은 눌린 사실(ToriTapped)만 보내고, 대기 중이면 공통 실행 기반으로 시작, 안내 중이면 306 열기.
     private val toriRouter by lazy {
@@ -197,6 +208,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!app.canReadScreen) {
+            baeminReader.invalidate()
             shade.clear()
             refresh.removeCallbacks(afterShade)
             overlays.clear()
@@ -207,6 +219,15 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         if (statusBar.ignore(this, event, app.trackedRailWindow)) return
         // An overlay redraw must not cancel a pending read of the underlying screen.
         if (event != null && isGuideOverlayEvent(event)) return
+        if (event != null && (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                event.packageName?.toString() == SafeBaeminReader.BAEMIN && when (event.eventType) {
+                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                    AccessibilityEvent.TYPE_VIEW_CLICKED,
+                    AccessibilityEvent.TYPE_VIEW_SCROLLED -> true
+                    else -> false
+                })
+        ) baeminReader.invalidate()
         if ((app.protecting || event?.packageName?.toString() == PrivacyGuard.RAIL ||
                 event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) &&
             app.railProtectionEvent()) return
@@ -288,9 +309,13 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     }
 
     // #44: a feedback interruption does not revoke access or end the guide.
-    override fun onInterrupt() { app.menu?.silence() }
+    override fun onInterrupt() {
+        baeminReader.invalidate()
+        app.menu?.silence()
+    }
 
     private fun disconnect() {
+        baeminReader.invalidate()
         if (listening) {
             unregisterReceiver(displayEvents)
             listening = false
