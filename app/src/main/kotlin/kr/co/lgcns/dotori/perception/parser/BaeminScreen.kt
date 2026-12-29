@@ -3,10 +3,11 @@ package kr.co.lgcns.dotori.perception.parser
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
+import kr.co.lgcns.dotori.perception.privacy.BaeminLabel
 import kr.co.lgcns.dotori.perception.resolver.BaeminCandidate
 import kr.co.lgcns.dotori.perception.resolver.BaeminTargets
 
-/** 부모가 자식보다 먼저 오는 접근성 수집 결과. 글자 자체는 이 경계를 넘지 않는다. */
+/** 부모가 자식보다 먼저 오는 접근성 수집 결과. [label]은 개인정보를 이미 가린 글자다. */
 internal data class BaeminNode(
     val parentIndex: Int?,
     val bounds: PixelBox,
@@ -22,6 +23,7 @@ internal data class BaeminNode(
     val requiredOptionLabel: Boolean = false,
     val minimumOrderLabel: Boolean = false,
     val addToCartLabel: Boolean = false,
+    val label: BaeminLabel? = null,
 )
 
 internal class BaeminScreen(
@@ -29,6 +31,8 @@ internal class BaeminScreen(
     private val viewport: PixelBox,
     val candidates: List<BaeminCandidate>,
     private val covers: List<PixelBox>,
+    /** 후보 번호별 가린 글자. 글자가 없는 후보는 들어 있지 않다. */
+    val labels: Map<Int, BaeminLabel> = emptyMap(),
 ) {
     private val targets = BaeminTargets(snapshotId, viewport, candidates, covers = covers)
 
@@ -38,6 +42,18 @@ internal class BaeminScreen(
     fun matches(other: BaeminScreen): Boolean =
         snapshotId == other.snapshotId && viewport == other.viewport &&
             candidates == other.candidates && covers == other.covers
+
+    /**
+     * [idx]가 속한 버튼의 글자가 그대로인지 본다. 목록이 바뀌어도 줄의 위치는 같을 수 있다.
+     * 다른 칸의 광고 글자가 바뀐 것은 보지 않는다.
+     */
+    fun sameLabel(idx: Int, other: BaeminScreen): Boolean = rowLabels(idx) == other.rowLabels(idx)
+
+    private fun rowLabels(idx: Int): Map<Int, BaeminLabel> {
+        val button = candidates.singleOrNull { it.idx == idx }?.let { it.parentIdx ?: it.idx } ?: return emptyMap()
+        val row = candidates.filter { it.idx == button || it.parentIdx == button }.map { it.idx }.toSet()
+        return labels.filterKeys { it in row }
+    }
 }
 
 private const val MAX_CANDIDATES = 300 // C1 screen.elements
@@ -95,7 +111,8 @@ internal fun collectBaeminScreen(
             candidates += BaeminCandidate(index, node.bounds, clickable = false, isPopup = true)
         }
     }
-    return BaeminScreen(snapshotId, viewport, candidates.toList(), covers)
+    val labels = candidates.mapNotNull { item -> nodes[item.idx].label?.let { item.idx to it } }.toMap()
+    return BaeminScreen(snapshotId, viewport, candidates.toList(), covers, labels)
 }
 
 private data class BaeminPopup(val container: Int, val dismiss: Int, val content: Int?) {

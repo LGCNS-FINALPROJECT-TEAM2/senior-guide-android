@@ -14,7 +14,7 @@ import kr.co.lgcns.dotori.perception.parser.BaeminNode
 import kr.co.lgcns.dotori.perception.parser.BaeminScreen
 import kr.co.lgcns.dotori.perception.parser.collectBaeminScreen
 
-/** 명시적으로 요청한 배민 화면에서 번호와 좌표 판정에 필요한 구조만 읽는다. */
+/** 명시적으로 요청한 배민 화면에서 번호, 좌표, 개인정보를 가린 글자만 읽는다. */
 internal class SafeBaeminReader(
     private val service: AccessibilityService,
     private val toriWindowId: () -> Int?,
@@ -23,6 +23,9 @@ internal class SafeBaeminReader(
     private data class Capture(val windowId: Int, val screen: BaeminScreen)
 
     private var sentScreen: Capture? = null
+
+    /** 마지막으로 읽은 화면의 창 번호. 화면이 바뀌었으면 null이다. */
+    val window: Int? get() = sentScreen?.windowId
 
     fun readScreen(snapshotId: String): BaeminScreen? {
         sentScreen = capture(snapshotId)
@@ -37,7 +40,8 @@ internal class SafeBaeminReader(
         val previous = sentScreen ?: return Position.Hold.STALE
         if (previous.screen.snapshotId != snapshotId) return Position.Hold.STALE
         val current = capture(snapshotId) ?: return Position.Hold.STALE
-        if (previous.windowId != current.windowId || !previous.screen.matches(current.screen)) {
+        if (previous.windowId != current.windowId || !previous.screen.matches(current.screen) ||
+            !previous.screen.sameLabel(target.idx, current.screen)) {
             invalidate()
             return Position.Hold.STALE
         }
@@ -98,6 +102,8 @@ internal class SafeBaeminReader(
                 requiredOptionLabel = labels.any { it.toString().trim() in listOf("필수", "필수 선택") },
                 minimumOrderLabel = labels.any { "최소주문금액" in it.filterNot(Char::isWhitespace) },
                 addToCartLabel = labels.any { it.toString().trim() == "담기" },
+                label = if (visible) BaeminLabel(maskBaeminLabel(node.text), maskBaeminLabel(node.contentDescription))
+                    .takeIf { it.text != null || it.desc != null } else null,
             )
             for (i in 0 until node.childCount) {
                 if (!visit(node.getChild(i) ?: return false, index, depth + 1)) return false

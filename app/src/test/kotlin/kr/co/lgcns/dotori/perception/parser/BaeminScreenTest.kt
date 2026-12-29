@@ -19,6 +19,7 @@ import kr.co.lgcns.dotori.guide.response.GuideAction
 import kr.co.lgcns.dotori.guide.response.GuideResponseInterpreter
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
+import kr.co.lgcns.dotori.perception.privacy.BaeminLabel
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -26,6 +27,7 @@ import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BaeminScreenTest {
@@ -234,6 +236,22 @@ class BaeminScreenTest {
 
         assertFalse(original.matches(covered))
         assertEquals(Position.Hold.COVERED, reply(covered, 0))
+    }
+
+    @Test fun changedMenuNameInTheSameRowIsNoticedButAnotherRowIsIgnored() {
+        fun menus(first: String, second: String) = screen("current", listOf(
+            BaeminNode(null, viewport),
+            BaeminNode(0, button, clickable = true),
+            BaeminNode(1, label, hasLabel = true, label = BaeminLabel(first, null)),
+            BaeminNode(0, PixelBox(30, 300, 350, 380), clickable = true, label = BaeminLabel(null, second)),
+        ))
+        val before = menus("커피", "광고 1")
+        assertEquals(setOf(2, 3), before.labels.keys)
+        for (idx in listOf(1, 2)) {
+            assertFalse(before.sameLabel(idx, menus("빵", "광고 1")))
+            assertTrue(before.sameLabel(idx, menus("커피", "광고 2")))
+        }
+        assertFalse(before.sameLabel(3, menus("커피", "광고 2")))
     }
 
     @Test fun fixedOptionFooterBlocksOverlappingRowsAndUnknownFooterHoldsCoordinates() {
