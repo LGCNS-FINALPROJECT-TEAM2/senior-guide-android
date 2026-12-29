@@ -249,7 +249,7 @@ internal class SafeRailReader(
                         }
                     }
                     if (node.isVisibleToUser && label.length in 1..160 && choices != null) {
-                        if (row != null) choices.trainLabel(row, label)
+                        if (row != null) choices.trainLabel(row, label, node.box())
                         if (owner?.list != null && owner.visible && owner.list.bounds.contains(owner.box)) {
                             choices.seat(owner.box, label, owner.selected || node.isSelected)
                         }
