@@ -51,6 +51,9 @@ class BaeminLabActivity : Activity() {
                 }
                 "hide" -> { trial.hide(); note("지움") }
                 "clear_log" -> { remoteLog.text = ""; remoteCount = 0 }
+                // 서비스 재생성 진단: 연결 · 해제 시각과 서비스 번호.
+                "service_log" -> note((application as DebugGuideConfig).serviceLog())
+                "clear_service_log" -> { (application as DebugGuideConfig).clearServiceLog(); note("서비스 기록 지움") }
                 else -> note("모르는 명령: $action")
             }
             // am broadcast가 결과로 받아 적는다(배민 시험을 앞으로 부르지 않아도 결과를 본다).

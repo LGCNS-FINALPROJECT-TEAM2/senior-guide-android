@@ -86,6 +86,9 @@ internal open class DotoriApplication : Application() {
     }
 
     open fun bookingEvent(owner: CharSequence?, window: Int) {}
+
+    /** 접근성 서비스 연결 · 해제 시각을 debug에서 기록한다(서비스 재생성 진단, 12/29 석주님 요청). 기본은 아무 일도 안 한다. */
+    open fun serviceLifecycle(event: String, service: Any) {}
     open fun suspendBooking() {}
     open val bookingWindow: Int? get() = null
 

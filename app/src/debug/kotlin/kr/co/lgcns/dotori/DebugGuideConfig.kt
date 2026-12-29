@@ -91,6 +91,19 @@ internal class DebugGuideConfig : DotoriApplication() {
     /** 시험기에 붙인 접근성 서비스 객체 번호(진단용). 바뀌면 서비스 객체가 새로 만들어진 것이다. */
     val baeminLabServiceId: Int? get() = baeminLabService?.let(System::identityHashCode)
 
+    /** 접근성 서비스 연결 · 해제 기록(최근 40건). 「배민 시험」 adb 명령 service_log로 읽는다. */
+    private val lifecycle = ArrayDeque<String>()
+
+    override fun serviceLifecycle(event: String, service: Any) {
+        val time = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ROOT).format(java.util.Date())
+        lifecycle.addLast("$time $event 서비스 ${System.identityHashCode(service)}")
+        while (lifecycle.size > 40) lifecycle.removeFirst()
+    }
+
+    fun serviceLog(): String = lifecycle.joinToString(" | ").ifEmpty { "기록 없음" }
+
+    fun clearServiceLog() = lifecycle.clear()
+
     /** 406 시험 상태. 시험기를 새로 만들어도 이어 간다. */
     private val baeminConnection = kr.co.lgcns.dotori.guide.wait.ConnectionLossFlow(soundOn = { false })
 

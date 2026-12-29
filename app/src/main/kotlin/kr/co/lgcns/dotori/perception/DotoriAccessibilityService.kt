@@ -175,6 +175,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        app.serviceLifecycle("onServiceConnected", this)
         app.serviceChanged(reader, this, RetryTimer { delay, action ->
             val task = Runnable { action() }
             refresh.postDelayed(task, delay)
@@ -327,11 +328,13 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        app.serviceLifecycle("onUnbind", this)
         disconnect()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        app.serviceLifecycle("onDestroy", this)
         disconnect()
         super.onDestroy()
     }
