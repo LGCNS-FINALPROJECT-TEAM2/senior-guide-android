@@ -30,6 +30,7 @@ data class BubbleSpot(
  *   맨 아래는 맨 위까지 막혔을 때만 쓴다(12/23 해원님). 위아래 빈 곳에는 꼬리를 그리지 않는다.
  * - 모든 자리가 무언가를 덮으면 덮는 넓이가 가장 작은 쪽을 고르고 [BubbleSpot.clear]를 false로 돌려준다.
  *   부르는 쪽([HighlightView])은 이때 말풍선을 그리지 않고 보류한다(가는날 · 역 교환 아이콘 가림 0건).
+ *   allowOverlap이면 강조와 시스템 바만 피하고 가장 적게 덮는 자리를 쓴다.
  * - 상태 표시줄 · 내비게이션 바([safeTop], [safeBottom])는 덮지 않는다. 오버레이 창은 시스템 바 위까지 그려지기 때문이다.
  * - 가로는 대상 가운데에 맞추되 화면 여백 안에 둔다. 꼬리는 대상 가운데를 가리키되 말풍선 모서리 안에 머문다.
  */
@@ -48,6 +49,7 @@ object BubblePlacement {
         keepClear: List<Box> = emptyList(),
         safeTop: Float = 0f,
         safeBottom: Float = 0f,
+        allowOverlap: Boolean = false,
     ): BubbleSpot {
         val top = safeTop + margin
         val bottom = screenHeight - safeBottom - margin
@@ -92,7 +94,7 @@ object BubblePlacement {
             ?: (bottomBand to TailDirection.NONE)
         val (box, tail) = chosen
         // 큰 글자 · 작은 창으로 말풍선이 표시 가능한 영역보다 크면 어디에 둬도 넘치므로 보류한다.
-        val clear = fits(box) && coveredWithTail(box, tail) == 0f && !box.overlaps(highlight)
+        val clear = fits(box) && (allowOverlap || coveredWithTail(box, tail) == 0f) && !box.overlaps(highlight)
         return BubbleSpot(box, tail, tailX(box), clear, tailArea(box, tail))
     }
 
@@ -100,6 +102,7 @@ object BubblePlacement {
      * 강조 없이 말풍선만 보일 때의 자리(확정본 401 「말로 안내」). 가리키는 곳이 없어 꼬리는 그리지 않는다.
      * 화면 맨 위(상태 표시줄 아래)를 먼저, 막히면 맨 아래(내비게이션 바 위)를 본다. 「오른쪽 아래 담기」처럼 아래 버튼을
      * 말하는 화면에서 말풍선이 그 버튼을 덮지 않게 하기 위해서다(12/23 해원님). 둘 다 [keepClear]를 덮으면 clear=false.
+     * [allowOverlap]이면 빈자리가 없을 때 가장 적게 덮는 자리를 쓴다. 버튼이 가득한 화면에서 안내가 사라지지 않게 한다.
      */
     fun alone(
         bubbleWidth: Float,
@@ -111,6 +114,7 @@ object BubblePlacement {
         safeTop: Float = 0f,
         safeBottom: Float = 0f,
         allowInteriorGap: Boolean = false,
+        allowOverlap: Boolean = false,
     ): BubbleSpot {
         val width = bubbleWidth.coerceAtMost(screenWidth - 2 * margin)
         val left = ((screenWidth - width) / 2).coerceAtLeast(margin)
@@ -143,8 +147,15 @@ object BubblePlacement {
             }
         } else null
         val box = centered ?: shifted ?: options.minBy { covered(it) }
-        return BubbleSpot(box, TailDirection.NONE, (box.left + box.right) / 2, fits && covered(box) == 0f)
+        return BubbleSpot(box, TailDirection.NONE, (box.left + box.right) / 2, fits && (allowOverlap || covered(box) == 0f))
     }
+
+    /**
+     * 창 안에서 아래쪽 시스템 바를 피하려면 비워야 할 높이. 오버레이 창은 내비게이션 바보다 위에 있어 창으로 오는
+     * 높이([windowInset])가 0일 수 있다. 그래서 화면 기준 바의 위쪽 끝([barTop])과도 견준다.
+     */
+    internal fun safeBottom(windowInset: Float, windowBottom: Float, barTop: Float): Float =
+        maxOf(windowInset, windowBottom - barTop, 0f)
 
     /** Balance a centered station hint inside its current safe gap at the default font scale. */
     internal fun balanceStationHint(

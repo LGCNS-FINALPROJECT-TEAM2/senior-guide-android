@@ -15,6 +15,9 @@ import kr.co.lgcns.dotori.perception.bounds.Position
 internal interface BaeminSource {
     fun read(snapshotId: String): MaplessScreen?
 
+    /** 지금 앞에 있는 배민 창 번호. 화면 내용은 읽지 않는다. */
+    fun window(): Int?
+
     /** 마지막으로 읽은 [snapshotId] 화면의 창과 칸 배치가 그대로인지. */
     fun unchanged(snapshotId: String): Boolean
 
@@ -40,7 +43,16 @@ internal interface BaeminOutput {
     /** 화면 위 안내가 아닌 답(질문, 멈춤, 끝). 이때 배민 안내는 이미 멈춰 있다. */
     fun other(action: GuideAction)
     fun status(value: BaeminStatus)
+
+    /** 사용자가 요청을 확인했고 배민이 앞에 있는지. 확인 전이나 다른 앱 위에는 멈춤 알림을 띄우지 않는다. */
+    val canNotify: Boolean
+
+    /** 안내가 멈춘 이유를 배민 위에 보인다. [hide]로 지운다. */
+    fun notice(value: BaeminNotice)
 }
+
+/** 말없이 멈추지 않도록 알리는 이유(화면을 못 읽음, 계속 바뀜, 통신 실패). */
+internal enum class BaeminNotice { UNREADABLE, UNSTABLE, FAILED }
 
 internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE }
 
@@ -50,7 +62,9 @@ internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE }
  * - 화면은 짧은 간격으로 두 번 읽어 배치가 같을 때만 보낸다.
  * - 배민의 광고는 스스로 바뀐다. 그래서 변경 알림만으로 안내를 버리지 않고 다시 읽어 달라졌을 때만 버린다.
  * - 사용자가 배민을 누르면 배치가 같아 보여도 새로 읽어 묻는다.
- * - 사용자가 누르지 않았는데 [MAX_AUTOMATIC]번 잇달아 다시 묻게 되면 멈추고, 누르면 다시 시작한다.
+ * - 사용자가 누르지 않았는데 같은 창에서 [MAX_AUTOMATIC]번 잇달아 다시 묻게 되면 멈추고, 누르면 다시 시작한다.
+ * - 배민은 다음 화면으로 넘어가는 누름을 알려 주지 않을 때가 있다(16.36.1 실측). 그래서 창이 바뀌면 누른 것으로 본다.
+ * - 멈추면 배민이 앞에 있는 동안 이유를 화면에 보인다. 배민을 벗어나면 지운다.
  *
  * 메인 스레드에서만 부른다.
  */
@@ -71,9 +85,14 @@ internal class BaeminGuide(
     private var request: Any? = null
     private var tries = 0
     private var automatic = 0
+    private var countedWindow: Int? = null
     private var step = 0
     private var lastLine: String? = null
     private var tapped = false
+    private var halted: BaeminNotice? = null
+    private var notice: BaeminNotice? = null
+    private var noticeShown = false
+    private var noticeTask: Cancelable? = null
 
     fun start() {
         automatic = 0
@@ -85,7 +104,39 @@ internal class BaeminGuide(
 
     /** 요청이 실패했다. 사용자가 배민을 누르거나 [start]를 부를 때까지 묻지 않는다. */
     fun halt() {
-        if (state != State.OFF) drop(State.HALTED)
+        if (state != State.OFF) halt(BaeminNotice.FAILED)
+    }
+
+    private fun halt(reason: BaeminNotice) {
+        drop(State.HALTED)
+        halted = reason
+        notify(reason)
+    }
+
+    private fun notify(reason: BaeminNotice) {
+        if (notice == reason) return
+        clearNotice()
+        notice = reason
+        checkNotice()
+    }
+
+    /** 배민을 벗어났거나 메뉴가 떴는지 잠깐씩 확인한다. 알림이 없으면 확인하지 않는다. */
+    private fun checkNotice() {
+        val reason = notice ?: return
+        if (!output.canNotify) return clearNotice()
+        if (output.ready != noticeShown) {
+            noticeShown = output.ready
+            if (noticeShown) output.notice(reason) else output.hide()
+        }
+        noticeTask = timer.schedule(NOTICE_MS) { if (notice != null) checkNotice() }
+    }
+
+    private fun clearNotice() {
+        noticeTask?.cancel()
+        noticeTask = null
+        notice = null
+        if (noticeShown) output.hide()
+        noticeShown = false
     }
 
     /** 화면이 꺼지는 등 배민을 벗어난 것이 확실할 때. */
@@ -117,7 +168,13 @@ internal class BaeminGuide(
             State.ASKED, State.GUIDING -> if (task == null) {
                 schedule(if (kind == Event.SCROLL) SCROLL_MS else CONTENT_MS, ::recheck)
             }
-            else -> Unit
+            // 멈춘 채로 배민에 돌아오면 다시 알린다.
+            State.HALTED -> if (kind == Event.WINDOW) {
+                val window = source.window()
+                if (halted == BaeminNotice.UNSTABLE && window != null && window != countedWindow) start()
+                else if (notice == null) halted?.let(::notify)
+            }
+            State.OFF -> Unit
         }
     }
 
@@ -128,6 +185,8 @@ internal class BaeminGuide(
         request = null
         screen = null
         action = null
+        halted = null
+        clearNotice()
         state = next
         output.hide()
     }
@@ -170,8 +229,13 @@ internal class BaeminGuide(
         val id = screen?.snapshotId ?: return again()
         if (!source.unchanged(id)) return again()
         val current = source.read(id) ?: return again()
+        if (current.window != countedWindow) {
+            countedWindow = current.window
+            automatic = 0
+            tapped = true
+        }
         if (automatic >= MAX_AUTOMATIC) {
-            drop(State.HALTED)
+            halt(BaeminNotice.UNSTABLE)
             output.status(BaeminStatus.UNSTABLE)
             return
         }
@@ -183,6 +247,7 @@ internal class BaeminGuide(
         if (++tries < MAX_READS) return schedule(READ_AGAIN_MS, ::firstRead)
         // 다음 화면 변경 알림이 오면 다시 읽는다.
         output.status(BaeminStatus.WAITING_SCREEN)
+        notify(BaeminNotice.UNREADABLE)
     }
 
     private fun send(current: MaplessScreen) {
@@ -193,6 +258,7 @@ internal class BaeminGuide(
         val sent = output.ask(current) { if (request === owner) receive(it) }
         if (request !== owner) return
         if (sent) {
+            clearNotice()
             automatic++
             if (state == State.ASKED) output.status(BaeminStatus.ASKING)
         } else {
@@ -273,6 +339,7 @@ internal class BaeminGuide(
         const val CONTENT_MS = 300L
         const val SCROLL_MS = 100L
         const val MENU_MS = 500L
+        const val NOTICE_MS = 1_000L
         const val MAX_READS = 10
         const val MAX_AUTOMATIC = 5
     }

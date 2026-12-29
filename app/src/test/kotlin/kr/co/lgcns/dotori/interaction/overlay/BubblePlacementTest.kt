@@ -283,4 +283,45 @@ class BubblePlacementTest {
         val spot = placeSmall(keep)
         assertFalse(spot.clear)
     }
+
+    @Test
+    fun `빈자리가 없으면 허용한 화면에서만 가장 적게 덮는 자리에 보인다`() {
+        fun alone(buttons: List<Box>, overlap: Boolean) = BubblePlacement.alone(
+            bubbleWidth = 900f, bubbleHeight = 160f, screenWidth = 1080f, screenHeight = 2340f, margin = 48f,
+            keepClear = buttons, safeTop = 100f, safeBottom = 135f, allowOverlap = overlap,
+        )
+        // 배민 홈처럼 위에는 큰 검색 줄, 아래에는 탭이 조금 걸린다.
+        val crowded = listOf(Box(0f, 100f, 1080f, 480f), Box(0f, 2100f, 1080f, 2205f))
+        assertFalse("기존 화면은 지금처럼 보류한다", alone(crowded, overlap = false).clear)
+        val spot = alone(crowded, overlap = true)
+        assertTrue(spot.clear)
+        assertTrue("덜 덮는 아래쪽", spot.box.top > 1170f)
+        assertTrue("시스템 바는 가리지 않는다", spot.box.top >= 100f && spot.box.bottom <= 2205f)
+        val free = listOf(Box(0f, 2000f, 1080f, 2205f))
+        assertEquals("빈자리가 있으면 그대로 쓴다", alone(free, overlap = false), alone(free, overlap = true))
+    }
+
+    @Test
+    fun `강조가 있어도 허용한 화면에서는 버튼이 가득할 때 말풍선이 보인다`() {
+        val target = Box(600f, 620f, 910f, 740f)
+        fun place(overlap: Boolean) = BubblePlacement.place(
+            highlight = target, bubbleWidth = 970f, bubbleHeight = 154f, screenWidth = 1080f, screenHeight = 2244f,
+            margin = 27f, gap = 24f, tailHeight = 30f, tailHalfWidth = 30f, corner = 36f,
+            keepClear = listOf(Box(0f, 0f, 1080f, 600f), Box(0f, 760f, 1080f, 2244f)), safeBottom = 162f, allowOverlap = overlap,
+        )
+        assertFalse("기존 화면은 지금처럼 보류한다", place(overlap = false).clear)
+        val spot = place(overlap = true)
+        assertTrue(spot.clear)
+        assertFalse("누를 곳은 덮지 않는다", spot.box.overlaps(target))
+        assertTrue("폰 아래쪽 버튼을 덮지 않는다", spot.box.bottom <= 2244f - 162f)
+    }
+
+    @Test
+    fun `창에 내비게이션 바 높이가 오지 않아도 화면에서 잰 만큼 비운다`() {
+        // S24 울트라 실측: 창은 96~2340, 내비게이션 바는 2178부터인데 창으로 온 높이는 0이었다.
+        assertEquals(162f, BubblePlacement.safeBottom(0f, windowBottom = 2340f, barTop = 2178f))
+        assertEquals("창이 바 위에서 끝나면 더 비우지 않는다", 0f, BubblePlacement.safeBottom(0f, 2178f, 2178f))
+        assertEquals("창으로 온 높이가 크면 그대로", 180f, BubblePlacement.safeBottom(180f, 2340f, 2178f))
+        assertEquals(0f, BubblePlacement.safeBottom(0f, 2000f, 2178f))
+    }
 }

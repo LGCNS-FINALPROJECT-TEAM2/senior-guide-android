@@ -72,6 +72,7 @@ class BaeminGuideTest {
         collectBaeminScreen(id, PixelBox(0, 0, 1080, 2400), it, covers)
     }?.let { window to it }
     private val source = object : BaeminSource {
+        override fun window() = window.takeIf { front }
         override fun read(snapshotId: String): MaplessScreen? {
             last = capture(snapshotId)
             return last?.let { (window, screen) -> screen.toMapless(FOOD, window) }
@@ -125,6 +126,8 @@ class BaeminGuideTest {
     private var confirmed = true
     private val others = mutableListOf<GuideAction>()
     private val statuses = mutableListOf<BaeminStatus>()
+    private var front = true
+    private val notices = mutableListOf<BaeminNotice>()
     private val env = RailEnvironment("16.33.1", 26001179, 1.3f, 1080, 2400)
     private val guide: BaeminGuide = BaeminGuide(source, object : BaeminOutput {
         override val ready get() = menuClosed
@@ -138,6 +141,11 @@ class BaeminGuideTest {
         override fun hide() = display.hide()
         override fun other(action: GuideAction) { others += action }
         override fun status(value: BaeminStatus) { statuses += value }
+        override val canNotify get() = confirmed && front
+        override fun notice(value: BaeminNotice) {
+            notices += value
+            display.show("notice-${notices.size}", value.name, null, emptyList())
+        }
     }, timer)
 
     private val next get() = sent.filter { it.request.url.encodedPath == "/v1/guide/next" }
@@ -246,6 +254,7 @@ class BaeminGuideTest {
         advance(1_000)
         next.single().tap(2, "주문하기")
         nodes = null
+        front = false
         event(BaeminGuide.Event.WINDOW)
         advance(BaeminGuide.CONTENT_MS)
         assertNull(visible)
@@ -253,6 +262,8 @@ class BaeminGuideTest {
         assertEquals("다른 앱에서는 묻지 않는다", 1, next.size)
         assertEquals(BaeminStatus.WAITING_SCREEN, statuses.last())
         assertTrue("기다리는 동안 타이머를 돌리지 않는다", timers.isEmpty())
+        assertTrue("다른 앱 위에는 멈춤 알림을 띄우지 않는다", notices.isEmpty())
+        front = true
         nodes = page("주문하기" to 2000)
         event(BaeminGuide.Event.WINDOW)
         advance(1_000)
@@ -431,6 +442,123 @@ class BaeminGuideTest {
         event(BaeminGuide.Event.CLICK)
         advance(1_000)
         assertEquals(2, next.size)
+    }
+
+    @Test fun movingToAnotherPageWithoutTapEventKeepsGuiding() {
+        // 15:36 실기기 재현: 홈 2번, 검색 1번, 검색 결과 2번 뒤 가게 화면. 누름 알림은 한 번도 오지 않았다.
+        begin()
+        var top = 1000
+        for ((page, asks) in listOf(1 to 2, 2 to 1, 3 to 2, 4 to 1)) {
+            window = 10 + page
+            repeat(asks) {
+                top += 10
+                nodes = page("주문하기" to top)
+                event(BaeminGuide.Event.WINDOW)
+                advance(3_000)
+                next.last().pick()
+            }
+        }
+        assertEquals("가게 화면에서도 묻는다", 6, next.size)
+        assertEquals("직접 골라 주세요", visible?.message)
+        assertTrue("멈춤 알림이 없다", notices.isEmpty())
+    }
+
+    @Test fun haltedGuideContinuesOnAnotherPageButNotOnTheSameOne() {
+        begin()
+        repeat(30) {
+            nodes = page("주문하기" to 1000 + it * 10)
+            event(BaeminGuide.Event.CONTENT)
+            advance(3_000)
+        }
+        assertEquals(listOf(BaeminNotice.UNSTABLE), notices)
+        repeat(5) { event(BaeminGuide.Event.WINDOW); advance(3_000) }
+        assertEquals("같은 화면은 계속 멈춰 있다", BaeminGuide.MAX_AUTOMATIC, next.size)
+        window = 8
+        event(BaeminGuide.Event.WINDOW)
+        assertNull("다음 화면에서는 알림을 지운다", visible)
+        advance(1_000)
+        assertEquals(BaeminGuide.MAX_AUTOMATIC + 1, next.size)
+    }
+
+    @Test fun unreadableScreenTellsOnceAndClearsWhenGuideContinues() {
+        begin(first = null)
+        advance(60_000)
+        assertEquals("같은 이유는 한 번만 띄운다", listOf(BaeminNotice.UNREADABLE), notices)
+        assertNotNull(visible)
+        assertTrue(next.isEmpty())
+        repeat(5) { event(BaeminGuide.Event.CONTENT); advance(10_000) }
+        assertEquals(1, notices.size)
+        nodes = page("주문하기" to 2000)
+        event(BaeminGuide.Event.CONTENT)
+        advance(1_000)
+        assertEquals(1, next.size)
+        assertNull("다시 물으면 멈춤 알림을 지운다", visible)
+        next.single().tap(2, "주문하기")
+        assertEquals("주문하기 버튼을 눌러 주세요", visible?.message)
+        advance(60_000)
+        assertEquals("주문하기 버튼을 눌러 주세요", visible?.message)
+        assertTrue(timers.isEmpty())
+    }
+
+    @Test fun failureNoticeLeavesWithBaeminAndReturns() {
+        begin()
+        advance(1_000)
+        next.single().callback(Result.failure(IOException()))
+        assertEquals(listOf(BaeminNotice.FAILED), notices)
+        assertNotNull(visible)
+        front = false
+        event(BaeminGuide.Event.WINDOW)
+        advance(BaeminGuide.NOTICE_MS)
+        assertNull("다른 앱 위에 남기지 않는다", visible)
+        assertTrue(timers.isEmpty())
+        front = true
+        event(BaeminGuide.Event.WINDOW)
+        assertNotNull(visible)
+        event(BaeminGuide.Event.CLICK)
+        assertNull(visible)
+        advance(1_000)
+        assertEquals(2, next.size)
+        guide.stop()
+        assertTrue(timers.isEmpty())
+    }
+
+    @Test fun noticeHidesUnderMenuAndUnstableScreenTellsReason() {
+        begin()
+        repeat(30) {
+            nodes = page("주문하기" to 1000 + it * 10)
+            event(BaeminGuide.Event.CONTENT)
+            advance(3_000)
+        }
+        assertEquals(listOf(BaeminNotice.UNSTABLE), notices)
+        menuClosed = false
+        advance(BaeminGuide.NOTICE_MS)
+        assertNull(visible)
+        menuClosed = true
+        advance(BaeminGuide.NOTICE_MS)
+        assertNotNull(visible)
+        guide.stop()
+        assertNull(visible)
+        assertTrue(timers.isEmpty())
+    }
+
+    @Test fun trialLogHasCountsButNoScreenText() {
+        fun item(idx: Int, box: PixelBox, desc: String?, parent: Int? = null) = MaplessElement(
+            idx, MaplessElement.Role.BUTTON, box, desc = desc, clickable = parent == null, parentIdx = parent)
+        // 배민 홈 실측 배치: 글자 없는 바깥 칸과 설명이 있는 안쪽 칸이 겹친다.
+        fun home(hint: String) = MaplessScreen(FOOD, "s", 7, listOf(
+            item(1, PixelBox(0, 0, 1080, 2300), null),
+            item(2, PixelBox(0, 286, 1080, 468), null),
+            item(3, PixelBox(51, 280, 1029, 442), "검색 버튼, $hint"),
+            item(4, PixelBox(54, 480, 400, 700), "가상별빛아파트"),
+        ))
+        assertEquals("보냄 후보=4 버튼=4 가린칸=0 검색칸번호=[2, 3] 요청메뉴명=있음", BaeminTrialLog.screen(home("가상 콩빵? 회?"), listOf("가상콩빵", "1")))
+        val line = BaeminTrialLog.screen(home("돈가스 1개?"), listOf("가상콩빵", "1"))
+        assertEquals("보냄 후보=4 버튼=4 가린칸=0 검색칸번호=[2, 3] 요청메뉴명=없음", line)
+        assertEquals("답 PickByUser 이유=AI_UNSURE", BaeminTrialLog.answer(GuideAction.PickByUser("AI_UNSURE", false, "가상 문장")))
+        assertEquals("답 Stop 이유=형식다름", BaeminTrialLog.answer(GuideAction.Stop("가상로 12", null, null)))
+        assertEquals("통신 next HTTP=200 추적번호=4c1477f9a60948c0", BaeminTrialLog.response("/v1/guide/next", 200, "4c1477f9a60948c0"))
+        assertEquals("통신 next HTTP=응답없음 추적번호=없음", BaeminTrialLog.response("/v1/guide/next", null, null))
+        assertEquals("통신 next HTTP=200 추적번호=형식다름", BaeminTrialLog.response("/v1/guide/next", 200, "a b"))
     }
 
     @Test fun stoppedGuideIgnoresEverything() {

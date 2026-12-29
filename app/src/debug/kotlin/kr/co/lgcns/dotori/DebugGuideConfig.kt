@@ -9,6 +9,9 @@ import kr.co.lgcns.dotori.interaction.overlay.Box
 import kr.co.lgcns.dotori.interaction.overlay.HighlightOverlay
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import android.os.Handler
@@ -127,7 +130,8 @@ internal class DebugGuideConfig : DotoriApplication() {
             return false
         }
         session = GuideSession(
-            requireNotNull(connection()), httpSender { handler.post(it) },
+            requireNotNull(connection()),
+            httpSender({ path, status, trace -> trial(BaeminTrialLog.response(path, status, trace)) }) { handler.post(it) },
             timer,
             ::receive,
             scrollReportsEnabled = reportScroll && !useMap,
@@ -325,32 +329,61 @@ internal class DebugGuideConfig : DotoriApplication() {
         message = "요청 내용을 확인해 주세요."
     }
 
+    private fun trial(line: String) {
+        android.util.Log.i(BaeminTrialLog.TAG, line)
+    }
+
+    /** 목표의 값들. 시험 기록에서 추천어에 들어 있는지만 견주고 남기지 않는다. */
+    private fun wantedNames(): List<String> {
+        fun texts(value: JsonElement?): List<String> = when (value) {
+            is JsonObject -> value.values.flatMap(::texts)
+            is JsonArray -> value.flatMap(::texts)
+            is JsonPrimitive -> listOfNotNull(value.contentOrNull)
+            null -> emptyList()
+        }
+        return texts(session?.currentGoal?.get("slots"))
+    }
+
     private fun createBaemin(): BaeminGuide? {
         val service = guideService as? DotoriAccessibilityService ?: return null
         val view = BaeminDisplay(
-            HighlightOverlay(service, service.getSystemService(WindowManager::class.java), service::avoid),
+            // 배민 홈은 버튼이 가득해 빈자리가 없다. 소리가 꺼져 있어도 안내가 보여야 한다.
+            HighlightOverlay(service, service.getSystemService(WindowManager::class.java), service::avoid,
+                allowOverlap = true),
             speech, getString(R.string.start_learning),
         ) { soundOn && menu?.canGuide == true }
         service.forgetBaeminPlaces()
         val source = object : BaeminSource {
             override fun read(snapshotId: String): MaplessScreen? {
-                val screen = service.readBaeminScreen(snapshotId) ?: return null
+                val screen = service.readBaeminScreen(snapshotId)
+                if (screen == null) {
+                    trial("못읽음 ${service.baeminReadResult}")
+                    return null
+                }
                 val window = service.baeminWindow ?: return null
                 return screen.toMapless(SafeBaeminReader.BAEMIN, window)
             }
-            override fun unchanged(snapshotId: String) = service.baeminUnchanged(snapshotId)
+            override fun window() = service.currentBaeminWindow()
+            override fun unchanged(snapshotId: String) = service.baeminUnchanged(snapshotId).also {
+                if (!it) trial("배치바뀜 ${service.baeminReadResult}")
+            }
             override fun locate(target: C1Target, snapshotId: String) = service.resolveBaeminTarget(target, snapshotId)
         }
         val output = object : BaeminOutput {
+            private var notices = 0
             override val ready get() = menu?.canGuide != false
             override fun ask(screen: MaplessScreen, answer: (MaplessAnswer) -> Unit): Boolean {
                 cards.targetAppShown()
                 if (!cards.isConfirmed) return false
                 val env = environment(SafeBaeminReader.BAEMIN) ?: return false
-                return session?.guideNextWithoutMap(screen, env) {
+                val sent = session?.guideNextWithoutMap(screen, env) {
                     setGuideWaiting(false)
+                    trial(BaeminTrialLog.answer(it.action))
                     answer(it)
                 } == true
+                trial(if (sent) BaeminTrialLog.screen(screen, wantedNames())
+                    else "보내지못함 화면=${if (screen.payload(env.screenW, env.screenH) == null) "형식안맞음" else "정상"}")
+                return sent
             }
             override fun cancelRequest() {
                 setGuideWaiting(false)
@@ -364,7 +397,21 @@ internal class DebugGuideConfig : DotoriApplication() {
             override fun firstLearning() = view.announceLearning()
             override fun hide() = view.hide()
             override fun other(action: GuideAction) = finishBaemin(action)
+            override val canNotify get() = cards.isConfirmed && service.currentBaeminWindow() != null
+            override fun notice(value: BaeminNotice) {
+                trial("멈춤 $value")
+                // 뒤로 가기와 검색칸이 있는 위쪽을 비켜 아래에 둔다.
+                val screen = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
+                val upper = PixelBox(0, 0, screen.width(), screen.height() / 2)
+                view.show("baemin-notice-${++notices}", when (value) {
+                    BaeminNotice.UNREADABLE -> if (service.baeminNeedsHome) "배민 첫 화면을 먼저 열어 주세요."
+                        else "이 화면은 안내할 수 없어요."
+                    BaeminNotice.UNSTABLE -> "화면이 계속 바뀌고 있어요. 하던 대로 누르시면 다시 볼게요."
+                    BaeminNotice.FAILED -> "안내가 멈췄어요. 도토리 앱에서 확인해 주세요."
+                }, null, listOf(upper))
+            }
             override fun status(value: BaeminStatus) {
+                trial("상태 $value")
                 if (canRetry) return
                 message = when (value) {
                     BaeminStatus.ASKING -> "화면을 보고 있어요."
