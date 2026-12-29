@@ -22,13 +22,16 @@ class ConnectionLossFlowTest {
         val effects = flow.lost(ConnectionPhase.REQUESTING, canContinue = false)
         val card = card(effects)
         assertEquals(ConnectionChoice.STOP_REQUEST to ConnectionChoice.SPEAK_AGAIN, card.secondary to card.primary)
-        assertEquals(ConnectionLossFlow.LOST, card.line)
-        assertTrue(Speak(ConnectionLossFlow.LOST) in effects)
+        assertEquals(ConnectionLossFlow.REQUEST_LOST to null, card.title to card.body)
+        assertTrue(Speak(ConnectionLossFlow.REQUEST_LOST) in effects)
         assertEquals(listOf(Hide, SpeakAgain), flow.choose(card.key, ConnectionChoice.SPEAK_AGAIN))
     }
 
     @Test fun guidingCardHasEndAndTryAgain() {
-        val card = card(flow.lost(ConnectionPhase.GUIDING, canContinue = false))
+        val effects = flow.lost(ConnectionPhase.GUIDING, canContinue = false)
+        val card = card(effects)
+        assertEquals(ConnectionLossFlow.GUIDE_LOST to ConnectionLossFlow.GUIDE_LOST_BODY, card.title to card.body)
+        assertTrue(Speak("${ConnectionLossFlow.GUIDE_LOST}. ${ConnectionLossFlow.GUIDE_LOST_BODY}") in effects)
         assertEquals(ConnectionChoice.END_GUIDE to ConnectionChoice.TRY_AGAIN, card.secondary to card.primary)
         assertEquals(listOf(Hide, RereadAndAsk), flow.choose(card.key, ConnectionChoice.TRY_AGAIN))
     }

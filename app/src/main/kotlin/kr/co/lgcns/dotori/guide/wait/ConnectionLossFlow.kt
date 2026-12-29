@@ -17,9 +17,9 @@ sealed interface ConnectionEffect {
     /** 이전 대상의 테두리 · 말풍선을 지우고, 그 좌표를 버린다. 복구 뒤에 다시 쓰지 않는다. */
     data object ForgetHighlight : ConnectionEffect
 
-    /** 406 카드. [key]가 맞는 누름만 받는다. 버튼은 [secondary] · [primary] 순서로 놓는다. */
+    /** 406 카드. [key]가 맞는 누름만 받는다. [body]가 없으면 제목 한 줄이다. 버튼은 [secondary] · [primary] 순서로 놓는다. */
     data class Card(
-        val key: Int, val phase: ConnectionPhase, val line: String,
+        val key: Int, val phase: ConnectionPhase, val title: String, val body: String?,
         val secondary: ConnectionChoice, val primary: ConnectionChoice,
     ) : ConnectionEffect
 
@@ -83,15 +83,15 @@ class ConnectionLossFlow(private val soundOn: () -> Boolean) {
         banner = false
         val card = when (phase) {
             ConnectionPhase.REQUESTING -> ConnectionEffect.Card(
-                ++key, phase, LOST, ConnectionChoice.STOP_REQUEST, ConnectionChoice.SPEAK_AGAIN,
+                ++key, phase, REQUEST_LOST, null, ConnectionChoice.STOP_REQUEST, ConnectionChoice.SPEAK_AGAIN,
             )
             ConnectionPhase.GUIDING -> ConnectionEffect.Card(
-                ++key, phase, LOST, ConnectionChoice.END_GUIDE, ConnectionChoice.TRY_AGAIN,
+                ++key, phase, GUIDE_LOST, GUIDE_LOST_BODY, ConnectionChoice.END_GUIDE, ConnectionChoice.TRY_AGAIN,
             )
         }
         open = card
         effects += card
-        if (soundOn()) effects += ConnectionEffect.Speak(LOST)
+        if (soundOn()) effects += ConnectionEffect.Speak(listOfNotNull(card.title, card.body).joinToString(". "))
         return effects
     }
 
@@ -123,11 +123,16 @@ class ConnectionLossFlow(private val soundOn: () -> Boolean) {
         highlightShown = false
     }
 
+    /** PACE 화면 명세 406 문구(12/29 신해원님). */
     companion object {
-        /** 화면 설계 확정판 v1.2 공통 상태 ERROR. */
-        const val LOST = "인터넷이 끊겼어요. 연결되면 다시 도와드릴게요"
+        /** 요청 중 카드 제목(본문 없음). */
+        const val REQUEST_LOST = "인터넷이 끊겨서 알아듣지 못했어요"
 
-        /** 계속할 수 있는 끊김의 배너 한 줄. 확정 문구 전 임시. */
-        const val BANNER = "연결이 잠깐 끊겼어요. 다시 연결되면 이어서 할게요"
+        /** 안내 중 카드 제목 · 본문. */
+        const val GUIDE_LOST = "지금 연결이 안 돼요"
+        const val GUIDE_LOST_BODY = "인터넷이 연결되면 이어서 도와드릴게요"
+
+        /** 계속할 수 있는 끊김의 배너 한 줄. */
+        const val BANNER = "인터넷이 끊겼어요. 안내는 계속돼요"
     }
 }
