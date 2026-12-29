@@ -338,19 +338,17 @@ internal class BaeminGuide(
         val current = screen ?: return
         val now = action ?: return
         if (!output.ready) return menuOpened()
-        val buttons = current.elements.filter { it.canTap }.map { it.bounds }
+        val avoid = current.elements.filter { it.canTap || it.text != null || it.desc != null }.map { it.bounds }
         val name = "baemin-$step"
         if (now is GuideAction.Highlight && now.tapPolicy == TapPolicy.GUIDE) {
             when (val position = source.locate(now.target, current.snapshotId)) {
-                is Position.Highlight -> output.show(name, line(now), position.bounds, buttons)
+                is Position.Highlight -> output.show(name, line(now), position.bounds, avoid)
                 Position.Hold.STALE -> changed()
                 // 가려졌거나 잘렸으면 짚지 않고, 화면이 바뀔 때 다시 확인한다.
                 else -> output.hide()
             }
         } else if (source.unchanged(current.snapshotId)) {
-            // 「담기」 같은 버튼과 위치를 아는 글자를 비켜 빈자리를 찾는다.
-            val texts = current.elements.filter { !it.canTap && (it.text != null || it.desc != null) }.map { it.bounds }
-            output.show(name, line(now), null, buttons + texts)
+            output.show(name, line(now), null, avoid)
         }
         else changed()
     }

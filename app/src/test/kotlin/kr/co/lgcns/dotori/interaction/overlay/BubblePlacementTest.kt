@@ -285,27 +285,22 @@ class BubblePlacementTest {
     }
 
     @Test
-    fun `빈자리가 없으면 허용한 화면에서만 가장 적게 덮는 자리에 보인다`() {
-        fun alone(buttons: List<Box>, overlap: Boolean) = BubblePlacement.alone(
+    fun `검색과 하단 탭 사이에 안전한 자리가 있으면 표시한다`() {
+        val buttons = listOf(Box(0f, 100f, 1080f, 480f), Box(0f, 2100f, 1080f, 2205f))
+        val spot = BubblePlacement.alone(
             bubbleWidth = 900f, bubbleHeight = 160f, screenWidth = 1080f, screenHeight = 2340f, margin = 48f,
-            keepClear = buttons, safeTop = 100f, safeBottom = 135f, allowOverlap = overlap,
+            keepClear = buttons, safeTop = 100f, safeBottom = 135f, allowInteriorGap = true,
         )
-        // 배민 홈처럼 위에는 큰 검색 줄, 아래에는 탭이 조금 걸린다.
-        val crowded = listOf(Box(0f, 100f, 1080f, 480f), Box(0f, 2100f, 1080f, 2205f))
-        assertFalse("기존 화면은 지금처럼 보류한다", alone(crowded, overlap = false).clear)
-        val spot = alone(crowded, overlap = true)
         assertTrue(spot.clear)
-        assertTrue("덜 덮는 아래쪽", spot.box.top > 1170f)
-        assertTrue("시스템 바는 가리지 않는다", spot.box.top >= 100f && spot.box.bottom <= 2205f)
-        val free = listOf(Box(0f, 2000f, 1080f, 2205f))
-        assertEquals("빈자리가 있으면 그대로 쓴다", alone(free, overlap = false), alone(free, overlap = true))
+        assertTrue(buttons.none { it.overlaps(spot.box) })
+        assertTrue(spot.box.top >= 480f && spot.box.bottom <= 2100f)
     }
 
     @Test
     fun `메뉴 화면에서는 담기와 가격을 비켜 가운데 빈자리에 둔다`() {
         fun alone(keep: List<Box>) = BubblePlacement.alone(
             bubbleWidth = 640f, bubbleHeight = 154f, screenWidth = 1080f, screenHeight = 2340f, margin = 27f,
-            keepClear = keep, safeTop = 97f, safeBottom = 162f, allowInteriorGap = true, allowOverlap = true,
+            keepClear = keep, safeTop = 97f, safeBottom = 162f, allowInteriorGap = true,
         )
         // S24 울트라의 메뉴 화면 실측(16:47). 마지막이 「담기」다.
         val add = Box(54f, 1968f, 1026f, 2120f)
@@ -316,23 +311,18 @@ class BubblePlacementTest {
         assertTrue(spot.clear)
         assertTrue("아무것도 덮지 않는다", menu.none { it.overlaps(spot.box) })
         val rows = List(18) { Box(0f, 97f + it * 120f, 1080f, 217f + it * 120f) }
-        val full = alone(rows).box
-        assertTrue("빈자리가 없으면 목록 가운데가 아니라 끝에 둔다", full.top == 124f || full.bottom == 2340f - 162f - 27f)
+        assertFalse("빈자리가 없으면 말풍선을 보류한다", alone(rows).clear)
     }
 
     @Test
-    fun `강조가 있어도 허용한 화면에서는 버튼이 가득할 때 말풍선이 보인다`() {
+    fun `강조할 대상이 있어도 다른 버튼을 가리면 말풍선은 보류한다`() {
         val target = Box(600f, 620f, 910f, 740f)
-        fun place(overlap: Boolean) = BubblePlacement.place(
+        val spot = BubblePlacement.place(
             highlight = target, bubbleWidth = 970f, bubbleHeight = 154f, screenWidth = 1080f, screenHeight = 2244f,
             margin = 27f, gap = 24f, tailHeight = 30f, tailHalfWidth = 30f, corner = 36f,
-            keepClear = listOf(Box(0f, 0f, 1080f, 600f), Box(0f, 760f, 1080f, 2244f)), safeBottom = 162f, allowOverlap = overlap,
+            keepClear = listOf(Box(0f, 0f, 1080f, 600f), Box(0f, 760f, 1080f, 2244f)), safeBottom = 162f,
         )
-        assertFalse("기존 화면은 지금처럼 보류한다", place(overlap = false).clear)
-        val spot = place(overlap = true)
-        assertTrue(spot.clear)
-        assertFalse("누를 곳은 덮지 않는다", spot.box.overlaps(target))
-        assertTrue("폰 아래쪽 버튼을 덮지 않는다", spot.box.bottom <= 2244f - 162f)
+        assertFalse(spot.clear)
     }
 
     @Test

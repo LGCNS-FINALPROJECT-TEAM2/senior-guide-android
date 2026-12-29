@@ -491,6 +491,17 @@ class BaeminGuideTest {
         assertTrue(spoken.isEmpty())
     }
 
+    @Test fun highlightProtectsTheContainingButtonAndKeepsSpeech() {
+        val target = PixelBox(100, 550, 400, 650)
+        val containingButton = PixelBox(0, 500, 1080, 700)
+        val nextMenu = PixelBox(0, 710, 1080, 900)
+        assertTrue(display.show("menu", "커피콩빵을 눌러 주세요", target, listOf(containingButton, nextMenu)))
+        assertEquals(Box(100f, 550f, 400f, 650f), visible?.target)
+        assertEquals(setOf(Box(0f, 500f, 1080f, 700f), Box(0f, 710f, 1080f, 900f),
+            Box(100f, 550f, 400f, 650f)), avoided.toSet())
+        assertEquals(listOf("커피콩빵을 눌러 주세요"), spoken)
+    }
+
     @Test fun blockedShopTellsReasonAndContinuesOnNextScreen() {
         for (reason in listOf("SOLD_OUT", "CLOSED", "CONDITION_UNMET")) BaeminGuideTest().run {
             begin()

@@ -18,14 +18,13 @@ internal class BaeminDisplay(
     /** 첫 안내를 읽을 때 앞에 한 번 붙인다. 읽기가 실제로 시작돼야 알린 것으로 본다. */
     fun announceLearning() { notice = true }
 
-    fun show(step: String, line: String, target: PixelBox?, buttons: List<PixelBox>): Boolean {
+    fun show(step: String, line: String, target: PixelBox?, avoid: List<PixelBox>): Boolean {
         if (target != null) {
             val area = target.area()
-            // 대상을 감싼 큰 칸까지 비키면 말풍선을 둘 곳이 없다.
-            val others = buttons.filter { it != target && !it.contains(target) }.map { it.area() }
+            val others = avoid.filter { it != target }.map { it.area() }
             return presenter.show(step, area, line, others, others + area)
         }
-        if (presenter.showBubble(step, line, buttons.map { it.area() })) return true
+        if (presenter.showBubble(step, line, avoid.map { it.area() })) return true
         // 버튼이 많아 말풍선을 둘 곳이 없으면 말로만 한 번 알린다.
         if (spokenAlone != step) speak(line) { spokenAlone = step }
         return false

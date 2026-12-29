@@ -348,9 +348,8 @@ internal class DebugGuideConfig : DotoriApplication() {
     private fun createBaemin(): BaeminGuide? {
         val service = guideService as? DotoriAccessibilityService ?: return null
         val view = BaeminDisplay(
-            // 배민 홈은 버튼이 가득해 빈자리가 없다. 소리가 꺼져 있어도 안내가 보여야 한다.
             HighlightOverlay(service, service.getSystemService(WindowManager::class.java), service::avoid,
-                allowInteriorGap = true, allowOverlap = true),
+                allowInteriorGap = true, measureNavigationBar = true),
             speech, getString(R.string.start_learning),
         ) { soundOn && menu?.canGuide == true }
         service.forgetBaeminPlaces()
