@@ -20,6 +20,8 @@ internal data class HighlightScene(
     val direction: ScrollDirection? = null,
     /** 역 목록에서 밀라는 말. 비어 있는 틈의 가운데에 둔다. */
     val stationHint: Boolean = false,
+    /** 말풍선을 놓을 빈 자리가 없을 때만 덮어도 되는 버튼. */
+    val yields: List<Box> = emptyList(),
 ) {
     /** 누를 곳 모두. */
     val aims: List<Box> = listOfNotNull(target) + also
@@ -63,8 +65,9 @@ internal class DimSheet(context: Context, width: Float, height: Float, private v
             fill.alpha = ((color ushr 24) * DotoriTokens.HIGHLIGHT_LOOK_DIM_RATIO).roundToInt()
             canvas.drawPath(pale, fill)
         }
-        stroke.color = (if (brights.size > 1) DotoriTokens.HIGHLIGHT_HALO_MANY_ARGB else DotoriTokens.HIGHLIGHT_HALO_ARGB).toInt()
-        brights.forEach { ring(canvas, it, it.halo, it.haloWidth) }
+        // 여러 곳이면 테를 두르지 않는다. 좌석처럼 붙어 있는 자리에서 테가 서로 겹친다.
+        stroke.color = DotoriTokens.HIGHLIGHT_HALO_ARGB.toInt()
+        brights.filter { it.haloWidth > 0f }.forEach { ring(canvas, it, it.halo, it.haloWidth) }
         stroke.color = DotoriTokens.HIGHLIGHT_LINE_ARGB.toInt()
         brights.forEach { ring(canvas, it, it.line, it.lineWidth) }
     }

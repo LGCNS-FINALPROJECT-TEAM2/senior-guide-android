@@ -20,6 +20,8 @@ import kr.co.lgcns.dotori.ui.component.DotoriCard
 import kr.co.lgcns.dotori.ui.component.DotoriNotice
 import kr.co.lgcns.dotori.ui.component.SingleButton
 import kr.co.lgcns.dotori.ui.component.SingleFire
+import kr.co.lgcns.dotori.ui.component.ToriSign
+import kr.co.lgcns.dotori.interaction.overlay.splitSay
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 import kr.co.lgcns.dotori.ui.tori.ToriPose
 
@@ -42,13 +44,14 @@ private fun choiceLabel(choice: GuideChoice, card: GuideCard): String = when (ch
     GuideChoice.DONT_KNOW -> stringResource(R.string.menu_dont_know)
     GuideChoice.DONE_WRITING -> stringResource(R.string.menu_done_writing)
     GuideChoice.DONE -> stringResource(R.string.menu_done)
-    GuideChoice.END -> stringResource(if (card == GuideCard.OFF_TRACK) R.string.menu_end_guide else R.string.menu_end)
-    GuideChoice.CLOSE -> stringResource(R.string.start_close)
+    GuideChoice.END -> stringResource(if (card == GuideCard.OFF_TRACK || card == GuideCard.MENU) R.string.menu_end_guide else R.string.menu_end)
+    // 메뉴의 닫기는 하던 안내로 돌아가는 일이라 그렇게 부른다.
+    GuideChoice.CLOSE -> stringResource(if (card == GuideCard.MENU) R.string.menu_continue_guide else R.string.start_close)
     GuideChoice.CONTINUE -> stringResource(R.string.menu_continue)
     GuideChoice.RESUME -> stringResource(R.string.menu_resume)
 }
 
-/** 카드에서 [GuideCard.choices]를 놓는 자리. 고른 것은 하나도 빠지거나 겹치지 않는다(GuideCardPlacesTest). */
+/** 카드에서 [GuideCard.choices]를 놓는 자리. [GuideCard.MENU]를 빼고는 하나도 빠지지 않고, 겹치는 것은 없다(GuideCardPlacesTest). */
 internal data class GuideCardPlaces(
     /** 가운데의 누르는 줄. 위에서부터. */
     val rows: List<GuideChoice>,
@@ -63,7 +66,8 @@ internal data class GuideCardPlaces(
 
 internal val GuideCard.places: GuideCardPlaces
     get() = when (this) {
-        GuideCard.MENU -> GuideCardPlaces(listOf(GuideChoice.REPLAY, GuideChoice.EDIT, GuideChoice.DONT_KNOW), GuideChoice.END, null, close = true)
+        // 버튼은 둘뿐이다(12/28 해원님). 「다시 듣기」 「수정하기」 「모르겠어요」의 처리는 GuideMenuFlow에 그대로 있다.
+        GuideCard.MENU -> GuideCardPlaces(emptyList(), GuideChoice.END, GuideChoice.CLOSE, close = false)
         GuideCard.MENU_WRITING -> GuideCardPlaces(listOf(GuideChoice.DONT_KNOW), GuideChoice.END, GuideChoice.DONE_WRITING, close = true)
         GuideCard.WAITING -> GuideCardPlaces(emptyList(), GuideChoice.END, GuideChoice.DONE, close = false)
         GuideCard.OFF_TRACK -> GuideCardPlaces(emptyList(), GuideChoice.CONTINUE, GuideChoice.END, close = false, equal = true)
@@ -80,8 +84,7 @@ private fun GuideChoice.icon(): Int? = when (this) {
 /**
  * 306 · 310 · 315 · 503 공통 카드(3.2.1.3). 무엇을 보일지는 [kr.co.lgcns.dotori.guide.menu.GuideMenuFlow]가 정한다.
  *
- * - [GuideCard.MENU] 306: 제목 = 지금 단계 안내([title]), 까닭 = 진행 상태([progress]).
- *   할 일 줄 「다시 듣기」 · 「수정하기」 · 「모르겠어요」, 아래 「끝내기」, 오른쪽 위 닫기.
+ * - [GuideCard.MENU] 306: 제목 = 지금 단계 안내([title])의 첫 문장, 까닭 = 나머지 문장. 「안내 끝내기」 · 「안내 계속하기」.
  * - [GuideCard.MENU_WRITING] 쓰는 단계: 할 일 줄 「모르겠어요」, 아래 「끝내기」 · 「다 썼어요」, 오른쪽 위 닫기.
  * - [GuideCard.WAITING] 315: 「다 했어요」 · 「끝내기」만.
  * - [GuideCard.OFF_TRACK] 310 두 번째: 「안내를 끝낼까요?」 「계속하기」 · 「안내 끝내기」. 두 버튼의 무게가 같다.
@@ -100,14 +103,15 @@ fun GuideCardView(
 ) {
     val gate = remember(resetKey) { SingleFire() }
     val choose = { choice: GuideChoice -> if (gate.tryFire()) onChoice(choice) }
+    val say = title?.let(::splitSay)
     val heading = when (card) {
-        GuideCard.MENU, GuideCard.MENU_WRITING -> title ?: stringResource(R.string.menu_title_fallback)
+        GuideCard.MENU, GuideCard.MENU_WRITING -> say?.first ?: stringResource(R.string.menu_title_fallback)
         GuideCard.WAITING -> stringResource(R.string.menu_waiting)
         GuideCard.OFF_TRACK -> stringResource(R.string.menu_off_track_ask)
         GuideCard.ENDED -> stringResource(R.string.menu_ended_title)
     }
     val body = when (card) {
-        GuideCard.MENU, GuideCard.MENU_WRITING -> progress
+        GuideCard.MENU, GuideCard.MENU_WRITING -> progress ?: say?.second
         GuideCard.ENDED -> stringResource(R.string.menu_ended_body)
         else -> null
     }
@@ -137,6 +141,12 @@ fun GuideCardView(
         }
     }
 }
+
+/** 501 목표 완료. 토리가 뛰며 웃고 체크 표시가 나온다. 무엇이 끝났는지는 뒤의 화면이 보여 주므로 까닭을 붙이지 않는다. */
+@Composable
+internal fun DoneCard(onClose: () -> Unit, modifier: Modifier = Modifier) = DotoriCard(
+    title = stringResource(R.string.done_title), modifier = modifier, tori = ToriPose.Joy, sign = ToriSign.Done, dimmed = false,
+) { SingleButton(stringResource(R.string.start_close), onClose, primary = false) }
 
 /** 카드 없이 보이는 한 줄(310 처음, 보호 화면 직접 처리 안내). TalkBack도 읽는다. */
 @Composable

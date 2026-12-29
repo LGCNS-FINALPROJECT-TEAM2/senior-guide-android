@@ -1,5 +1,7 @@
 package kr.co.lgcns.dotori
 
+import kr.co.lgcns.dotori.ui.component.CardValue
+import kr.co.lgcns.dotori.ui.component.ValueIcon
 import java.time.LocalDate
 import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.guide.highlight.HighlightCommand
@@ -19,14 +21,18 @@ class GuideFeedbackTest {
                 put("date", "2026-12-25")
             }
         }, today)
-        assertEquals("서울 출발 · 대전 도착 · 2명 · 내일 25일(금)", card("대전"))
-        assertEquals("서울 출발 · 부산역 도착 · 2명 · 내일 25일(금)", card("부산역"))
+        fun expected(arrival: String) = listOf(
+            CardValue(ValueIcon.DEPARTURE, "서울 출발"), CardValue(ValueIcon.ARRIVAL, arrival),
+            CardValue(ValueIcon.DATE, "내일 25일(금)"), CardValue(ValueIcon.PASSENGERS, "2명"),
+        )
+        assertEquals(expected("대전 도착"), card("대전"))
+        assertEquals(expected("부산역 도착"), card("부산역"))
     }
 
     @Test fun missingValuesNeverAddAnOldDestinationOrDefaultDate() {
-        assertNull(railCardValues(null))
-        assertNull(railCardValues(buildJsonObject { put("slots", JsonNull) }))
-        assertEquals("부산 도착", railCardValues(buildJsonObject {
+        assertTrue(railCardValues(null).isEmpty())
+        assertTrue(railCardValues(buildJsonObject { put("slots", JsonNull) }).isEmpty())
+        assertEquals(listOf(CardValue(ValueIcon.ARRIVAL, "부산 도착")), railCardValues(buildJsonObject {
             putJsonObject("slots") {
                 put("arrival", "부산")
                 put("date", JsonNull)

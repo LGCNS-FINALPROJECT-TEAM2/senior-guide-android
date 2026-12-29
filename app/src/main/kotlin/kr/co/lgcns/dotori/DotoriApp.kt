@@ -88,7 +88,10 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
         if (toriEntry > 0 && app.activeSource == GuideSource.TORI && step == null && app.goal == null) begin(context.hasMic())
     }
     // 202에 들어갈 때마다 한 번 듣는다. 화면이 다시 만들어지면 같은 202를 다시 듣는다(실패로 세지 않음).
-    LaunchedEffect(input.attempt) {
+    // 값을 잡아 두고 견준다. 단계가 듣기로 바뀐 직후 화면이 다시 그려지면 같은 듣기가 두 번 시작되어, 앞의 인식기가 끊기며 글자 입력으로 넘어갔다.
+    val attempt = input.attempt
+    LaunchedEffect(attempt) {
+        if (attempt != input.attempt) return@LaunchedEffect
         if (input.step !is InputStep.Listen || !app.canReadScreen || app.protecting) return@LaunchedEffect
         app.menu?.silence()
         speech.listen { event ->
@@ -151,6 +154,7 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
                 onType = { if (app.connected) write() else openSettings() },
                 onStop = { app.closeGuide() },
                 onNotice = openSettings,
+                level = { speech.level },
             ) {
                 // 소리는 설정(110)이 이어지면 그리로 옮긴다.
                 if (app.connected) {

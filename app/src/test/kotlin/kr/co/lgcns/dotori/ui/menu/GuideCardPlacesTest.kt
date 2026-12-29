@@ -3,7 +3,7 @@ package kr.co.lgcns.dotori.ui.menu
 import kr.co.lgcns.dotori.guide.menu.GuideCard
 import kr.co.lgcns.dotori.guide.menu.GuideChoice
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GuideCardPlacesTest {
@@ -11,12 +11,17 @@ class GuideCardPlacesTest {
     @Test fun everyChoiceHasExactlyOnePlace() = GuideCard.entries.forEach { card ->
         val places = card.places
         val shown = places.rows + listOfNotNull(places.secondary, places.primary) + if (places.close) listOf(GuideChoice.CLOSE) else emptyList()
-        assertEquals("$card", card.choices.sorted(), shown.sorted())
+        val expected = if (card == GuideCard.MENU) listOf(GuideChoice.END, GuideChoice.CLOSE) else card.choices
+        assertEquals("$card", expected.sorted(), shown.sorted())
+        assertTrue("$card", card.choices.containsAll(shown))
     }
 
-    @Test fun menuRecommendsNothing() {
-        assertNull("안내 중 메뉴에는 주요 버튼이 없다", GuideCard.MENU.places.primary)
-        assertEquals(GuideChoice.END, GuideCard.MENU.places.secondary)
+    /** 306은 버튼 둘이다. 하던 안내로 돌아가는 일이 주요 버튼이고, 흐름에서는 닫기로 다룬다. */
+    @Test fun menuHasOnlyTwoButtons() {
+        val places = GuideCard.MENU.places
+        assertEquals(GuideChoice.CLOSE, places.primary)
+        assertEquals(GuideChoice.END, places.secondary)
+        assertTrue(places.rows.isEmpty() && !places.close)
     }
 
     /** 안내를 끝내는 일은 권하지 않는다. 묻는 카드(310)에서는 두 버튼의 무게를 같게 둔다. */

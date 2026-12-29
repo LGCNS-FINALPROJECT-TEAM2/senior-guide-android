@@ -85,7 +85,7 @@ sealed interface GuideEffect {
     /** 503 「이어서 하기」(재개). 새 화면을 확인하고 이어 간다. */
     data object Resumed : GuideEffect
 
-    /** 310 「계속하기」: 지금 화면에서 하던 일을 이어 간다. */
+    /** 306 「안내 계속하기」 · 310 「계속하기」: 지금 화면에서 하던 일을 이어 간다. */
     data object Continued : GuideEffect
 
     /** 503 「닫기」: 안내를 끝낸다. 이 뒤로는 표시 · 음성 0건이다. */
@@ -181,7 +181,8 @@ class GuideMenuFlow(
                 interrupted = false
                 emit(GuideEffect.Resumed)
             }
-            GuideChoice.CLOSE -> if (card == GuideCard.ENDED) close()
+            // 306의 닫기는 「안내 계속하기」다. 메뉴를 띄울 때 거둔 강조를 지금 화면에서 다시 보인다.
+            GuideChoice.CLOSE -> if (card == GuideCard.ENDED) close() else emit(GuideEffect.Continued)
         }
         return true
     }

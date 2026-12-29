@@ -1,9 +1,11 @@
 package kr.co.lgcns.dotori.interaction.overlay
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.PixelFormat
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -33,13 +35,13 @@ internal class ToriSayOverlay(private val context: Context, private val wm: Wind
     private val window = SingleOverlay<View>(add = { wm.addView(it, params) }, remove = { wm.removeViewImmediate(it) })
 
     /** [tori] 옆에 [text]를 띄운다. 놓을 자리가 없으면 띄우지 않고 false. */
-    fun show(text: String, status: Boolean, tori: Box): Boolean {
+    fun show(text: String, status: Boolean, waiting: Boolean, tori: Box): Boolean {
         window.hide()
         val metrics = wm.currentWindowMetrics
         val bars = metrics.windowInsets.getInsets(WindowInsets.Type.systemBars())
         val dp = context.resources.displayMetrics.density
         val screen = metrics.bounds.width().toFloat()
-        val bubble = SayBubble(context, text, SayBubble.widthBeside(context, tori, screen), status)
+        val bubble = SayBubble(context, text, SayBubble.widthBeside(context, tori, screen), status, waiting)
         val spot = BubblePlacement.besideTori(
             tori, bubble.width, bubble.height, screen, metrics.bounds.height().toFloat(),
             margin = DotoriTokens.OVERLAY_SCREEN_MARGIN_DP * dp,
@@ -50,11 +52,17 @@ internal class ToriSayOverlay(private val context: Context, private val wm: Wind
         )
         if (!spot.clear) return false
         val tail = requireNotNull(spot.tailArea)
-        params.x = floor(minOf(spot.box.left, tail.left)).toInt()
-        params.y = floor(spot.box.top).toInt()
-        params.width = ceil(maxOf(spot.box.right, tail.right)).toInt() - params.x
-        params.height = ceil(spot.box.bottom).toInt() - params.y
-        return window.show { ToriSayView(context, text) { it.translate(-params.x.toFloat(), -params.y.toFloat()); bubble.draw(it, spot.box, tail) } }
+        val space = DotoriTokens.STATUS_SHADOW_SPACE_DP * dp
+        params.x = floor(minOf(spot.box.left, tail.left) - space).toInt()
+        params.y = floor(spot.box.top - space).toInt()
+        params.width = ceil(maxOf(spot.box.right, tail.right) + space).toInt() - params.x
+        params.height = ceil(spot.box.bottom + space).toInt() - params.y
+        return window.show {
+            ToriSayView(context, text, moving = waiting) { canvas, seconds ->
+                canvas.translate(-params.x.toFloat(), -params.y.toFloat())
+                bubble.draw(canvas, spot.box, tail, seconds = seconds)
+            }
+        }
     }
 
     fun hide() {
@@ -67,7 +75,13 @@ internal class ToriSayOverlay(private val context: Context, private val wm: Wind
  * 대상 앱의 화면이 바뀐 것으로 보아 기다리던 읽기를 취소한다. TalkBack에는 한 번 알리는 것으로 대신한다.
  */
 @SuppressLint("ViewConstructor")
-private class ToriSayView(context: Context, private val text: String, private val paint: (Canvas) -> Unit) : View(context) {
+private class ToriSayView(
+    context: Context, private val text: String, moving: Boolean, private val paint: (Canvas, Float?) -> Unit,
+) : View(context) {
+    // 기다리는 점만 움직인다. 폰에서 애니메이션을 껐으면 멈춘 모습이다.
+    private val moving = moving && ValueAnimator.areAnimatorsEnabled()
+    private val start = SystemClock.uptimeMillis()
+
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
@@ -79,7 +93,10 @@ private class ToriSayView(context: Context, private val text: String, private va
         announceForAccessibility(text)
     }
 
-    override fun onDraw(canvas: Canvas) = paint(canvas)
+    override fun onDraw(canvas: Canvas) {
+        paint(canvas, if (moving) (SystemClock.uptimeMillis() - start) / 1000f else null)
+        if (moving) postInvalidateOnAnimation()
+    }
 }
 
 /** 다른 앱 위에 뜨는 것은 제자리에서 투명도만으로 나타난다. 폰에서 애니메이션을 껐으면 바로 보인다. */

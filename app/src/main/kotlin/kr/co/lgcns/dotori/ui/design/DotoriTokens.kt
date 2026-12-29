@@ -252,6 +252,21 @@ object DotoriTokens {
 
     // 고르는 줄(204.3) · 할 일 줄(306). 면 없이 화살표로 누를 수 있음을 알린다. 카드에서 면이 있는 것은 맨 아래 버튼뿐이다
     const val CHOICE_ROW_HEIGHT_DP = 58f
+
+    /** 여럿 가운데 하나를 고르는 버튼. 흰 버튼보다 떠 있고 진한 버튼보다 옅다. */
+    const val CANDIDATE_HEIGHT_DP = 64f
+    const val CANDIDATE_GAP_DP = 12f
+    const val CANDIDATE_TOP_GAP_DP = 16f
+    /** 스크롤되는 자리의 아래 끝에서 그림자가 잘리지 않게 비워 두는 만큼. */
+    const val CANDIDATE_BOTTOM_ROOM_DP = 16f
+    const val CANDIDATE_ACTIONS_GAP_DP = 4f
+    const val CANDIDATE_PADDING_START_DP = 14f
+    const val CANDIDATE_PADDING_END_DP = 24f
+    const val CANDIDATE_PADDING_Y_DP = 8f
+    const val CANDIDATE_ICON_GAP_DP = 16f
+    const val CANDIDATE_SHADOW_ARGB: Long = 0x1F12181B
+    const val CANDIDATE_SHADOW_Y_DP = 6f
+    const val CANDIDATE_SHADOW_RADIUS_DP = 16f
     /** 왼쪽만 비운다. 오른쪽은 화살표 그림이 스스로 여백을 갖고 있다. */
     const val CHOICE_ROW_PADDING_START_DP = 4f
     const val CHOICE_ROW_PADDING_Y_DP = 7f
@@ -339,7 +354,26 @@ object DotoriTokens {
     const val BUBBLE_TORI_GAP_DP = 10f
     const val BUBBLE_TAIL_WIDTH_DP = 9f
     const val BUBBLE_TAIL_HEIGHT_DP = 18f
-    const val STATUS_PADDING_Y_DP = 9f
+    const val STATUS_PADDING_Y_DP = 11f
+    /** 기다리는 상태의 점 셋. 너비는 셋을 합친 것이다. */
+    const val STATUS_DOT_DP = 7f
+    const val STATUS_DOTS_WIDTH_DP = 31f
+    const val STATUS_DOTS_GAP_DP = 12f
+    const val STATUS_DOT_LIFT_DP = 4f
+    const val STATUS_SHADOW_ARGB: Long = 0x2412181B
+    const val STATUS_SHADOW_Y_DP = 2f
+    const val STATUS_SHADOW_RADIUS_DP = 8f
+    const val STATUS_EDGE_ARGB: Long = 0x1412181B
+    /** 상태 창에서 그림자가 잘리지 않게 말풍선 둘레에 비워 두는 자리. */
+    const val STATUS_SHADOW_SPACE_DP = 14f
+    /** 누른 뒤 이만큼 지나도 다음 안내가 없으면 상태를 보인다. 그 안에 끝나면 보이지 않는다. */
+    const val STATUS_OPENING_AFTER_MS = 600L
+    /** 다음 화면을 이보다 오래 기다리지 않고, 지금 화면에서 다시 알려 준다. */
+    const val STATUS_OPENING_LONGEST_MS = 5_000L
+    /** 서버의 답을 이만큼 기다리면 「생각 중」을 보인다(201.3). */
+    const val STATUS_THINKING_AFTER_MS = 1_000L
+    /** 상태가 이보다 오래 남지 않게 한다. */
+    const val STATUS_LONGEST_MS = 10_000L
     const val BANNER_HEIGHT_DP = 48f
     const val SNACKBAR_HEIGHT_DP = 60f
     const val SNACKBAR_BUTTON_HEIGHT_DP = 56f
@@ -351,9 +385,8 @@ object DotoriTokens {
     const val HIGHLIGHT_LINE_DP = 3f
     const val HIGHLIGHT_LINE_MANY_DP = 2.4f
     const val HIGHLIGHT_HALO_ARGB: Long = 0x47FFFFFF
-    const val HIGHLIGHT_HALO_MANY_ARGB: Long = 0x3DFFFFFF
     const val HIGHLIGHT_HALO_DP = 6f
-    const val HIGHLIGHT_HALO_MANY_DP = 3.4f
+    const val HIGHLIGHT_HALO_MANY_DP = 0f
     /** 대상과 테두리 사이(10), 테두리가 차지하는 자리(6 + 1). 화면 명세 확정값이고 자리 계산(HighlightGeometry · HighlightFit)이 쓴다. */
     const val HIGHLIGHT_INSET_DP = 10f
     const val HIGHLIGHT_STROKE_DP = 6f
@@ -362,7 +395,7 @@ object DotoriTokens {
     const val HIGHLIGHT_CORNER_DP = 16f
     const val HIGHLIGHT_ROW_CORNER_DP = 14f
     /** 볼 곳(누르지 않는 곳): 딤을 이만큼만 남기고 테두리는 두르지 않는다. 다 걷으면 누를 곳으로 읽힌다. */
-    const val HIGHLIGHT_LOOK_DIM_RATIO = 0.42f
+    const val HIGHLIGHT_LOOK_DIM_RATIO = 0.23f
     const val HIGHLIGHT_LOOK_CORNER_DP = 10f
 
     // ── 단계 표시 ── 튜토리얼의 여섯 칸. 지나온 칸은 INK, 남은 칸은 FAINT

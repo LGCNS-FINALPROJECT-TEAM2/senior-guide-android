@@ -7,9 +7,11 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
@@ -19,7 +21,10 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.menu.*
+import kr.co.lgcns.dotori.interaction.haptic.DotoriHaptic
+import kr.co.lgcns.dotori.interaction.haptic.DotoriHaptics
 import kr.co.lgcns.dotori.interaction.voice.MenuVoice
+import kr.co.lgcns.dotori.ui.menu.DoneCard
 import kr.co.lgcns.dotori.ui.menu.GuideCardView
 import kr.co.lgcns.dotori.ui.menu.GuideNotice
 import kr.co.lgcns.dotori.ui.menu.lineText
@@ -41,7 +46,7 @@ private class CardOwner : SavedStateRegistryOwner {
 }
 
 internal class MenuOverlay(private val service: AccessibilityService) : MenuOutput {
-    private val voice = MenuVoice(service)
+    private val voice by lazy { MenuVoice(service) }
     private val wm = service.getSystemService(WindowManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private var owner: CardOwner? = null
@@ -86,12 +91,25 @@ internal class MenuOverlay(private val service: AccessibilityService) : MenuOutp
         }
     }
 
-    private fun show(brief: Boolean, content: @Composable () -> Unit): Boolean {
+    /** 떠 있는 카드가 있으면 거둔다. */
+    fun dismiss() = hide()
+
+    /** 501 목표 완료. 나온 표를 직접 볼 수 있게 뒤를 흐리지도 어둡게 하지도 않는다. 「닫기」를 누를 때까지 남는다. */
+    fun done(): Boolean = show(brief = false, clear = true) {
+        val tree = owner
+        CardStage(glass = false) { margin ->
+            val view = LocalView.current
+            LaunchedEffect(Unit) { DotoriHaptics(view).play(DotoriHaptic.DONE) }
+            DoneCard(onClose = { if (owner === tree) hide() }, margin)
+        }
+    }
+
+    private fun show(brief: Boolean, clear: Boolean = false, content: @Composable () -> Unit): Boolean {
         hide()
         noticeOnly = brief
         val tree = CardOwner()
         owner = tree
-        if (!brief) dim.show()
+        if (!brief && !clear) dim.show()
         val added = window.show {
             ComposeView(service).apply {
                 setViewTreeLifecycleOwner(tree)

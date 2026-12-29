@@ -14,14 +14,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,22 +39,21 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.min
@@ -104,6 +101,8 @@ enum class CardKind {
  * @param loadingRows 읽는 중에 옅은 막대로 보일 줄 수. [kind]가 [CardKind.Ask]면 값의 줄, 아니면 까닭의 줄 높이라
  *   글이 와도 카드의 높이가 그대로다.
  * @param tori 토리의 자세. null이면 토리를 두지 않는다. [ToriPose.Down]은 사용자를 한 번 본 뒤 아래를 내려다본다.
+ * @param waitingRows 기다리는 카드(313.2)면 다음에 올 값의 줄 수. 제목만 그 자리 가운데에 두어, 값이 와도 카드와 버튼이 그대로 있다.
+ * @param sign 토리의 오른쪽 위에 나오는 안내 표시. 알릴 것이 있을 때만 하나.
  * @param offline 인터넷이 끊긴 카드(406). 토리의 오른쪽 위에 끊김 표시가 나온다. false로 바꾸면 사라진다.
  * @param retryFailures 다시 시도가 안 된 횟수. 늘 때마다 토리가 고개를 젓는다.
  * @param dimmed 뒤에 딤([DotoriScrim])이 있는지. 지금은 모양이 같다. 부르는 쪽을 고치지 않게 자리만 남겼다. 딤은 부르는 쪽이 그린다.
@@ -121,8 +120,10 @@ fun DotoriCard(
     values: List<CardValue> = emptyList(),
     kind: CardKind = if (values.isEmpty()) CardKind.Tell else CardKind.Ask,
     loadingRows: Int = 0,
+    waitingRows: Int = 0,
     tori: ToriPose? = ToriPose.Down,
     offline: Boolean = false,
+    sign: ToriSign? = if (offline) ToriSign.Offline else null,
     retryFailures: Int = 0,
     dimmed: Boolean = true,
     onClose: (() -> Unit)? = null,
@@ -136,7 +137,7 @@ fun DotoriCard(
     Layout(
         contents = listOf(
             { if (tori != null) SeatedTori(tori, retryFailures) },
-            { if (tori != null && offline) OfflineSign() },
+            { if (tori != null && sign != null) CardSign(sign) },
             {
                 Box(
                     Modifier
@@ -145,7 +146,7 @@ fun DotoriCard(
                 ) {
                     // 색을 정하지 않고 넣은 글(actions · rows · leading)도 어두운 카드에서 보이게 한다.
                     CompositionLocalProvider(LocalContentColor provides colors.ink) {
-                        CardContent(title, body, leading, values, kind, loadingRows, closable = onClose != null, rows, actions)
+                        CardContent(title, body, leading, values, kind, loadingRows, waitingRows, closable = onClose != null, rows, actions)
                     }
                     // 닫기는 눈에는 맨 위지만 맨 끝에 읽는다. 누르는 줄이 있는 카드(306)에서는 아래의 「끝내기」보다 먼저 읽는다.
                     if (onClose != null) CloseButton(onClose, Modifier.align(Alignment.TopEnd).semantics { traversalIndex = if (rows == null) 2f else .5f })
@@ -221,6 +222,7 @@ private fun CardContent(
     values: List<CardValue>,
     kind: CardKind,
     loadingRows: Int,
+    waitingRows: Int,
     closable: Boolean,
     rows: (@Composable ColumnScope.() -> Unit)?,
     actions: (@Composable ColumnScope.() -> Unit)?,
@@ -240,7 +242,7 @@ private fun CardContent(
     val bottom = if (actions == null) side else side - ButtonSpill
     Column(Modifier.fillMaxWidth().padding(start = side, end = side, top = top.dp, bottom = bottom)) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().then(if (waitingRows > 0) Modifier.heightIn(min = askHeight(waitingRows)) else Modifier),
             horizontalArrangement = Arrangement.spacedBy(DotoriTokens.CARD_LEADING_GAP_DP.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -276,13 +278,35 @@ private fun CardContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = (if (kind == CardKind.Dialog) DotoriTokens.DIALOG_ACTIONS_GAP_DP else DotoriTokens.CARD_ACTIONS_GAP_DP).dp)
+                    .padding(
+                        top = when {
+                            kind == CardKind.Dialog -> DotoriTokens.DIALOG_ACTIONS_GAP_DP
+                            kind == CardKind.Ask && rows != null -> DotoriTokens.CANDIDATE_ACTIONS_GAP_DP // 고르는 버튼의 그림자 자리를 이미 비웠다
+                            else -> DotoriTokens.CARD_ACTIONS_GAP_DP
+                        }.dp,
+                    )
                     .semantics { isTraversalGroup = true; traversalIndex = 1f },
                 verticalArrangement = Arrangement.spacedBy(DotoriTokens.STACKED_BUTTON_GAP_DP.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) { actions() }
         }
     }
+}
+
+/** 글 한 줄의 높이. 줄 높이는 글자 크기에 대한 비율(em)로 적혀 있다. */
+private fun Density.lineOf(style: TextStyle): Dp =
+    if (style.lineHeight.isEm) style.fontSize.toDp() * style.lineHeight.value else style.lineHeight.toDp()
+
+/** 묻는 말 한 줄과 값 [rows]줄이 차지하는 높이. 기다리는 카드가 미리 비워 둔다. */
+@Composable
+private fun askHeight(rows: Int): Dp {
+    val density = LocalDensity.current
+    val many = rows >= DotoriTokens.KEY_MANY_FROM
+    val value = maxOf(
+        (if (many) DotoriTokens.VALUE_ROW_MANY_HEIGHT_DP else DotoriTokens.VALUE_ROW_HEIGHT_DP).dp,
+        density.lineOf(if (many) DotoriType.keyMany else DotoriType.key),
+    )
+    return density.lineOf(DotoriType.question) + DotoriTokens.CARD_VALUES_GAP_DP.dp + value * rows + DotoriTokens.VALUE_ROW_GAP_DP.dp * (rows - 1)
 }
 
 /** 카드 안 오른쪽 위의 닫기. 보이는 높이는 40, 누르는 자리는 56이다. */
@@ -326,28 +350,6 @@ private fun DrawScope.foot() {
         drawCircle(Brush.radialGradient(listOf(shade, shade.copy(alpha = 0f)), center, radius), radius, center)
     }
 }
-
-/** 토리의 오른쪽 위에 나오는 끊김 표시: 흰 말풍선에 깍정이 색. 뜻은 카드의 글이 말하므로 TalkBack은 읽지 않는다. */
-@Composable
-private fun OfflineSign() {
-    val bubble = remember { PathParser().parsePathString(SIGN_PATH).toPath() }
-    Box(
-        Modifier.size(DotoriTokens.SIGN_WIDTH_DP.dp, DotoriTokens.SIGN_HEIGHT_DP.dp).drawBehind {
-            val unit = size.width / SIGN_WIDTH
-            withTransform({ translate(size.width / 2, size.height / 2 - SIGN_CENTER * unit); scale(unit, unit, Offset.Zero) }) {
-                translate(top = 16f) { scale(1.05f, 1.05f, Offset.Zero) { drawPath(bubble, Color(DotoriTokens.INK_ARGB), alpha = .07f) } }
-                translate(top = 7f) { scale(1.02f, 1.02f, Offset.Zero) { drawPath(bubble, Color(DotoriTokens.INK_ARGB), alpha = .10f) } }
-                drawPath(bubble, Color(DotoriTokens.BUBBLE_ARGB))
-            }
-        },
-        contentAlignment = Alignment.Center,
-    ) { Icon(painterResource(R.drawable.ic_wifi_off), contentDescription = null, Modifier.offset(y = (-2).dp).size(DotoriTokens.SIGN_ICON_DP.dp), Color(DotoriTokens.ICON_VALUE_ARGB)) }
-}
-
-/** 말풍선의 윤곽. 가운데가 (0, 0)이고 꼬리는 왼쪽 아래의 토리를 향한다. 너비 [SIGN_WIDTH], 세로 가운데 [SIGN_CENTER]. */
-private const val SIGN_PATH = "M-144 -4C-144 -84 -84 -134 0 -134S144 -84 144 -4S84 124 0 124C-20 124 -38 121 -56 115C-78 140 -112 160 -152 164C-134 142 -122 116 -118 86C-134 62 -144 32 -144 -4Z"
-private const val SIGN_WIDTH = 296f
-private const val SIGN_CENTER = 15f
 
 private val previewValues = listOf(CardValue(ValueIcon.ARRIVAL, "대전 도착"), CardValue(ValueIcon.DATE, "내일 17일(목)"))
 

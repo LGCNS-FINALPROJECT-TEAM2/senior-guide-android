@@ -15,7 +15,8 @@ import kr.co.lgcns.dotori.guide.input.AnswerPrompt
 import kr.co.lgcns.dotori.guide.input.AnswerView
 import kr.co.lgcns.dotori.ui.component.Choice
 import kr.co.lgcns.dotori.ui.component.ChoiceButtons
-import kr.co.lgcns.dotori.ui.component.ChoiceRow
+import kr.co.lgcns.dotori.ui.component.CandidateButton
+import kr.co.lgcns.dotori.ui.component.CardKind
 import kr.co.lgcns.dotori.ui.component.DotoriCard
 import kr.co.lgcns.dotori.ui.component.SingleButton
 import kr.co.lgcns.dotori.ui.component.SingleFire
@@ -31,7 +32,7 @@ import kr.co.lgcns.dotori.ui.tori.ToriPose
  * 되묻기 한도에 닿으면([AnswerPrompt.view], 12/22 안건 2-01) 후보가 있으면 후보 버튼만, 없으면 「잘 알아듣지 못했어요」만 보인다.
  * 그 뒤 안내를 끝내는 일은 부르는 쪽이 한다(서버 연결 #36 · #38과 함께).
  *
- * 204.3의 고르는 카드로 보인다. 후보는 화살표가 붙은 줄이라 무엇을 권하지 않고, [onClose]를 주면 오른쪽 위에 닫기가 생긴다.
+ * 204.3의 고르는 카드로 보인다. 후보는 무게가 같은 버튼이라 무엇을 권하지 않고, [onClose]를 주면 오른쪽 위에 닫기가 생긴다.
  * [appIcon]은 후보가 앱 이름일 때 폰에 설치된 아이콘을 돌려준다. 하나라도 모르면(null) 줄이 어긋나지 않게 모두 이름만 보인다.
  */
 @Composable
@@ -52,6 +53,7 @@ internal fun AnswerCandidates(
     DotoriCard(
         title = if (view == AnswerView.END) stringResource(R.string.answer_limit_end) else prompt.question,
         modifier = modifier,
+        kind = if (view == AnswerView.END || !prompt.hasOptions) CardKind.Tell else CardKind.Ask,
         tori = if (view == AnswerView.END) ToriPose.Lost else ToriPose.Down,
         onClose = onClose?.let { close -> { if (closing.tryFire()) close() } },
         rows = if (view == AnswerView.END || !prompt.hasOptions) {
@@ -59,9 +61,9 @@ internal fun AnswerCandidates(
         } else {
             {
                 val icons = prompt.options.map { appIcon(it) }
-                Column(Modifier.padding(top = DotoriTokens.APP_ROWS_TOP_GAP_DP.dp), Arrangement.spacedBy(DotoriTokens.APP_ROW_GAP_DP.dp)) {
+                Column(Modifier.padding(top = DotoriTokens.CANDIDATE_TOP_GAP_DP.dp, bottom = DotoriTokens.CANDIDATE_BOTTOM_ROOM_DP.dp), Arrangement.spacedBy(DotoriTokens.CANDIDATE_GAP_DP.dp)) {
                     prompt.options.forEachIndexed { i, option ->
-                        ChoiceRow(option, { once { onAnswer(option) } }, appIcon = icons[i].takeIf { null !in icons })
+                        CandidateButton(option, { once { onAnswer(option) } }, appIcon = icons[i].takeIf { null !in icons })
                     }
                 }
             }

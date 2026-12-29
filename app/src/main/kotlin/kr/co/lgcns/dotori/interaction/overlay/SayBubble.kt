@@ -21,8 +21,10 @@ import android.text.style.LineHeightSpan
 import android.util.TypedValue
 import androidx.annotation.FontRes
 import androidx.core.graphics.withTranslation
+import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.menu.ScrollDirection
 import kr.co.lgcns.dotori.ui.component.keepTogether
@@ -51,7 +53,9 @@ internal class SayBubble(
     private val context: Context,
     message: String,
     maxWidth: Float,
-    status: Boolean = false,
+    private val status: Boolean = false,
+    /** 상태 가운데 기다리는 것이면 true. 글 앞에 토리의 안내 표시와 같은 점 셋이 붙는다. */
+    private val waiting: Boolean = false,
     private val direction: ScrollDirection? = null,
     /** 버튼 사이의 좁은 틈에 놓을 때. 글자는 그대로 두고 위아래 여백만 줄인다. */
     compact: Boolean = false,
@@ -65,12 +69,27 @@ internal class SayBubble(
         else -> DotoriTokens.BUBBLE_PADDING_Y_DP
     }
     private val gap = DotoriTokens.BUBBLE_DETAIL_GAP_DP * dp
-    private val arrowSpace = if (direction == null) 0f else (DotoriTokens.BUBBLE_ARROW_DP + DotoriTokens.BUBBLE_ARROW_GAP_DP) * dp
+    private val arrowSpace = dp * when {
+        waiting -> DotoriTokens.STATUS_DOTS_WIDTH_DP + DotoriTokens.STATUS_DOTS_GAP_DP
+        direction != null -> DotoriTokens.BUBBLE_ARROW_DP + DotoriTokens.BUBBLE_ARROW_GAP_DP
+        else -> 0f
+    }
     private val lines: List<StaticLayout>
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = DotoriTokens.BUBBLE_ARGB.toInt()
-        setShadowLayer(shadowLayerRadius(DotoriTokens.BUBBLE_SHADOW_RADIUS_DP * dp), 0f, DotoriTokens.BUBBLE_SHADOW_Y_DP * dp, DotoriTokens.BUBBLE_SHADOW_ARGB.toInt())
+        // 상태는 딤 없이 뜬다. 그림자를 낮춰 버튼처럼 떠 보이지 않게 하고, 흰 화면에서도 가장자리가 보이게 옅은 선을 두른다.
+        if (status) {
+            setShadowLayer(shadowLayerRadius(DotoriTokens.STATUS_SHADOW_RADIUS_DP * dp), 0f, DotoriTokens.STATUS_SHADOW_Y_DP * dp, DotoriTokens.STATUS_SHADOW_ARGB.toInt())
+        } else {
+            setShadowLayer(shadowLayerRadius(DotoriTokens.BUBBLE_SHADOW_RADIUS_DP * dp), 0f, DotoriTokens.BUBBLE_SHADOW_Y_DP * dp, DotoriTokens.BUBBLE_SHADOW_ARGB.toInt())
+        }
     }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = DotoriTokens.STATUS_EDGE_ARGB.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = dp
+    }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val face = Path()
 
     val width: Float
@@ -98,6 +117,7 @@ internal class SayBubble(
             textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, context.resources.displayMetrics)
             typeface = context.resources.getFont(font)
             letterSpacing = tracking
+            textLocale = Locale.KOREAN // 폰의 언어가 한국어가 아니어도 낱말 단위로 줄을 바꾸게 한다
         }
         val shown = SpannableString(withBackArrow(text.keepTogether()).text)
         shown.setSpan(EvenLine((paint.textSize * line).roundToInt()), 0, shown.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
@@ -125,9 +145,9 @@ internal class SayBubble(
 
     /**
      * [box]에 그린다. [tail]은 토리 옆에 둘 때 토리를 향하는 옆면의 꼬리다. 누를 곳 곁이면 [point]에 꼬리 끝의 가로 자리를 주고,
-     * [pointUp]이면 위쪽(누를 곳이 말풍선 위), 아니면 아래쪽에서 나온다.
+     * [pointUp]이면 위쪽(누를 곳이 말풍선 위), 아니면 아래쪽에서 나온다. [seconds]는 기다리는 점이 움직인 시간이고 null이면 멈춘 모습이다.
      */
-    fun draw(canvas: Canvas, box: Box, tail: Box? = null, point: Float? = null, pointUp: Boolean = false) {
+    fun draw(canvas: Canvas, box: Box, tail: Box? = null, point: Float? = null, pointUp: Boolean = false, seconds: Float? = null) {
         val round = minOf(DotoriTokens.BUBBLE_CORNER_DP * dp, box.height / 2)
         face.rewind()
         face.addRoundRect(box.toRectF(), round, round, Path.Direction.CW)
@@ -152,12 +172,27 @@ internal class SayBubble(
             face.op(arm, Path.Op.UNION)
         }
         canvas.drawPath(face, fill)
-        if (direction != null) drawArrow(canvas, box, up = direction == ScrollDirection.DOWN)
+        if (status) canvas.drawPath(face, edge)
+        if (waiting) drawDots(canvas, box, seconds)
+        if (direction != null && !waiting) drawArrow(canvas, box, up = direction == ScrollDirection.DOWN)
         canvas.withTranslation(box.left + padX + arrowSpace, box.top + padY) {
             lines.forEach {
                 it.draw(this)
                 translate(0f, it.height + gap)
             }
+        }
+    }
+
+    /** 점 셋이 차례로 오른다. 토리의 안내 표시(기다림)와 같은 색과 차례다. */
+    private fun drawDots(canvas: Canvas, box: Box, seconds: Float?) {
+        val radius = DotoriTokens.STATUS_DOT_DP * dp / 2
+        val step = (DotoriTokens.STATUS_DOTS_WIDTH_DP - DotoriTokens.STATUS_DOT_DP) * dp / 2
+        repeat(3) { i ->
+            val up = if (seconds == null) 1f else sin(seconds * DOT_SPEED - i * DOT_LAG).coerceAtLeast(0f)
+            dot.color = DotoriTokens.ICON_VALUE_ARGB.toInt()
+            dot.alpha = (255 * (DOT_REST + (1 - DOT_REST) * up)).roundToInt()
+            val lift = if (seconds == null) 0f else up * DotoriTokens.STATUS_DOT_LIFT_DP * dp
+            canvas.drawCircle(box.left + padX + radius + i * step, (box.top + box.bottom) / 2 - lift, radius, dot)
         }
     }
 
@@ -197,6 +232,9 @@ internal class SayBubble(
         private const val ARROW_MARK = '\uFFFD'
         private const val ARROW_EM = 0.8f
         private const val COMPACT_PADDING_Y_DP = 2f
+        private const val DOT_SPEED = 5.6f
+        private const val DOT_LAG = .95f
+        private const val DOT_REST = .5f
 
         /** 화살표의 자루 절반과 날개. 화살표의 크기에 곱한다. */
         private const val ARROW_HALF = 0.3f

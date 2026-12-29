@@ -21,6 +21,7 @@ import kr.co.lgcns.dotori.ui.component.DotoriCard
 import kr.co.lgcns.dotori.ui.component.DotoriNotice
 import kr.co.lgcns.dotori.ui.component.SingleButton
 import kr.co.lgcns.dotori.ui.component.SingleFire
+import kr.co.lgcns.dotori.ui.component.ToriSign
 import kr.co.lgcns.dotori.ui.component.ValueIcon
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
@@ -96,7 +97,8 @@ internal fun StartCardView(
             StartCard.NOT_INSTALLED -> DotoriCard(
                 title = stringResource(R.string.start_missing_title, appName),
                 body = stringResource(R.string.start_missing_body),
-                tori = ToriPose.Lost,
+                tori = ToriPose.Calm,
+                sign = ToriSign.No,
             ) {
                 SingleButton(label = stringResource(R.string.start_close), onClick = { onClose?.invoke() }, resetKey = resetKey, primary = false)
             }

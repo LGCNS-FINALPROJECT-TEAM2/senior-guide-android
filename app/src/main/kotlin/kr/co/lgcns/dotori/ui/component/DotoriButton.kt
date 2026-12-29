@@ -92,7 +92,7 @@ internal val PrimaryLook = SurfaceLook(
     pressed = listOf(Shade(DotoriTokens.ACTION_SHADOW_PRESSED_Y_DP, DotoriTokens.ACTION_SHADOW_PRESSED_RADIUS_DP, DotoriTokens.ACTION_SHADOW_PRESSED_ARGB)),
 )
 
-private val SecondaryShades = listOf(Shade(DotoriTokens.ACTION_2_SHADOW_Y_DP, DotoriTokens.ACTION_2_SHADOW_RADIUS_DP, DotoriTokens.ACTION_2_SHADOW_ARGB))
+internal val SecondaryShades = listOf(Shade(DotoriTokens.ACTION_2_SHADOW_Y_DP, DotoriTokens.ACTION_2_SHADOW_RADIUS_DP, DotoriTokens.ACTION_2_SHADOW_ARGB))
 internal val SecondaryLook = SurfaceLook(SecondaryShades, SecondaryShades) { it.action2Line }
 
 /** 보이는 높이 52인 버튼의 누르는 자리를 56으로 넓히는 만큼(위아래 각각). */

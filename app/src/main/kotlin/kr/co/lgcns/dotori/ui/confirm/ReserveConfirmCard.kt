@@ -7,11 +7,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.confirm.ReserveCard
 import kr.co.lgcns.dotori.guide.confirm.ReserveJourney
-import kr.co.lgcns.dotori.ui.component.CardKind
 import kr.co.lgcns.dotori.ui.component.CardValue
 import kr.co.lgcns.dotori.ui.component.Choice
 import kr.co.lgcns.dotori.ui.component.ChoiceButtons
 import kr.co.lgcns.dotori.ui.component.DotoriCard
+import kr.co.lgcns.dotori.ui.component.ToriSign
 import kr.co.lgcns.dotori.ui.component.ValueIcon
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 import kr.co.lgcns.dotori.ui.tori.ToriPose
@@ -21,11 +21,12 @@ import java.time.LocalDate
  * 313 되돌릴 수 없는 버튼 전 확인 카드(3.5.3.3). 204와 같은 [DotoriCard] · [ChoiceButtons] 배치를 쓰되 승인 상태는 따로 둔다
  * ([kr.co.lgcns.dotori.guide.confirm.ReserveConfirmFlow]).
  *
- * - 기본: 「이대로 예매할까요?」 + 세 줄(구간 / 날짜 / 자리), 「수정하기」 · 「네, 맞아요」
+ * - 기본: 「이렇게 고르셨어요」 + 세 줄(구간 / 날짜 / 자리), 「수정하기」 · 「확인했어요」. 고른 것을 보여 주는 카드라 승인을 받는 말로 묻지 않는다.
+ *   여기서 누른 것이 결제로 읽히지 않게 하려는 것이다(12/28 해원님)
  * - 값을 읽지 못함(APP-06-13): 제목 「내용을 직접 봐 주세요」, 까닭 「고른 자리가 맞는지 봐 주세요」와 읽은 줄, 「수정하기」 · 「확인했어요」
- * - 확인하는 중: 「내용을 확인하고 있어요」와 값이 들어올 자리 세 줄. 값이 와도 카드의 높이가 거의 그대로다
+ * - 확인하는 중: 「내용을 확인하고 있어요」만 둔다. 높이는 값 세 줄의 카드와 같아 값이 와도 버튼이 움직이지 않는다
  *
- * [onChoice]: [Choice.Primary] = 승인(네, 맞아요 · 확인했어요), [Choice.Secondary] = 수정하기. 한 카드에서 한 번만 불린다.
+ * [onChoice]: [Choice.Primary] = 승인(확인했어요), [Choice.Secondary] = 수정하기. 한 카드에서 한 번만 불린다.
  *
  * @param before 지난번에 확인한 여정. 주면 그때와 달라진 줄만 도드라진다(313.7). 승인은 달라진 것과 상관없이 새로 받는다.
  * @param checkingAction 확인하는 중에 둘 버튼(WaitingButtons로 「그만하기」 · 「잠시만요」). 지금은 멈추는 동작이 없어 주는 곳이 없다.
@@ -44,9 +45,9 @@ internal fun ReserveConfirmCard(
         ReserveCard.Checking -> DotoriCard(
             title = stringResource(R.string.reserve_checking),
             modifier = modifier,
-            kind = CardKind.Ask,
-            loadingRows = JOURNEY_ROWS,
-            tori = ToriPose.Think,
+            waitingRows = JOURNEY_ROWS,
+            tori = ToriPose.Calm,
+            sign = ToriSign.Wait,
             actions = checkingAction?.let { { it() } },
         )
         is ReserveCard.Journey -> DotoriCard(
@@ -57,7 +58,7 @@ internal fun ReserveConfirmCard(
             voiceAction?.invoke()
             ChoiceButtons(
                 secondaryLabel = stringResource(R.string.start_edit),
-                primaryLabel = stringResource(R.string.start_yes),
+                primaryLabel = stringResource(R.string.reserve_checked),
                 onChoice = onChoice,
                 resetKey = resetKey,
                 check = true,

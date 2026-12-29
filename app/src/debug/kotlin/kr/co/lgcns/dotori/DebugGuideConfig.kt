@@ -20,6 +20,11 @@ import kr.co.lgcns.dotori.guide.response.*
 import kr.co.lgcns.dotori.guide.wait.*
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.perception.privacy.RailFrame
+import kr.co.lgcns.dotori.ui.component.CardValue
+import kr.co.lgcns.dotori.ui.design.DotoriTokens
+
+private const val READ_BACK_TRIES = 8
+private const val READ_BACK_MS = 120L
 
 /** The developer supplies a matching HTTPS origin and credential together, for this process only. */
 internal class DebugGuideConfig : DotoriApplication() {
@@ -42,6 +47,8 @@ internal class DebugGuideConfig : DotoriApplication() {
     private val speech = DebugGuideSpeech(this, handler).let { GuideSpeech(it::read, it::cancel) }
     private var session: GuideSession? = null
     private var booking: BookingCoordinator? = null
+    private var bookingOverlay: BookingOverlay? = null
+    private val dotori get() = guideService as? DotoriAccessibilityService
     private val refreshBooking = Runnable { booking?.refresh() }
     override val bookingWindow: Int? get() = booking?.window
 
@@ -55,6 +62,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             PrivacyGuard.RAIL) as? ConnectomeLoad.Ready ?: return
         val info = installed(PrivacyGuard.RAIL) ?: return
         val overlay = BookingOverlay(service, speech) { soundOn && menu?.canGuide == true }
+        bookingOverlay = overlay
         val coordinator = BookingCoordinator(map.map, { reader.readBooking(overlay.currentWindowId()) }, {
             val bounds = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
             RailEnvironment(info.versionName.orEmpty(), info.longVersionCode,
@@ -83,7 +91,38 @@ internal class DebugGuideConfig : DotoriApplication() {
     private var display: RailDisplay? = null
     private fun renderer(): RailDisplay? {
         val service = guideService as? DotoriAccessibilityService ?: return null
-        return display ?: RailDisplay(service, speech, { menu }, { soundOn }).also { display = it }
+        return display ?: RailDisplay(service, speech, { menu }, { soundOn }).also {
+            it.onCorrect = ::correctTap
+            display = it
+        }
+    }
+
+    /** 알려 준 곳을 맞게 눌렀다. 다음 화면이 금방 뜨지 않으면 강조를 걷고 「화면이 열리고 있어요」를 보인다(311.1). */
+    private fun correctTap() {
+        stopReadingBack()
+        dotori?.correctTap()
+        handler.removeCallbacks(opening)
+        handler.postDelayed(opening, DotoriTokens.STATUS_OPENING_AFTER_MS)
+    }
+
+    private val opening = Runnable {
+        display?.waitForNext()
+        if (display?.waitingForNext != true) return@Runnable
+        dotori?.opening()
+        handler.postDelayed(notOpened, DotoriTokens.STATUS_OPENING_LONGEST_MS)
+    }
+
+    /** 오래 기다려도 그대로다. 지금 화면에서 다시 알려 준다. */
+    private val notOpened = Runnable {
+        stopOpening()
+        stable(railReader?.readScreen())
+    }
+
+    private fun stopOpening() {
+        handler.removeCallbacks(opening)
+        handler.removeCallbacks(notOpened)
+        display?.stopWaiting()
+        dotori?.clearStatus()
     }
     private var useMap by mutableStateOf(false)
     private var reportScroll by mutableStateOf(false)
@@ -103,7 +142,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     private var options by mutableStateOf(emptyList<String>())
     private var accepting by mutableStateOf(true)
     private var openRail by mutableStateOf(false)
-    private var cardValues by mutableStateOf<String?>(null)
+    private var cardValues by mutableStateOf(emptyList<CardValue>())
     private var canRetry by mutableStateOf(false)
 
     @Suppress("DEPRECATION")
@@ -124,10 +163,12 @@ internal class DebugGuideConfig : DotoriApplication() {
             onWait = {
                 setGuideWaiting(true)
                 display?.presenter?.waiting()
+                dotori?.thinking()
                 message = "서버 응답을 기다리고 있습니다."
             },
             failed = { error ->
                 setGuideWaiting(false)
+                dotori?.clearStatus()
                 resetHome()
                 message = when {
                     error?.serverBusy == true ->
@@ -168,6 +209,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         }
         resetHome()
         setGuideWaiting(false)
+        dotori?.clearStatus()
         armed = null
         railReader?.localGuide = false
         display?.hide()
@@ -280,6 +322,7 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     override fun requestMenu(): Boolean {
         if (!super.requestMenu()) return false
+        stopOpening()
         display?.hide()
         suspendBooking()
         return true
@@ -288,6 +331,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun onMenuEffect(effect: GuideEffect) {
         when (effect) {
             GuideEffect.Interrupted -> {
+                stopOpening()
                 session?.interrupt()
                 resetHome()
                 handler.removeCallbacks(reread)
@@ -304,11 +348,28 @@ internal class DebugGuideConfig : DotoriApplication() {
             GuideEffect.Continued -> if (railReader?.localGuide == true) {
                 display?.continueFromHere()
                 handler.removeCallbacks(reread)
-                handler.post(reread)
+                stopReadingBack()
+                backTries = READ_BACK_TRIES
+                handler.postDelayed(readWhenBack, READ_BACK_MS)
             }
             else -> Unit
         }
     }
+
+    /**
+     * 카드의 버튼을 누르면 카드 창이 잠깐 활성 창이 됐다가 대상 앱으로 돌아온다. 그 이벤트가 다시 보인 안내를 거두고,
+     * 거둔 뒤에는 새로 읽지 않는다. 그래서 1초 동안 지켜보며 안내가 보이지 않을 때만 다시 읽는다.
+     */
+    private var backTries = 0
+    private val readWhenBack = object : Runnable {
+        override fun run() {
+            if (menu?.canGuide != true || railReader?.localGuide != true) return
+            if (display?.presenter?.isShowing != true && railReader?.currentWindow() != null) reread.run()
+            if (--backTries > 0) handler.postDelayed(this, READ_BACK_MS)
+        }
+    }
+
+    private fun stopReadingBack() = handler.removeCallbacks(readWhenBack)
 
     private fun resumeAfterMenu() {
         val owner = session ?: return
@@ -381,6 +442,7 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     private fun showProtection(kind: Protected) {
         val notifiedBefore = kind == Protected.PAYMENT && booking?.paymentEntrySpoken == true
+        stopOpening()
         resetHome()
         handler.removeCallbacks(reread)
         handler.removeCallbacks(refreshBooking)
@@ -393,7 +455,9 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     override val receivesGuideTaps = true
-    override fun tap(bounds: android.graphics.Rect) { display?.tap(bounds) }
+    override fun tap(bounds: android.graphics.Rect) {
+        if (bookingOverlay?.takeTap(bounds) == true) correctTap() else display?.tap(bounds)
+    }
 
     override fun stable(targets: RailTargets?) {
         if (railReader?.localGuide != true || menu?.canGuide == false) return
@@ -412,10 +476,15 @@ internal class DebugGuideConfig : DotoriApplication() {
             }
             is GuideTurn.Done -> {
                 session?.guideEnd(completed = true)
+                val service = dotori
                 closeGuide()
+                service?.showDone()
+                if (soundOn) speech.read(getString(R.string.done_title)) {}
             }
             else -> Unit
         }
+        // 다른 화면을 읽었다. 보일 안내가 없어도 「화면이 열리고 있어요」는 더 맞지 않는다.
+        if (display?.waitingForNext != true) stopOpening()
     }
 
     private val reread = Runnable { stable(railReader?.readScreen()) }
@@ -438,6 +507,8 @@ internal class DebugGuideConfig : DotoriApplication() {
             display?.clearTap()
             handler.removeCallbacks(reread)
             handler.removeCallbacks(launchCheck)
+            stopReadingBack()
+            stopOpening()
             speech.cancelScreen()
             menu?.invalidateHighlight()
             display?.presenter?.scrollStarted()
@@ -539,7 +610,10 @@ internal class DebugGuideConfig : DotoriApplication() {
         booking?.close()
         booking = null
         cards = StartCardFlow()
-        cardValues = null
+        cardValues = emptyList()
+        bookingOverlay = null
+        stopReadingBack()
+        stopOpening()
         handler.removeCallbacks(reread)
         railReader?.localGuide = false
         display?.presenter?.close()

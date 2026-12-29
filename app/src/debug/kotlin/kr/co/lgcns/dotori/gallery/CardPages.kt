@@ -35,10 +35,12 @@ import kr.co.lgcns.dotori.ui.component.DotoriEyes
 import kr.co.lgcns.dotori.ui.component.DotoriPrimaryButton
 import kr.co.lgcns.dotori.ui.component.EyesMode
 import kr.co.lgcns.dotori.ui.component.SingleButton
+import kr.co.lgcns.dotori.ui.component.ToriSign
 import kr.co.lgcns.dotori.ui.component.ValueIcon
 import kr.co.lgcns.dotori.ui.component.WaitingButtons
 import kr.co.lgcns.dotori.ui.confirm.ReserveConfirmCard
 import kr.co.lgcns.dotori.ui.input.AnswerCandidates
+import kr.co.lgcns.dotori.ui.menu.DoneCard
 import kr.co.lgcns.dotori.ui.menu.GuideCardView
 import kr.co.lgcns.dotori.ui.start.StartCardView
 import kr.co.lgcns.dotori.ui.tori.ToriPose
@@ -53,7 +55,7 @@ internal val cardPages = SampleGroup("버튼과 카드") {
     screen("대상 앱 열기")
     state("206.2", "카카오톡을 보다가") { OnApp { Start(StartCard.OPEN_APP, heard) } }
     screen("플로팅 버튼 메뉴")
-    state("306.1", "기본") { OnApp { GuideCardView(GuideCard.MENU, onChoice = {}, title = "열차를 고를 차례예요") } }
+    state("306.1", "기본") { OnApp { GuideCardView(GuideCard.MENU, onChoice = {}, title = "열차를 고를 차례예요. 하나만 누르면 다음으로 가요") } }
     state("306.2", "쓰는 단계에서") { OnApp { GuideCardView(GuideCard.MENU_WRITING, onChoice = {}, title = "주소를 쓸 차례예요") } }
     screen("설명")
     state("307.1", "누르는 곳") { OnApp { Explain() } }
@@ -77,7 +79,7 @@ internal val cardPages = SampleGroup("버튼과 카드") {
     state("406.2", "더 갈 수 없을 때") { OnApp { Offline() } }
     state("406.3", "다시 해 보는 중") { OnApp { Offline(trying = true) } }
     screen("목표 완료")
-    state("501.1", "기본") { OnApp { Done() } }
+    state("501.1", "기본") { OnApp(dimmed = false) { Done() } }
     screen("안내 종료")
     state("503.1", "기본") { OnApp { GuideCardView(GuideCard.ENDED, onChoice = {}) } }
 }
@@ -108,13 +110,13 @@ private fun Full() = DotoriCard(
 ) { ChoiceButtons("수정하기", "네, 맞아요", onChoice = {}) }
 
 @Composable
-private fun Explain() = DotoriCard("도착역을 고르는 칸이에요", body = "이 칸을 눌러야 대전으로 바꿀 수 있어요") { ChoiceButtons("다시 듣기", "안내 계속하기", onChoice = {}) }
+private fun Explain() = GuideCardView(GuideCard.MENU, onChoice = {}, title = "도착역을 고르는 칸이에요. 이 칸을 눌러야 대전으로 바꿀 수 있어요")
 
 @Composable
-private fun Asking() = DotoriCard("알아보고 있어요", loadingRows = 2, tori = ToriPose.Think) { WaitingButtons("닫기", "잠시만요", {}) }
+private fun Asking() = DotoriCard("알아보고 있어요", tori = ToriPose.Calm, sign = ToriSign.Wait) { SingleButton("닫기", {}, primary = false) }
 
 @Composable
-private fun Checking() = ReserveConfirmCard(ReserveCard.Checking, onChoice = {}, checkingAction = { WaitingButtons("그만하기", "잠시만요", {}) })
+private fun Checking() = ReserveConfirmCard(ReserveCard.Checking, onChoice = {}, checkingAction = { SingleButton("끝내기", {}, primary = false) })
 
 /** 디자인에는 없고 지금 앱의 313에는 있는 것. */
 @Composable
@@ -126,10 +128,10 @@ private fun Lost() = DotoriCard(
 ) { ChoiceButtons("끝내기", "다시 찾아보기", onChoice = {}, emphasizePrimary = false) }
 
 @Composable
-private fun Looking() = DotoriCard("화면을 살펴보고 있어요", tori = ToriPose.Think, dimmed = false) { WaitingButtons("끝내기", "찾고 있어요", {}) }
+private fun Looking() = DotoriCard("화면을 살펴보고 있어요", tori = ToriPose.Calm, sign = ToriSign.Wait, dimmed = false) { SingleButton("끝내기", {}, primary = false) }
 
 @Composable
-private fun Done() = DotoriCard("다 됐어요", body = "대전 가는 표가 나왔어요", kind = CardKind.Done, tori = ToriPose.Joy) { SingleButton("닫기", onClick = {}) }
+private fun Done() = DoneCard(onClose = {})
 
 /** 「다시 해 보기」는 처음에 안 되고 두 번째에 된다. 안 되면 토리가 고개를 젓고 버튼이 돌아온다(406.2 → 406.3 → 406.2). */
 @Composable

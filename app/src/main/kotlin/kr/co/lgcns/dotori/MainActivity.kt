@@ -26,6 +26,16 @@ class MainActivity : ComponentActivity() {
         setContent { DotoriApp(app, toriEntry.intValue) }
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as DotoriApplication).inFront = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        (application as DotoriApplication).inFront = false
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

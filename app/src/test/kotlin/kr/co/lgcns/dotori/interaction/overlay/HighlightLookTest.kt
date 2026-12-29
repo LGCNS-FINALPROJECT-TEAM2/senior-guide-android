@@ -42,7 +42,7 @@ class HighlightLookTest {
     @Test fun manyTargetsGetThinnerRings() {
         val it = look(HighlightSide.INSIDE, many = true)
         assertEquals(2.4f, it.lineWidth, 0.001f)
-        assertEquals(3.4f, it.haloWidth, 0.001f)
+        assertEquals("붙어 있는 자리의 테가 겹치지 않게 두르지 않는다", 0f, it.haloWidth, 0f)
     }
 
     @Test fun theWholeLineStaysOnTheScreen() {

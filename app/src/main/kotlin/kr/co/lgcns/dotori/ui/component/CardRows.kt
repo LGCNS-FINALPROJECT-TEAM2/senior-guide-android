@@ -168,6 +168,40 @@ fun ChoiceRow(
     }
 }
 
+private val CandidateShades = listOf(
+    Shade(DotoriTokens.CANDIDATE_SHADOW_Y_DP, DotoriTokens.CANDIDATE_SHADOW_RADIUS_DP, DotoriTokens.CANDIDATE_SHADOW_ARGB),
+    Shade(DotoriTokens.ACTION_2_SHADOW_Y_DP, DotoriTokens.ACTION_2_SHADOW_RADIUS_DP, DotoriTokens.ACTION_2_SHADOW_ARGB),
+)
+private val CandidateLook = SurfaceLook(CandidateShades, SecondaryShades) { it.action2Line }
+
+/**
+ * 여럿 가운데 하나를 고르는 버튼(204.3 · 404.3). 값이 있던 자리에 같은 무게로 놓는다. 하나를 진하게 하면 권하는 것으로 보인다.
+ * [appIcon]은 폰에 설치된 앱의 아이콘(44)이고, 없으면 이름을 가운데에 둔다.
+ */
+@Composable
+internal fun CandidateButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, appIcon: Painter? = null) {
+    val colors = LocalDotoriColors.current
+    PressSurface(
+        onClick, if (colors.dark) colors.action2 else colors.card, colors.action2Pressed, colors.ink,
+        modifier.fillMaxWidth().heightIn(min = DotoriTokens.CANDIDATE_HEIGHT_DP.dp), shape = CircleShape, look = CandidateLook,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(
+                start = (if (appIcon == null) DotoriTokens.CANDIDATE_PADDING_END_DP else DotoriTokens.CANDIDATE_PADDING_START_DP).dp,
+                end = DotoriTokens.CANDIDATE_PADDING_END_DP.dp, top = DotoriTokens.CANDIDATE_PADDING_Y_DP.dp, bottom = DotoriTokens.CANDIDATE_PADDING_Y_DP.dp,
+            ),
+            horizontalArrangement = if (appIcon == null) Arrangement.Center else Arrangement.Start,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (appIcon != null) {
+                Image(appIcon, contentDescription = null, Modifier.size(DotoriTokens.ROW_APP_ICON_DP.dp))
+                Spacer(Modifier.width(DotoriTokens.CANDIDATE_ICON_GAP_DP.dp))
+            }
+            Text(label, style = DotoriType.keyMany)
+        }
+    }
+}
+
 /**
  * 읽는 중. 값이나 까닭이 들어올 줄과 높이가 같아서, 글이 오면 그 자리에 들어가고 카드의 높이는 그대로다.
  * 무엇을 하고 있는지는 카드의 제목이 말하므로 TalkBack은 읽지 않는다.

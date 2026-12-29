@@ -2,6 +2,8 @@ package kr.co.lgcns.dotori.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -30,6 +32,7 @@ private val centered = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHei
  * 자간이 1px보다 작아서, 글자의 자리를 정수 px로 맞추는 기본값(Static)으로는 자간이 0으로 반올림된다. 그래서 소수 자리를 쓴다(Animated).
  */
 private fun style(size: Float, line: Float, weight: FontWeight, tracking: Float) = TextStyle(
+    localeList = LocaleList(Locale("ko-KR")), // 폰의 언어가 한국어가 아니어도 낱말 단위로 줄을 바꾸게 한다
     fontFamily = KakaoBigSans, fontSize = size.sp, fontWeight = weight, lineHeight = line.em, letterSpacing = tracking.em,
     lineHeightStyle = centered, lineBreak = LineBreak.Heading, textMotion = TextMotion.Animated,
 )

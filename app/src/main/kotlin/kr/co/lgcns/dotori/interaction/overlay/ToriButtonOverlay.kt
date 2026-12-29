@@ -8,6 +8,8 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import kr.co.lgcns.dotori.interaction.haptic.DotoriHaptic
+import kr.co.lgcns.dotori.interaction.haptic.DotoriHaptics
 import kr.co.lgcns.dotori.ui.design.DotoriTokens
 import kr.co.lgcns.dotori.ui.tori.ToriPose
 import kotlin.math.roundToInt
@@ -82,7 +84,7 @@ internal class ToriButtonOverlay(
     private var hiddenForCard = false
 
     /** 토리 옆에 띄운 글. [status]면 「생각 중」처럼 지금 하는 일이다. */
-    private class Line(val text: String, val status: Boolean)
+    private class Line(val text: String, val status: Boolean, val waiting: Boolean = false)
 
     override val box: Box? get() = ToriPicture.box(spot, density).takeIf { single.isShowing && move != ToriMove.Hidden && !hiddenForCard }
 
@@ -109,6 +111,9 @@ internal class ToriButtonOverlay(
     }
 
     override fun say(text: String?, pose: ToriPose): Boolean {
+        main.removeCallbacks(later)
+        main.removeCallbacks(tooLong)
+        next = null
         val shown = write(text?.let { Line(it, status = false) })
         // 못 띄웠으면 잊는다. 부르는 쪽이 다른 곳에 보인다.
         if (!shown) line = null
@@ -116,11 +121,45 @@ internal class ToriButtonOverlay(
         return shown
     }
 
-    /** 지금 하는 일을 토리 옆에 띄운다(「생각 중」 「기다리는 중」). null이면 지운다. 끄는 동안에는 숨고, 손을 떼면 다시 보인다. */
-    fun status(text: String?): Boolean {
-        pose = if (text == null) ToriPose.Calm else ToriPose.Think
-        return write(text?.let { Line(it, status = true) })
+    /**
+     * 지금 하는 일을 토리 옆에 띄운다(「생각 중」 「화면이 열리고 있어요」). null이면 지운다. 끄는 동안에는 숨고, 손을 떼면 다시 보인다.
+     *
+     * [afterMs]를 주면 그만큼 지난 뒤에 띄운다. 그 전에 다음 안내나 카드가 뜨거나 null로 부르면 띄우지 않는다.
+     * 지우는 것을 놓쳐도 [DotoriTokens.STATUS_LONGEST_MS]가 지나면 사라진다.
+     */
+    fun status(text: String?, afterMs: Long = 0L) {
+        main.removeCallbacks(later)
+        main.removeCallbacks(tooLong)
+        next = text
+        if (text != null && afterMs > 0) {
+            main.postDelayed(later, afterMs)
+        } else {
+            showStatus()
+        }
     }
+
+    private var next: String? = null
+    private val later = Runnable { showStatus() }
+    private val tooLong = Runnable { status(null) }
+
+    private fun showStatus() {
+        if (next == null && line?.status != true) return // 토리 옆의 다른 말은 건드리지 않는다
+        pose = if (next == null) ToriPose.Calm else ToriPose.Think
+        if (write(next?.let { Line(it, status = true, waiting = true) })) main.postDelayed(tooLong, DotoriTokens.STATUS_LONGEST_MS)
+    }
+
+    /** 다른 앱 위에서 주는 진동. 접근성 서비스에는 View가 없어 토리 버튼의 View로 울린다. */
+    fun play(haptic: DotoriHaptic) {
+        single.current?.let { DotoriHaptics(it).play(haptic) }
+    }
+
+    /** 도토리 앱이 앞에 있으면 true. 그동안 토리 버튼을 숨긴다(201 「도토리 앱 밖의 모든 화면」). 창은 그대로 둔다. */
+    var inApp = false
+        set(value) {
+            if (field == value) return
+            field = value
+            arrange()
+        }
 
     private fun write(next: Line?): Boolean {
         line = next
@@ -129,7 +168,7 @@ internal class ToriButtonOverlay(
             beside.hide()
             return false
         }
-        return beside.show(next.text, next.status, seat)
+        return beside.show(next.text, next.status, next.waiting, seat)
     }
 
     // Read the live view each time. Reattaching the overlay can change its window ID.
@@ -167,7 +206,10 @@ internal class ToriButtonOverlay(
     private fun attempt(): Boolean {
         if (!retries.wanted) return false
         val shown = single.show(::create)
-        if (shown) OverlayStage.enter(this)
+        if (shown) {
+            OverlayStage.enter(this)
+            arrange()
+        }
         if (single.lastFailure != null && retries.next()) {
             main.postDelayed(retry, RETRY_DELAY_MS)
         }
@@ -219,7 +261,7 @@ internal class ToriButtonOverlay(
     private fun arrange() {
         val view = single.current ?: return
         val base = home ?: return
-        val next = decide(base, areas)
+        val next = if (inApp) ToriMove.Hidden else decide(base, areas)
         if (next == move) return
         move = next
         when (next) {

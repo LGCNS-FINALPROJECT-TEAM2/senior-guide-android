@@ -97,10 +97,10 @@ internal class CardTouch(private val view: View) {
 }
 
 /**
- * 카드 창의 안쪽. [card]에 화면 끝 여백을 넘긴다. 카드가 시계까지 올라가지 않게 높이를 막는다. 넘치면 카드가 토리를 줄이고 가운데를 스크롤한다.
+ * 카드 창의 안쪽. [card]에 화면 끝 여백을 넘긴다. 뒤를 흐리지 않는 카드(501)는 [glass]를 false로 준다. 비치는 면은 뒤가 흐려져 있어야 읽힌다. 카드가 시계까지 올라가지 않게 높이를 막는다. 넘치면 카드가 토리를 줄이고 가운데를 스크롤한다.
  */
 @Composable
-internal fun CardStage(top: Boolean = false, card: @Composable (Modifier) -> Unit) {
+internal fun CardStage(top: Boolean = false, glass: Boolean = true, card: @Composable (Modifier) -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
     // 화면을 돌리면 바의 자리와 화면의 높이가 달라져 다시 계산한다.
@@ -121,7 +121,7 @@ internal fun CardStage(top: Boolean = false, card: @Composable (Modifier) -> Uni
             )
         }
     }
-    CompositionLocalProvider(LocalGlass provides (!top && context.canBlur())) {
+    CompositionLocalProvider(LocalGlass provides (glass && !top && context.canBlur())) {
         Box(stage) { card(Modifier.padding(start = margin, top = margin, end = margin, bottom = below)) }
     }
 }

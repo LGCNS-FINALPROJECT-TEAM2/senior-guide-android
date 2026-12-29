@@ -83,6 +83,7 @@ internal class BookingOverlay(
         cardView = null
         dismiss?.invoke()
         dismiss = null
+        button = null
         border.hide()
     }
 
@@ -154,9 +155,19 @@ internal class BookingOverlay(
         }
     }
 
+    private var button: PixelBox? = null
+
+    /** 알려 준 「예매」를 눌렀으면 true. 한 번만 알린다. */
+    fun takeTap(bounds: android.graphics.Rect): Boolean {
+        val target = button ?: return false
+        if (!target.overlaps(PixelBox(bounds.left, bounds.top, bounds.right, bounds.bottom))) return false
+        button = null
+        return true
+    }
+
     override fun highlight(box: PixelBox, step: String) {
         val area = box.area()
-        border.show(step, area, "예매 버튼을 눌러 주세요.", emptyList(), listOf(area))
+        button = box.takeIf { border.show(step, area, "예매 버튼을 눌러 주세요.", emptyList(), listOf(area)) }
     }
     override fun edit() {
         Toast.makeText(service, "예매를 보류했어요. 내용을 수정해 주세요.", Toast.LENGTH_SHORT).show()

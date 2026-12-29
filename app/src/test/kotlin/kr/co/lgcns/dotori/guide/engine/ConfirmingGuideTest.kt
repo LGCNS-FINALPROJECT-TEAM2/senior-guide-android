@@ -245,6 +245,13 @@ class ConfirmingGuideTest {
         assertEquals("YES", sent(see(seats)).answer)
     }
 
+    /** 313의 버튼은 「확인했어요」다(12/28). 버튼에 적힌 말을 그대로 말해도 된다. */
+    @Test
+    fun sayingTheButtonNameCountsAsYes() {
+        toCard()
+        assertEquals(listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen), say("c1", "확인했어요."))
+    }
+
     @Test
     fun unclearWordsLeaveTheCardOpen() {
         toCard()

@@ -284,6 +284,42 @@ class KorailTrialTest {
         assertNull(r.next(frame(payment).copy(choices = offered)))
     }
 
+    /** 맞게 누르면 표시마다 한 번만 알린다. 밝히지 않은 곳과 테두리가 닿은 옆자리는 알리지 않는다. */
+    @Test fun onlyTheFirstCorrectTapIsFelt() {
+        val overlay = object : HighlightDisplay {
+            override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>) = true
+            override fun hide() = Unit
+        }
+        var felt = 0
+        val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {})) { KorailV6.map }
+        display.onCorrect = { felt++ }
+        assertTrue(display.start(target))
+        val first = PixelBox(100, 200, 200, 300)
+        val second = PixelBox(300, 200, 400, 300)
+        display.render(frame(trains))
+        display.render(frame(sheet))
+        display.render(frame(seats).copy(choices = RailChoices(seats = listOf(first, second))))
+        display.feel(PixelBox(200, 200, 300, 300))
+        assertEquals("두 자리 사이의 고를 수 없는 자리", 0, felt)
+        display.feel(second)
+        display.feel(second)
+        assertEquals(1, felt)
+        display.render(null)
+        display.feel(first)
+        assertEquals("표시가 사라진 뒤", 1, felt)
+    }
+
+    /** 조회 버튼 차례: 말로 알린 세 칸은 함께 보이고 말풍선이 덮지 않는다. 예매 칸이 아닌 버튼만 덮을 수 있다. */
+    @Test fun searchStepLetsTheUserSeeWhatWasFilledIn() {
+        val r = route()
+        val shown = requireNotNull(r.next(frame(home())))
+        assertEquals("e08-search", shown.id)
+        assertEquals(3, shown.look.size)
+        assertEquals("장바구니 하나", 1, shown.yields.size)
+        assertTrue(shown.look.none { it in shown.yields })
+        assertTrue(requireNotNull(route().next(frame(home("부산", other)))).yields.isEmpty())
+    }
+
     @Test fun doNotRestoreTrainPromptWithoutSameWindowAndCompactHeader() {
         val incomplete = route()
         assertNotNull(incomplete.next(frame(trains)))

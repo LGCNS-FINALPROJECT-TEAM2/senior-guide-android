@@ -89,6 +89,14 @@ internal open class DotoriApplication : Application() {
     open fun suspendBooking() {}
     open val bookingWindow: Int? get() = null
 
+    /** 도토리 앱의 화면이 앞에 있는지. 그동안 토리 버튼을 숨긴다. */
+    var inFront = false
+        internal set(value) {
+            field = value
+            onFront?.invoke(value)
+        }
+    var onFront: ((Boolean) -> Unit)? = null
+
     protected var guideService: android.accessibilityservice.AccessibilityService? = null
         private set
 
