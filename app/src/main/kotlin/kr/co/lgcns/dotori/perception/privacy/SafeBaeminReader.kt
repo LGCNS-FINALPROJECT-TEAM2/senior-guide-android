@@ -36,6 +36,10 @@ internal class SafeBaeminReader(
     var visited = 0
         private set
 
+    /** 마지막 읽기에서 배민 위에 있던 창과, 마지막 강조 위치 판정(시험 기록용). 화면 글자는 없다. */
+    var covers = ""
+        private set
+
     private var sentScreen: Capture? = null
     private val places = BaeminPlaces()
 
@@ -178,9 +182,12 @@ internal class SafeBaeminReader(
             Rect().also(active::getBoundsInScreen).box() != viewport
         ) return fail(Miss.WINDOW_CHANGED)
         val ownButton = toriWindowId()
-        val covers = windows.filter {
+        val density = service.resources.displayMetrics.density
+        val above = windows.filter {
             coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton)
-        }.map { Rect().also(it::getBoundsInScreen).box() }
+        }.map { BaeminCover(it.type, it.root?.packageName?.toString(), Rect().also(it::getBoundsInScreen).box()) }
+        this.covers = above.joinToString(" ") { it.note(viewport, density) }
+        val covers = above.filterNot { it.isEdgeHandle(viewport, density) }.map { it.bounds }
         val parent = active.parent
         val parentBounds = parent?.let { Rect().also(it::getBoundsInScreen).box() }
         val attachedBottomWindow = parent != null && parent.layer < active.layer &&

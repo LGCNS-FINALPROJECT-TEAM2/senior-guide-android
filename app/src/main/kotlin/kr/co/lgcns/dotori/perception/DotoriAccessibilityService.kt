@@ -56,6 +56,9 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     /** 마지막 배민 읽기의 결과(시험 기록용). 화면 글자는 없다. */
     val baeminReadResult: String get() = "${baeminReader.miss ?: "OK"} 칸=${baeminReader.visited}"
 
+    /** 마지막으로 읽을 때 배민 위에 있던 창(시험 기록용). */
+    val baeminCovers: String get() = baeminReader.covers
+
     /** 배민 홈에서 배달지 이름을 확인하기 전이라 읽지 않았는지. */
     val baeminNeedsHome: Boolean get() = baeminReader.miss == SafeBaeminReader.Miss.PLACE_UNKNOWN
 

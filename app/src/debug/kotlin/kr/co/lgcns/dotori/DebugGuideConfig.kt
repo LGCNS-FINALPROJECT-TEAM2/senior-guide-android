@@ -349,7 +349,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         val view = BaeminDisplay(
             // 배민 홈은 버튼이 가득해 빈자리가 없다. 소리가 꺼져 있어도 안내가 보여야 한다.
             HighlightOverlay(service, service.getSystemService(WindowManager::class.java), service::avoid,
-                allowOverlap = true),
+                allowInteriorGap = true, allowOverlap = true),
             speech, getString(R.string.start_learning),
         ) { soundOn && menu?.canGuide == true }
         service.forgetBaeminPlaces()
@@ -367,7 +367,9 @@ internal class DebugGuideConfig : DotoriApplication() {
             override fun unchanged(snapshotId: String) = service.baeminUnchanged(snapshotId).also {
                 if (!it) trial("배치바뀜 ${service.baeminReadResult}")
             }
-            override fun locate(target: C1Target, snapshotId: String) = service.resolveBaeminTarget(target, snapshotId)
+            override fun locate(target: C1Target, snapshotId: String) = service.resolveBaeminTarget(target, snapshotId).also {
+                trial("${BaeminTrialLog.position(it)} 위에있는창=${service.baeminCovers}")
+            }
         }
         val output = object : BaeminOutput {
             private var notices = 0
@@ -389,8 +391,8 @@ internal class DebugGuideConfig : DotoriApplication() {
                 setGuideWaiting(false)
                 session?.screenChanged()
             }
-            override fun show(step: String, line: String, target: PixelBox?, buttons: List<PixelBox>) {
-                view.show(step, line, target, buttons)
+            override fun show(step: String, line: String, target: PixelBox?, avoid: List<PixelBox>) {
+                view.show(step, line, target, avoid)
                 menu?.stepChanged(step, line)
                 message = line
             }

@@ -302,6 +302,25 @@ class BubblePlacementTest {
     }
 
     @Test
+    fun `메뉴 화면에서는 담기와 가격을 비켜 가운데 빈자리에 둔다`() {
+        fun alone(keep: List<Box>) = BubblePlacement.alone(
+            bubbleWidth = 640f, bubbleHeight = 154f, screenWidth = 1080f, screenHeight = 2340f, margin = 27f,
+            keepClear = keep, safeTop = 97f, safeBottom = 162f, allowInteriorGap = true, allowOverlap = true,
+        )
+        // S24 울트라의 메뉴 화면 실측(16:47). 마지막이 「담기」다.
+        val add = Box(54f, 1968f, 1026f, 2120f)
+        val menu = listOf(Box(40f, 130f, 135f, 250f), Box(680f, 130f, 1040f, 250f), Box(424f, 640f, 1014f, 690f),
+            Box(68f, 705f, 325f, 785f), Box(68f, 831f, 639f, 899f), Box(68f, 975f, 162f, 1035f), Box(605f, 934f, 1012f, 1081f),
+            Box(68f, 1165f, 162f, 1220f), Box(808f, 1165f, 1012f, 1220f), Box(50f, 1360f, 870f, 1475f), Box(50f, 1515f, 270f, 1565f), add)
+        val spot = alone(menu)
+        assertTrue(spot.clear)
+        assertTrue("아무것도 덮지 않는다", menu.none { it.overlaps(spot.box) })
+        val rows = List(18) { Box(0f, 97f + it * 120f, 1080f, 217f + it * 120f) }
+        val full = alone(rows).box
+        assertTrue("빈자리가 없으면 목록 가운데가 아니라 끝에 둔다", full.top == 124f || full.bottom == 2340f - 162f - 27f)
+    }
+
+    @Test
     fun `강조가 있어도 허용한 화면에서는 버튼이 가득할 때 말풍선이 보인다`() {
         val target = Box(600f, 620f, 910f, 740f)
         fun place(overlap: Boolean) = BubblePlacement.place(

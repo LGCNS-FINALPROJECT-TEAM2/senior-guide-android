@@ -33,8 +33,8 @@ internal interface BaeminOutput {
     fun ask(screen: MaplessScreen, answer: (MaplessAnswer) -> Unit): Boolean
     fun cancelRequest()
 
-    /** [target]이 null이면 말풍선만 보인다. 같은 [step]은 한 번만 읽는다. */
-    fun show(step: String, line: String, target: PixelBox?, buttons: List<PixelBox>)
+    /** [target]이 null이면 말풍선만 보인다. 같은 [step]은 한 번만 읽는다. 말풍선은 되도록 [avoid]를 덮지 않는다. */
+    fun show(step: String, line: String, target: PixelBox?, avoid: List<PixelBox>)
 
     /** 이 안내의 첫 답이다. 「익히는 중」을 한 번 알린다. */
     fun firstLearning()
@@ -63,6 +63,7 @@ internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE }
  * - 배민의 광고는 스스로 바뀐다. 그래서 변경 알림만으로 안내를 버리지 않고 다시 읽어 달라졌을 때만 버린다.
  * - 사용자가 배민을 누르면 배치가 같아 보여도 새로 읽어 묻는다.
  * - 사용자가 누르지 않았는데 같은 창에서 [MAX_AUTOMATIC]번 잇달아 다시 묻게 되면 멈추고, 누르면 다시 시작한다.
+ * - 메뉴를 직접 밀어 화면이 옮겨 가면 이 횟수에 넣지 않는다. 대신 누르지 않고 [MAX_SCROLLED]번까지만 따라간다.
  * - 배민은 다음 화면으로 넘어가는 누름을 알려 주지 않을 때가 있다(16.36.1 실측). 그래서 창이 바뀌면 누른 것으로 본다.
  * - 멈추면 배민이 앞에 있는 동안 이유를 화면에 보인다. 배민을 벗어나면 지운다.
  *
@@ -86,6 +87,9 @@ internal class BaeminGuide(
     private var tries = 0
     private var automatic = 0
     private var countedWindow: Int? = null
+    private var scrolled = false
+    private var scrolls = 0
+    private var asked: MaplessScreen? = null
     private var step = 0
     private var lastLine: String? = null
     private var tapped = false
@@ -96,6 +100,7 @@ internal class BaeminGuide(
 
     fun start() {
         automatic = 0
+        scrolls = 0
         settle()
     }
 
@@ -159,6 +164,7 @@ internal class BaeminGuide(
             start()
             return
         }
+        if (kind == Event.SCROLL) scrolled = true
         when (state) {
             State.SETTLING -> if (task == null) {
                 tries = 0
@@ -173,6 +179,8 @@ internal class BaeminGuide(
                 val window = source.window()
                 if (halted == BaeminNotice.UNSTABLE && window != null && window != countedWindow) start()
                 else if (notice == null) halted?.let(::notify)
+            } else if (kind == Event.SCROLL && halted == BaeminNotice.UNSTABLE && scrolls < MAX_SCROLLED && task == null) {
+                schedule(SETTLE_MS, ::resumeIfMoved)
             }
             State.OFF -> Unit
         }
@@ -232,14 +240,34 @@ internal class BaeminGuide(
         if (current.window != countedWindow) {
             countedWindow = current.window
             automatic = 0
+            scrolls = 0
             tapped = true
+        } else if (scrolled && current.movedFrom(asked) && scrolls < MAX_SCROLLED) {
+            automatic = 0
+            scrolls++
         }
+        scrolled = false
         if (automatic >= MAX_AUTOMATIC) {
             halt(BaeminNotice.UNSTABLE)
             output.status(BaeminStatus.UNSTABLE)
             return
         }
         send(current)
+    }
+
+    /** 멈춘 뒤 메뉴를 직접 밀었으면 이어 간다. 광고만 넘어갔으면 멈춘 채로 둔다. */
+    private fun resumeIfMoved() {
+        if (source.read(newId())?.movedFrom(asked) != true) return
+        settle()
+    }
+
+    /** 앞서 물은 화면의 글자가 절반 넘게 자리를 옮겼는지. 저절로 넘어가는 광고는 나머지 글자가 그대로다. */
+    private fun MaplessScreen.movedFrom(before: MaplessScreen?): Boolean {
+        fun MaplessScreen.placed() = elements.filter { it.text != null || it.desc != null }
+            .map { Triple(it.text, it.desc, it.bounds) }
+        val old = before?.placed()?.toSet() ?: return false
+        val now = placed()
+        return now.isNotEmpty() && now.count { it in old } * 2 < now.size
     }
 
     private fun again() {
@@ -259,6 +287,7 @@ internal class BaeminGuide(
         if (request !== owner) return
         if (sent) {
             clearNotice()
+            asked = current
             automatic++
             if (state == State.ASKED) output.status(BaeminStatus.ASKING)
         } else {
@@ -318,7 +347,11 @@ internal class BaeminGuide(
                 // 가려졌거나 잘렸으면 짚지 않고, 화면이 바뀔 때 다시 확인한다.
                 else -> output.hide()
             }
-        } else if (source.unchanged(current.snapshotId)) output.show(name, line(now), null, buttons)
+        } else if (source.unchanged(current.snapshotId)) {
+            // 「담기」 같은 버튼과 위치를 아는 글자를 비켜 빈자리를 찾는다.
+            val texts = current.elements.filter { !it.canTap && (it.text != null || it.desc != null) }.map { it.bounds }
+            output.show(name, line(now), null, buttons + texts)
+        }
         else changed()
     }
 
@@ -342,5 +375,6 @@ internal class BaeminGuide(
         const val NOTICE_MS = 1_000L
         const val MAX_READS = 10
         const val MAX_AUTOMATIC = 5
+        const val MAX_SCROLLED = 30
     }
 }

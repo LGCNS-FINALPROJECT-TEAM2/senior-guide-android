@@ -102,7 +102,7 @@ object BubblePlacement {
      * 강조 없이 말풍선만 보일 때의 자리(확정본 401 「말로 안내」). 가리키는 곳이 없어 꼬리는 그리지 않는다.
      * 화면 맨 위(상태 표시줄 아래)를 먼저, 막히면 맨 아래(내비게이션 바 위)를 본다. 「오른쪽 아래 담기」처럼 아래 버튼을
      * 말하는 화면에서 말풍선이 그 버튼을 덮지 않게 하기 위해서다(12/23 해원님). 둘 다 [keepClear]를 덮으면 clear=false.
-     * [allowOverlap]이면 빈자리가 없을 때 가장 적게 덮는 자리를 쓴다. 버튼이 가득한 화면에서 안내가 사라지지 않게 한다.
+     * [allowOverlap]이면 빈자리가 없을 때 위아래 끝 중 덜 덮는 자리를 쓴다. 버튼이 가득한 화면에서 안내가 사라지지 않게 한다.
      */
     fun alone(
         bubbleWidth: Float,
@@ -146,7 +146,7 @@ object BubblePlacement {
                     .firstOrNull { covered(it) == 0f }
             }
         } else null
-        val box = centered ?: shifted ?: options.minBy { covered(it) }
+        val box = centered ?: shifted ?: (if (allowOverlap) edges else options).minBy { covered(it) }
         return BubbleSpot(box, TailDirection.NONE, (box.left + box.right) / 2, fits && (allowOverlap || covered(box) == 0f))
     }
 

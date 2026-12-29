@@ -4,6 +4,7 @@ import kr.co.lgcns.dotori.data.remote.MaplessElement
 import kr.co.lgcns.dotori.data.remote.MaplessScreen
 import kr.co.lgcns.dotori.guide.response.GuideAction
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.bounds.Position
 
 /**
  * 배민 실기기 시험 기록에 쓸 말(Debug 전용). 개수, 후보 번호, 종류, 있음·없음, 추적번호만 만든다.
@@ -31,6 +32,11 @@ internal object BaeminTrialLog {
             else -> null
         }
         return "답 ${action.javaClass.simpleName}" + (reason?.let { " 이유=${it.code()}" } ?: "")
+    }
+
+    fun position(value: Position) = when (value) {
+        is Position.Highlight -> "위치 강조 ${value.bounds.pixels()}"
+        else -> "위치 보류=$value"
     }
 
     fun response(path: String, status: Int?, trace: String?) =

@@ -110,6 +110,7 @@ class BaeminGuideTest {
     private val shown = mutableListOf<HighlightCommand.Show>()
     private var visible: HighlightCommand.Show? = null
     private var bubbleFits = true
+    private var avoided = emptyList<Box>()
     private val spoken = mutableListOf<String>()
     private val speech = GuideSpeech({ line, started, _ -> spoken += line; started() }, {})
     private var soundOn = true
@@ -117,6 +118,7 @@ class BaeminGuideTest {
         override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
             if (command.target == null && !bubbleFits) return false
             shown += command
+            avoided = keepClear
             visible = command
             return true
         }
@@ -134,8 +136,8 @@ class BaeminGuideTest {
         override fun ask(screen: MaplessScreen, answer: (MaplessAnswer) -> Unit) =
             confirmed && session.guideNextWithoutMap(screen, env, answer)
         override fun cancelRequest() = session.screenChanged()
-        override fun show(step: String, line: String, target: PixelBox?, buttons: List<PixelBox>) {
-            display.show(step, line, target, buttons)
+        override fun show(step: String, line: String, target: PixelBox?, avoid: List<PixelBox>) {
+            display.show(step, line, target, avoid)
         }
         override fun firstLearning() = display.announceLearning()
         override fun hide() = display.hide()
@@ -478,6 +480,52 @@ class BaeminGuideTest {
         assertNull("다음 화면에서는 알림을 지운다", visible)
         advance(1_000)
         assertEquals(BaeminGuide.MAX_AUTOMATIC + 1, next.size)
+    }
+
+    @Test fun bubbleAloneAvoidsButtonsAndTexts() {
+        begin(page("담기" to 2000) + BaeminNode(2, PixelBox(40, 2010, 400, 2060), hasLabel = true, label = BaeminLabel("가상 가격", null)))
+        advance(1_000)
+        next.last().pick()
+        assertTrue("버튼", avoided.contains(Box(0f, 2000f, 1080f, 2120f)))
+        assertTrue("글자", avoided.contains(Box(40f, 2010f, 400f, 2060f)))
+    }
+
+    private fun list(first: Int) = page(*(0..9).map { "가상 메뉴 ${first + it}" to 700 + first % 13 * 5 + it * 130 }.toTypedArray())
+
+    @Test fun scrollingTheMenuDoesNotUseUpAutomaticAsks() {
+        begin(list(0))
+        advance(1_000)
+        next.last().pick()
+        repeat(12) {
+            nodes = list((it + 1) * 4)
+            event(BaeminGuide.Event.SCROLL)
+            advance(3_000)
+            next.last().pick()
+        }
+        assertEquals(13, next.size)
+        assertTrue(notices.isEmpty())
+        repeat(60) {
+            nodes = list(100 + it * 4)
+            event(BaeminGuide.Event.SCROLL)
+            advance(3_000)
+        }
+        assertEquals("끝없이 묻지는 않는다", listOf(BaeminNotice.UNSTABLE), notices)
+        assertTrue("${next.size}", next.size <= 1 + BaeminGuide.MAX_SCROLLED + BaeminGuide.MAX_AUTOMATIC)
+    }
+
+    @Test fun slidingAdStillStopsEvenWithScrollEvents() {
+        begin(list(0))
+        repeat(20) {
+            nodes = list(0).dropLast(1) + list(0).last().copy(bounds = PixelBox(0, 2000 + it, 1080, 2120 + it))
+            event(BaeminGuide.Event.SCROLL)
+            advance(3_000)
+        }
+        assertEquals(BaeminGuide.MAX_AUTOMATIC, next.size)
+        assertEquals(listOf(BaeminNotice.UNSTABLE), notices)
+        nodes = list(4)
+        event(BaeminGuide.Event.SCROLL)
+        advance(3_000)
+        assertEquals("멈춘 뒤 직접 밀면 이어 간다", BaeminGuide.MAX_AUTOMATIC + 1, next.size)
     }
 
     @Test fun unreadableScreenTellsOnceAndClearsWhenGuideContinues() {
