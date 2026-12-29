@@ -1,6 +1,11 @@
 package kr.co.lgcns.dotori
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.WindowManager
+import android.widget.Toast
+import kr.co.lgcns.dotori.interaction.overlay.Box
 import kr.co.lgcns.dotori.guide.highlight.BaeminHighlight
 import kr.co.lgcns.dotori.guide.highlight.HighlightPresenter
 import kr.co.lgcns.dotori.guide.highlight.planBaeminHighlight
@@ -15,6 +20,9 @@ import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
  *
  * 후보는 이름 글자(가게명 · 메뉴명 · 옵션명처럼 클릭 버튼 안에 있는 글자)를 먼저 쓰고, 없으면 클릭 버튼을 쓴다.
  * 부를 때마다 다음 후보로 넘어간다. 화면은 부를 때마다 새로 읽는다(snapshotId도 새로 만든다).
+ *
+ * 강조한 동안에는 [WATCH_MS]마다 화면을 다시 읽어, 가게에 들어가 화면이 바뀌거나 스크롤로 대상이 움직이거나 가려지면
+ * 테두리를 바로 지운다(12/29 석주님 리뷰). 지운 뒤에는 엉뚱한 곳을 강조하지 않도록 스스로 다시 그리지 않는다.
  */
 internal class BaeminTrial(private val service: DotoriAccessibilityService) {
     private val reader = SafeBaeminReader(service, toriWindowId = { null }) { true }
@@ -23,9 +31,15 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
     )
     private var turn = 0
     private var next = 0
+    private val handler = Handler(Looper.getMainLooper())
+    private var watch: Watch? = null
+
+    /** 강조한 대상. 다시 읽은 화면에서 같은 번호가 같은 자리 · 같은 후보 수로 남아 있을 때만 유지한다. */
+    private class Watch(val idx: Int, val target: Box, val candidates: Int, val until: Long)
 
     /** 다음 시험 후보를 강조한다. 결과 한 줄을 돌려준다. 메인 스레드에서만 부른다. */
     fun highlightNext(wideRowsOnly: Boolean = false): String {
+        stopWatch()
         val snapshot = "baemin-lab-" + (++turn)
         val screen = reader.readScreen(snapshot) ?: run {
             presenter.hide()
@@ -53,6 +67,7 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
         return when (val plan = planBaeminHighlight(screen, C1Target(pick.idx), snapshot)) {
             is BaeminHighlight.Show -> {
                 val shown = presenter.show(plan.step, plan.target, "여기를 눌러 보세요", plan.neighbors, plan.keepClear)
+                if (shown) startWatch(Watch(pick.idx, plan.target, screen.candidates.size, SystemClock.uptimeMillis() + WATCH_LIMIT_MS))
                 if (shown) "후보 ${pick.idx} 강조 ($position/${pool.size})" else "후보 ${pick.idx}: 강조를 그리지 못했어요"
             }
             is BaeminHighlight.Hold -> {
@@ -62,7 +77,44 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
         }
     }
 
-    fun hide() = presenter.hide()
+    /** 테두리를 지우고 화면 감시도 멈춘다. 이 뒤에는 저절로 다시 그리지 않는다. */
+    fun hide() {
+        stopWatch()
+        presenter.hide()
+    }
+
+    private fun startWatch(target: Watch) {
+        stopWatch()
+        watch = target
+        handler.postDelayed(::tick, WATCH_MS)
+    }
+
+    private fun stopWatch() {
+        watch = null
+        handler.removeCallbacksAndMessages(null)
+    }
+
+    private fun tick() {
+        val current = watch ?: return
+        if (SystemClock.uptimeMillis() > current.until) return stopWatch()
+        val snapshot = "baemin-lab-watch-" + (++turn)
+        val screen = reader.readScreen(snapshot)
+        val reason = when {
+            screen == null -> "배민 화면이 바뀌어"
+            screen.candidates.size != current.candidates -> "화면 내용이 바뀌어"
+            else -> when (val plan = planBaeminHighlight(screen, C1Target(current.idx), snapshot)) {
+                is BaeminHighlight.Show -> if (plan.target == current.target) null else "대상이 움직여"
+                is BaeminHighlight.Hold -> "대상이 ${plan.reason} 상태라"
+            }
+        }
+        if (reason == null) {
+            handler.postDelayed(::tick, WATCH_MS)
+            return
+        }
+        stopWatch()
+        presenter.hide()
+        Toast.makeText(service, "$reason 테두리를 지웠어요", Toast.LENGTH_SHORT).show()
+    }
 
     /** 읽기 실패 진단(debug 전용). 앞 창의 앱 이름 · 창 종류 · 활성 여부만 적는다. 화면 글자는 적지 않는다. */
     private fun whyUnread(): String {
@@ -72,5 +124,10 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
         if (app != SafeBaeminReader.BAEMIN) return "앞 창이 배민이 아니에요: $app"
         if (window == null) return "배민 창 정보가 없어요."
         return "배민 창 종류 ${window.type}(일반 앱=1) · 활성 ${window.isActive} · 창 번호 일치 ${window.id == root.windowId}"
+    }
+
+    private companion object {
+        const val WATCH_MS = 300L
+        const val WATCH_LIMIT_MS = 120_000L
     }
 }
