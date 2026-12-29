@@ -82,9 +82,11 @@ internal class SafeBaeminReader(
             val labels = if (visible) listOfNotNull(node.text, node.contentDescription) else emptyList()
             if (labels.any { protectedLabel(it.toString()) }) return false
             val index = nodes.size
+            val bounds = Rect().also(node::getBoundsInScreen).box()
+            val (scrollUp, scrollDown) = verticalScroll(node, bounds)
             nodes += BaeminNode(
                 parentIndex = parent,
-                bounds = Rect().also(node::getBoundsInScreen).box(),
+                bounds = bounds,
                 clickable = node.isClickable,
                 hasLabel = labels.any { it.isNotBlank() },
                 enabled = node.isEnabled,
@@ -98,6 +100,8 @@ internal class SafeBaeminReader(
                 requiredOptionLabel = labels.any { it.toString().trim() in listOf("필수", "필수 선택") },
                 minimumOrderLabel = labels.any { "최소주문금액" in it.filterNot(Char::isWhitespace) },
                 addToCartLabel = labels.any { it.toString().trim() == "담기" },
+                scrollUp = scrollUp,
+                scrollDown = scrollDown,
             )
             for (i in 0 until node.childCount) {
                 if (!visit(node.getChild(i) ?: return false, index, depth + 1)) return false
@@ -127,6 +131,24 @@ internal class SafeBaeminReader(
     }
 
     private fun Rect.box() = PixelBox(left, top, right, bottom)
+
+    /**
+     * 세로 목록이 위 · 아래로 더 스크롤할 수 있는지. 방향 동작(위 · 아래)이 있으면 그것을 쓰고,
+     * 앞 · 뒤 동작만 있으면 좌우 동작이 없고 세로로 긴 목록일 때만 세로로 본다(가로 칩 줄은 빼기).
+     */
+    private fun verticalScroll(node: AccessibilityNodeInfo, bounds: PixelBox): Pair<Boolean, Boolean> {
+        if (!node.isScrollable) return false to false
+        val actions = node.actionList
+        val up = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP in actions
+        val down = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN in actions
+        if (up || down) return up to down
+        val sideways = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT in actions ||
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT in actions
+        val tall = bounds.bottom - bounds.top > bounds.right - bounds.left
+        if (sideways || !tall) return false to false
+        return (AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD in actions) to
+            (AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD in actions)
+    }
 
     companion object {
         const val BAEMIN = "com.sampleapp"
