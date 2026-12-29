@@ -1,7 +1,12 @@
 package kr.co.lgcns.dotori
 
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -24,6 +29,34 @@ class BaeminLabActivity : Activity() {
     private lateinit var log: TextView
     private lateinit var cardTitle: TextView
     private lateinit var cardButtons: LinearLayout
+    private lateinit var remoteLog: TextView
+    private var openCard: ConnectionEffect.Card? = null
+    private var remoteCount = 0
+    private var lastNote = ""
+
+    /**
+     * adb 시험용(debug 전용). 이 화면을 앞으로 부르지 않고 배민을 띄운 채로 강조 · 끊김 · 다시 해 보기를 낸다.
+     * 화면을 오가면 강조 감시가 테두리를 지우기 때문에, 「강조가 떠 있을 때 끊김」은 이렇게만 볼 수 있다.
+     * 예: adb shell am broadcast -a kr.co.lgcns.dotori.lab.BAEMIN -p kr.co.lgcns.dotori.debug --es do highlight
+     */
+    private val remote = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val trial = trial() ?: return note("접근성 서비스가 꺼져 있어요.")
+            when (val action = intent.getStringExtra("do")) {
+                "highlight" -> note(trial.highlightNext(wideRowsOnly = true))
+                "lose_guiding" -> applyRemote(trial.loseConnection(ConnectionPhase.GUIDING, canContinue = false))
+                "try_again" -> {
+                    val card = openCard ?: return note("열린 406 카드가 없어요.")
+                    applyRemote(trial.chooseConnection(card.key, ConnectionChoice.TRY_AGAIN))
+                }
+                "hide" -> { trial.hide(); note("지움") }
+                "clear_log" -> { remoteLog.text = ""; remoteCount = 0 }
+                else -> note("모르는 명령: $action")
+            }
+            // am broadcast가 결과로 받아 적는다(배민 시험을 앞으로 부르지 않아도 결과를 본다).
+            if (isOrderedBroadcast) resultData = lastNote
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,7 +88,32 @@ class BaeminLabActivity : Activity() {
         cardButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(cardTitle)
         root.addView(cardButtons)
+        remoteLog = TextView(this).apply { textSize = 14f; setPadding(0, 32, 0, 0) }
+        root.addView(remoteLog)
         setContentView(ScrollView(this).apply { addView(root) })
+        registerRemote()
+    }
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private fun registerRemote() {
+        val filter = IntentFilter(REMOTE_ACTION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(remote, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(remote, filter)
+        }
+    }
+
+    private fun applyRemote(result: BaeminTrial.ConnectionResult) {
+        showCard(result.card)
+        note(result.note)
+        if (result.reread) note(requireNotNull(trial()).highlightNext(wideRowsOnly = true))
+    }
+
+    /** adb 명령 결과를 줄마다 남긴다(배민 시험을 나중에 앞으로 불러 한 번에 읽는다). */
+    private fun note(text: String) {
+        lastNote = stamp(text)
+        remoteLog.append("원격 ${++remoteCount}: $lastNote\n")
     }
 
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
@@ -132,6 +190,7 @@ class BaeminLabActivity : Activity() {
     }
 
     private fun showCard(card: ConnectionEffect.Card?) {
+        openCard = card
         cardButtons.removeAllViews()
         if (card == null) {
             cardTitle.text = ""
@@ -172,6 +231,7 @@ class BaeminLabActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        unregisterReceiver(remote)
         super.onDestroy()
     }
 
@@ -180,5 +240,6 @@ class BaeminLabActivity : Activity() {
         const val RETRY_MS = 1000L
         const val RETRIES = 5
         const val UNREAD = "배민 화면을 읽지 못했어요"
+        const val REMOTE_ACTION = "kr.co.lgcns.dotori.lab.BAEMIN"
     }
 }

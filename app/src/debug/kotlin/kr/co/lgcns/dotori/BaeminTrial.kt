@@ -77,23 +77,28 @@ internal class BaeminTrial(
             highlighted = false
             return "이 화면에는 시험할 후보가 없어요."
         }
-        val pick = pool[next % pool.size]
-        next++
-        val position = (next - 1) % pool.size + 1
-        return when (val plan = planBaeminHighlight(screen, C1Target(pick.idx), snapshot)) {
-            is BaeminHighlight.Show -> {
-                val shown = presenter.show(plan.step, plan.target, "여기를 눌러 보세요", plan.neighbors, plan.keepClear)
-                highlighted = shown
-                if (shown) startWatch(Watch(pick.idx, plan.target, screen.candidates.size, SystemClock.uptimeMillis() + WATCH_LIMIT_MS))
-                if (shown) connection.highlightShown()
-                if (shown) "후보 ${pick.idx} 강조 ($position/${pool.size})" else "후보 ${pick.idx}: 강조를 그리지 못했어요"
-            }
-            is BaeminHighlight.Hold -> {
-                presenter.hide()
-                highlighted = false
-                "후보 ${pick.idx} 보류: ${plan.reason} ($position/${pool.size})"
+        // 가려진(COVERED) 줄은 보류하고 다음 줄로 넘어가 그릴 수 있는 줄을 찾는다(한 바퀴까지).
+        val held = mutableListOf<String>()
+        repeat(pool.size) {
+            val pick = pool[next % pool.size]
+            next++
+            val position = (next - 1) % pool.size + 1
+            when (val plan = planBaeminHighlight(screen, C1Target(pick.idx), snapshot)) {
+                is BaeminHighlight.Show -> {
+                    val shown = presenter.show(plan.step, plan.target, "여기를 눌러 보세요", plan.neighbors, plan.keepClear)
+                    highlighted = shown
+                    if (!shown) return "후보 ${pick.idx}: 강조를 그리지 못했어요"
+                    startWatch(Watch(pick.idx, plan.target, screen.candidates.size, SystemClock.uptimeMillis() + WATCH_LIMIT_MS))
+                    connection.highlightShown()
+                    val skipped = if (held.isEmpty()) "" else " · 보류 ${held.joinToString()}"
+                    return "후보 ${pick.idx} 강조 ($position/${pool.size}) 위치 ${plan.target.left.toInt()},${plan.target.top.toInt()},${plan.target.right.toInt()},${plan.target.bottom.toInt()}$skipped"
+                }
+                is BaeminHighlight.Hold -> held += "${pick.idx} ${plan.reason}"
             }
         }
+        presenter.hide()
+        highlighted = false
+        return "모든 후보 보류: ${held.joinToString()}"
     }
 
     /** 3.4.2.2 대기 · 402로 바꿔 본다. 이전 강조가 지워지고 말풍선 한 줄만 남는지 본다(읽기는 하지 않는다). */
