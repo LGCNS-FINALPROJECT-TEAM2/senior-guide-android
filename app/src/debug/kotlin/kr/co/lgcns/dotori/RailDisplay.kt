@@ -21,6 +21,7 @@ import kr.co.lgcns.dotori.perception.resolver.RailTrainRoute
 
 internal fun PixelBox.area() = Box(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
 
+private const val SEARCH_TRAINS = "e08-search"
 private const val PICK_SEAT = "e10a-pick-seat"
 
 internal class RailDisplay(
@@ -56,6 +57,11 @@ internal class RailDisplay(
     private var highlightedTarget: PixelBox? = null
     private var homeWindow: Int? = null
     private var arrivalWindow: Int? = null
+    private var trainSearchTarget: PixelBox? = null
+    private enum class TrainSearch { READY, LOADING }
+    private var trainSearch: TrainSearch? = null
+    val watchingTrainSearch get() = trainSearch != null
+    val awaitingTrainList get() = trainSearch == TrainSearch.LOADING
     private data class SeatFrame(val window: Int, val car: Int?, val choices: List<PixelBox>)
     private var shownSeats: SeatFrame? = null
     private var tappedSeats: SeatFrame? = null
@@ -75,6 +81,7 @@ internal class RailDisplay(
 
     fun start(goal: JsonObject?): Boolean {
         hide()
+        finishTrainSearch()
         tappedSeats = null
         presenter.restart()
         trial = KorailTrial.create(map, goal)
@@ -83,6 +90,11 @@ internal class RailDisplay(
 
     fun tap(hit: PixelBox): Boolean {
         if (!hit.valid) return false
+        if (presenter.isShowing && trainSearchTarget?.contains(hit) == true) {
+            trainSearch = TrainSearch.LOADING
+            hide()
+            return true
+        }
         val seats = shownSeats
         if (seats != null && seats.choices.count { it.contains(hit) } == 1) {
             // The click can arrive before the seat node reflects the new selection.
@@ -101,10 +113,16 @@ internal class RailDisplay(
         highlightedTarget = null
         homeWindow = null
         arrivalWindow = null
+        trainSearchTarget = null
         shownSeats = null
     }
 
-    fun continueFromHere() = trial?.continueFromHere()
+    fun finishTrainSearch() { trainSearch = null }
+
+    fun continueFromHere() {
+        finishTrainSearch()
+        trial?.continueFromHere()
+    }
 
     fun discardChoices() { scan = null }
 
@@ -118,10 +136,22 @@ internal class RailDisplay(
     fun render(screen: RailTargets?): GuideTurn? {
         val current = trial ?: return null
         if (screen == null || screen.scrolling || screen.labels.isEmpty()) {
+            if (watchingTrainSearch) trainSearch = TrainSearch.LOADING
             hide()
             return null
         }
         val display = current.next(screen)
+        if (watchingTrainSearch) {
+            when {
+                !current.isTrainSearchLoading -> finishTrainSearch()
+                awaitingTrainList -> return null
+                !current.onHome -> {
+                    trainSearch = TrainSearch.LOADING
+                    hide()
+                    return null
+                }
+            }
+        }
         if (display == null || display.unreadTrains.isEmpty()) discardChoices()
         if (!current.onSeats || tappedSeats?.window != screen.window) tappedSeats = null
         if (current.offTrack) {
@@ -197,6 +227,10 @@ internal class RailDisplay(
             val area = display.target.area()
             if (presenter.show(display.id, area, display.say, display.keep - area, display.keep)) {
                 highlightedTarget = display.target
+                if (display.id == SEARCH_TRAINS) {
+                    trainSearchTarget = display.target
+                    trainSearch = TrainSearch.READY
+                } else finishTrainSearch()
                 if (current.onHome) homeWindow = screen.window
                 if (display.isArrival) arrivalWindow = screen.window
                 current.highlightShown()
@@ -237,6 +271,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
     private val stationDirection = StationDirection()
     val onHome get() = engine.screen == "K1_MAIN"
     val onSeats get() = engine.screen == "K6_RESERVE"
+    val isTrainSearchLoading get() = onHome || engine.screen == "K0_LOADING" || engine.screen == null
     private var last: GuideTurn? = null
     private var lastWindow: Int? = null
     private var displayedEdge: Connectome.Edge? = null

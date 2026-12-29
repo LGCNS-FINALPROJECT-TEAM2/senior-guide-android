@@ -292,6 +292,49 @@ class KorailTrialTest {
         assertNull(r.next(frame(payment).copy(choices = offered)))
     }
 
+    @Test fun trainSearchClickHidesHomeUntilTheListCanBeReadInTheSameWindow() {
+        val overlay = RecordingHighlight()
+        val spoken = mutableListOf<String>()
+        val display = RailDisplay(overlay, GuideSpeech({ text, _, _ -> spoken.add(text) }, {})) { KorailV6.map }
+        assertTrue(display.start(target))
+        val home = frame(home())
+        val search = requireNotNull(home.labels.single { it.text == "열차 조회" }.button)
+        display.render(home)
+        assertNotNull(overlay.shown)
+        assertFalse(display.tap(requireNotNull(home.labels.single { it.text == "장바구니" }.button)))
+        assertTrue(display.tap(search))
+        assertNull(overlay.shown)
+        assertTrue(display.awaitingTrainList)
+
+        display.render(home)
+        display.render(null)
+        display.render(home)
+        assertNull(overlay.shown)
+
+        val box = PixelBox(10, 220, 320, 300)
+        val train = RailTrainCard(box, true, RailTrainStops(setOf("서울"), setOf("대전")))
+        display.render(frame(trains).copy(choices = RailChoices(trains = listOf(train))))
+        assertFalse(display.awaitingTrainList)
+        assertEquals("e09-pick-train", overlay.shown?.step)
+        assertEquals(listOf(box.area()), overlay.shown?.choices)
+        assertEquals("타실 열차를 골라 주세요", spoken.last())
+    }
+
+    @Test fun trainSearchKeepsWatchingThroughLoadingWithoutAClickEvent() {
+        val overlay = RecordingHighlight()
+        val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {})) { KorailV6.map }
+        assertTrue(display.start(target))
+        display.render(frame(home()))
+        assertTrue(display.watchingTrainSearch)
+
+        display.render(null)
+        assertNull(overlay.shown)
+        assertTrue(display.watchingTrainSearch)
+        display.render(frame(trains))
+        assertEquals("e09-pick-train", overlay.shown?.step)
+        assertFalse(display.watchingTrainSearch)
+    }
+
     @Test fun seatClickHidesOldChoicesEvenBeforeSelectionIsReported() {
         val overlay = RecordingHighlight()
         val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {})) { KorailV6.map }
