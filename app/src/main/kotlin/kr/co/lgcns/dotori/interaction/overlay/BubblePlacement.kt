@@ -128,7 +128,34 @@ object BubblePlacement {
         fun covered(b: Box) = keepClear.sumOf { it.overlapArea(b).toDouble() }.toFloat()
         // 말풍선이 표시 가능한 높이(상태 표시줄 아래 ~ 내비게이션 바 위)보다 크면 보류한다.
         val fits = bubbleHeight <= bottom - top
-        val box = options.firstOrNull { covered(it) == 0f } ?: options.minBy { covered(it) }
+        val centered = options.firstOrNull { covered(it) == 0f }
+        // Only the scroll direction overlay opts in. Keep every control in the avoidance list.
+        val shifted = if (fits && centered == null && allowInteriorGap) {
+            options.firstNotNullOfOrNull { band ->
+                val blockers = keepClear.filter { it.top < band.bottom && band.top < it.bottom }
+                blockers.asSequence()
+                    .flatMap { sequenceOf(it.left - width, it.right) }
+                    .filter { it >= margin && it + width <= screenWidth - margin }
+                    .distinct()
+                    .sortedBy { kotlin.math.abs(it - left) }
+                    .map { Box(it, band.top, it + width, band.bottom) }
+                    .firstOrNull { covered(it) == 0f }
+            }
+        } else null
+        val box = centered ?: shifted ?: options.minBy { covered(it) }
         return BubbleSpot(box, TailDirection.NONE, (box.left + box.right) / 2, fits && covered(box) == 0f)
+    }
+
+    /** Balance a centered station hint inside its current safe gap at the default font scale. */
+    internal fun balanceStationHint(
+        box: Box, screenWidth: Float, safeTop: Float, fontScale: Float, keepClear: List<Box>,
+    ): Box {
+        if (fontScale != 1f || box.top != safeTop ||
+            kotlin.math.abs(box.left + box.right - screenWidth) > 0.5f) return box
+        val nextControl = keepClear.asSequence()
+            .filter { it.left < box.right && box.left < it.right && it.top >= box.bottom }
+            .minOfOrNull { it.top } ?: return box
+        val shift = (nextControl - box.bottom) / 2f
+        return box.copy(top = box.top + shift, bottom = box.bottom + shift)
     }
 }

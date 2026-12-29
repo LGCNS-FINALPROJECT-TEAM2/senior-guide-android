@@ -450,6 +450,11 @@ internal class DebugGuideConfig : DotoriApplication() {
         return owner?.toString() == PrivacyGuard.RAIL && refreshHomeContent(tracked)
     }
 
+    override fun localHomeBounds(window: Int, activeWindow: Int?): Boolean {
+        if (window != trackedRailWindow || window != activeWindow || display?.showsHomeIn(window) != true) return false
+        return refreshHomeContent(window)
+    }
+
     override fun moving(value: Boolean) {
         if (value) {
             display?.discardChoices()

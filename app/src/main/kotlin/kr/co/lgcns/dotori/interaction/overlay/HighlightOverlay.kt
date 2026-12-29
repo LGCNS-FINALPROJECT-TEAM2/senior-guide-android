@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.text.Layout
 import android.text.SpannableString
@@ -47,6 +48,7 @@ class HighlightOverlay(
     )
 
     val isShowing: Boolean get() = overlay.isShowing
+    private var shownStep: String? = null
 
     /**
      * [command]를 그린다. Show를 띄우는 데 성공했을 때만 true를 돌려준다. 그때 [onShown]을 부른다
@@ -62,12 +64,17 @@ class HighlightOverlay(
         onShown: (HighlightCommand.Show) -> Unit = {},
     ): Boolean = when (command) {
         is HighlightCommand.Show -> {
-            overlay.hide()
-            val view = HighlightView(context, command.target, command.message, neighbors, keepClear, onArea,
-                allowInteriorGap, command.choices)
-            // 말풍선만 보일 때는 창을 띄우기 전에 놓을 자리를 본다. 자리가 없으면 화면에 아무것도 보이지 않으므로 실패로 돌려준다.
-            // 창 추가 성공만으로 표시 성공 · 발화를 확정하지 않는다(12/24 석주님 리뷰 ②). 강조선이 있으면 말풍선만 생략하고 성공이다.
-            val shown = view.aloneFits(windowManager) && overlay.show { view }
+            val shown = if (shownStep == command.step &&
+                overlay.current?.updateTarget(command, neighbors, keepClear) == true) {
+                true
+            } else {
+                overlay.hide()
+                val view = HighlightView(context, command.target, command.message, neighbors, keepClear, onArea,
+                    allowInteriorGap, command.choices, balanceStationHint = command.step == "e03d-scroll-station")
+                // 말풍선만 그릴 때는 가리지 않고 배치할 자리가 있어야 한다.
+                view.aloneFits(windowManager) && overlay.show { view }
+            }
+            shownStep = command.step.takeIf { shown }
             if (shown) onShown(command) else onArea(emptyList())
             shown
         }
@@ -82,6 +89,7 @@ class HighlightOverlay(
         apply(command, neighbors, keepClear)
 
     override fun hide() {
+        shownStep = null
         overlay.hide()
         onArea(emptyList())
     }
@@ -105,15 +113,29 @@ class HighlightOverlay(
 internal class HighlightView(
     context: Context,
     /** null이면 강조 없이 말풍선만 그린다. */
-    private val target: Box?,
+    private var target: Box?,
     private val message: String,
-    private val neighbors: List<Box>,
-    private val keepClear: List<Box>,
+    private var neighbors: List<Box>,
+    private var keepClear: List<Box>,
     private val onArea: (List<Box>) -> Unit = {},
     private val allowInteriorGap: Boolean = false,
     private val choices: List<Box> = emptyList(),
+    private val balanceStationHint: Boolean = false,
 ) : View(context) {
     private var lastArea: List<Box>? = null
+    private data class ScrollBubble(val layout: StaticLayout, val screenBox: Box, val textOffsetY: Float)
+    private var scrollBubble: ScrollBubble? = null
+
+    /** 같은 안내의 좌표가 확정되면 기존 창에서 다음 프레임만 다시 그린다. */
+    fun updateTarget(command: HighlightCommand.Show, adjacent: List<Box>, avoid: List<Box>): Boolean {
+        if (!isAttachedToWindow || target == null || command.target == null ||
+            message != command.message || choices != command.choices) return false
+        target = command.target
+        neighbors = adjacent
+        keepClear = avoid
+        invalidate()
+        return true
+    }
 
     /** 그린 곳을 화면 기준으로 알린다. 같은 값이면 다시 부르지 않는다. */
     private fun report(area: List<Box>) {
@@ -149,17 +171,50 @@ internal class HighlightView(
         val pad = BUBBLE_PADDING_DP * dp
         val margin = DotoriTokens.OVERLAY_SCREEN_MARGIN_DP * dp
         val textWidth = bubbleTextWidth(screenWidth, pad, margin)
-        return BubblePlacement.alone(
+        val bounds = metrics.bounds
+        val avoid = keepClear + neighbors
+        val blockers = if (allowInteriorGap) avoid.map {
+            Box(it.left - bounds.left, it.top - bounds.top, it.right - bounds.left, it.bottom - bounds.top)
+        } else avoid
+        fun place(height: Float) = BubblePlacement.alone(
             bubbleWidth = textWidth + 2 * pad,
-            bubbleHeight = bubbleLayout(textWidth).height + 2 * pad,
+            bubbleHeight = height,
             screenWidth = screenWidth.toFloat(),
-            screenHeight = metrics.bounds.height().toFloat(),
+            screenHeight = bounds.height().toFloat(),
             margin = margin,
-            keepClear = keepClear + neighbors,
+            keepClear = blockers,
             safeTop = bars.top.toFloat(),
             safeBottom = bars.bottom.toFloat(),
             allowInteriorGap = allowInteriorGap,
-        ).clear
+        )
+        var layout = bubbleLayout(textWidth)
+        var textOffsetY = pad
+        var spot = place(layout.height + 2 * pad)
+        if (allowInteriorGap && !spot.clear && layout.lineCount == 1) {
+            // A short direction can drop unused font space without shrinking the glyphs.
+            val ink = Rect()
+            type.getTextBounds(message, 0, message.length, ink)
+            if (!ink.isEmpty) {
+                val compactLayout = bubbleLayout(textWidth, compact = true)
+                if (compactLayout.lineCount == 1 && compactLayout.getEllipsisCount(0) == 0) {
+                    val compactPad = SCROLL_COMPACT_PADDING_DP * dp
+                    layout = compactLayout
+                    textOffsetY = compactPad - (layout.getLineBaseline(0) + ink.top)
+                    spot = place(ink.height() + 2 * compactPad)
+                }
+            }
+        }
+        if (allowInteriorGap && spot.clear) {
+            val box = if (balanceStationHint) BubblePlacement.balanceStationHint(
+                spot.box, screenWidth.toFloat(), bars.top + margin, resources.configuration.fontScale, blockers,
+            ) else spot.box
+            // The overlay can receive different insets and a different screen origin after attachment.
+            // Draw the very same screen rectangle that passed the system bar and button checks.
+            scrollBubble = ScrollBubble(layout,
+                Box(box.left + bounds.left, box.top + bounds.top, box.right + bounds.left, box.bottom + bounds.top),
+                textOffsetY)
+        }
+        return spot.clear
     }
 
     /** 확정본 4 · 5쪽: 폭은 화면의 90%까지, 글자 20sp · 줄 높이 30, 한 줄 54dp · 두 줄 84dp(위아래 여백 12dp). */
@@ -170,9 +225,9 @@ internal class HighlightView(
         return kotlin.math.ceil(type.measureText(message)).toInt().coerceIn(1, maximum)
     }
 
-    private fun bubbleLayout(textWidth: Int): StaticLayout {
-        val lineHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BUBBLE_LINE_SP, resources.displayMetrics)
-        val text = SpannableString(message).apply {
+    private fun bubbleLayout(textWidth: Int, compact: Boolean = false): StaticLayout {
+        val text = if (compact) message else SpannableString(message).apply {
+            val lineHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BUBBLE_LINE_SP, resources.displayMetrics)
             setSpan(LineHeightSpan.Standard(lineHeight.toInt()), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
         }
         return StaticLayout.Builder.obtain(text, 0, text.length, type, textWidth)
@@ -188,6 +243,14 @@ internal class HighlightView(
         val dx = -origin[0].toFloat()
         val dy = -origin[1].toFloat()
         fun Box.local() = Box(left + dx, top + dy, right + dx, bottom + dy)
+        scrollBubble?.let { bubble ->
+            val local = bubble.screenBox.local()
+            if (local.left < 0f || local.top < 0f || local.right > width || local.bottom > height) {
+                return report(emptyList())
+            }
+            drawBubbleBody(canvas, local, bubble.layout, bubble.textOffsetY)
+            return report(listOf(bubble.screenBox))
+        }
         val aim = target
         val side = aim?.let { HighlightFit.side(it, neighbors, dp) }
         fun outline(shape: HighlightShape) {
@@ -271,21 +334,34 @@ internal class HighlightView(
             tail.close()
             canvas.drawPath(tail, paint)
         }
-        canvas.save()
-        canvas.translate(box.left + pad, box.top + pad)
-        layout.draw(canvas)
-        canvas.restore()
+        drawBubbleText(canvas, box, layout)
         val tailArea = spot.tailArea?.let { Box(it.left - dx, it.top - dy, it.right - dx, it.bottom - dy) }
         report(outlines + listOfNotNull(Box(box.left - dx, box.top - dy, box.right - dx, box.bottom - dy), tailArea))
     }
 
     private fun Box.toRectF() = RectF(left, top, right, bottom)
 
+    private fun drawBubbleBody(canvas: Canvas, box: Box, layout: StaticLayout, verticalPad: Float) {
+        paint.style = Paint.Style.FILL
+        paint.color = BUBBLE_ARGB.toInt()
+        canvas.drawRoundRect(box.toRectF(), BUBBLE_CORNER_DP * dp, BUBBLE_CORNER_DP * dp, paint)
+        drawBubbleText(canvas, box, layout, verticalPad)
+    }
+
+    private fun drawBubbleText(canvas: Canvas, box: Box, layout: StaticLayout, verticalPad: Float = BUBBLE_PADDING_DP * dp) {
+        val pad = BUBBLE_PADDING_DP * dp
+        canvas.save()
+        canvas.translate(box.left + pad, box.top + verticalPad)
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
     private companion object {
         // 크기는 화면 명세 확정본 4 · 5쪽 값(12/23 해원님). 색 · 모서리 · 좌우 여백은 12/28 Design token이 오면 DotoriTokens로 옮긴다.
         const val BUBBLE_TEXT_SP = 20f
         const val BUBBLE_LINE_SP = 30f
         const val BUBBLE_PADDING_DP = 12f
+        const val SCROLL_COMPACT_PADDING_DP = 2f
         const val BUBBLE_MAX_WIDTH_RATIO = 0.9f
         const val BUBBLE_MAX_LINES = 2
         const val BUBBLE_GAP_DP = 8f

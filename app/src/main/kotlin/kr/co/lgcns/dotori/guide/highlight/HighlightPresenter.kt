@@ -33,12 +33,19 @@ interface HighlightDisplay {
  *
  * - 강조 대상 좌표가 같아도 [show]·[showBubble]에 넘긴 neighbors · keepClear가 바뀌면 배치만 다시 계산한다. 이때는 읽지 않는다.
  *
- * 읽기는 [speak]로 넘긴다. 표시에 성공한 뒤, 단계마다 한 번만 부른다. 메인 스레드에서만 부른다.
+ * 읽기는 표시 성공 후 요청하고 실제 발화가 시작된 단계만 중복을 막는다. 메인 스레드에서만 부른다.
  */
 class HighlightPresenter(
     private val display: HighlightDisplay,
-    private val speak: (step: String, message: String) -> Unit = { _, _ -> },
+    private val speak: (step: String, message: String, started: () -> Unit) -> Unit,
 ) {
+    // 시작 콜백을 제공하지 않는 기존 호출자는 종전처럼 요청 시점에 읽음을 확정한다.
+    constructor(display: HighlightDisplay, speak: (String, String) -> Unit = { _, _ -> }) :
+        this(display, { step, message, started ->
+            started()
+            speak(step, message)
+        })
+
     private var session = HighlightSession()
     private var seq = 0L
     /** 지금 그려 둔 것과 그때의 배치 조건. 같은 좌표라도 비켜야 할 곳이 바뀌면 다시 배치한다(읽지 않음). */
@@ -67,11 +74,15 @@ class HighlightPresenter(
 
     private fun present(command: HighlightCommand, neighbors: List<Box>, keepClear: List<Box>): Boolean = when (command) {
         is HighlightCommand.Show -> {
+            // 같은 문구의 위치만 바뀌면 준비 중인 음성도 그대로 둔다. hide()는 drawn을 비운다.
+            val continuing = drawn?.let { it.step == command.step && it.message == command.message } == true
             val shown = display.show(command, neighbors, keepClear)
             if (shown) {
-                session.displayed(command.step)
                 remember(command, neighbors, keepClear)
-                if (command.speak) speak(command.step, command.message)
+                if (command.speak && !continuing) {
+                    val owner = session
+                    speak(command.step, command.message) { owner.displayed(command.step) }
+                }
             } else {
                 session.displayFailed()
                 drawn = null
