@@ -25,7 +25,7 @@ internal class SafeBaeminReader(
     /** 화면을 읽지 못한 이유. 화면 글자는 담지 않는다. */
     enum class Miss {
         NOT_FRONT, TOO_MANY, TOO_DEEP, OTHER_WINDOW, SENSITIVE, PROTECTED_LABEL, ADDRESS_SCREEN, MISSING_CHILD,
-        WINDOW_CHANGED, NO_CANDIDATE, NO_PERMISSION, PLACE_UNKNOWN,
+        WINDOW_CHANGED, NO_CANDIDATE, NO_PERMISSION, PLACE_UNKNOWN, UNVERIFIED_LABEL,
     }
 
     /** 마지막 읽기가 실패한 이유. 성공했으면 null이다. */
@@ -175,7 +175,6 @@ internal class SafeBaeminReader(
             if (miss == Miss.ADDRESS_SCREEN) places.recheck()
             return null
         }
-        val masked = places.mask(raws) ?: return fail(Miss.PLACE_UNKNOWN)
         val windows = service.windows
         val active = windows.singleOrNull { it.id == root.windowId } ?: return fail(Miss.WINDOW_CHANGED)
         if (activeRoot()?.windowId != root.windowId ||
@@ -195,8 +194,11 @@ internal class SafeBaeminReader(
             parent.root?.packageName?.toString() == BAEMIN && parentBounds != null &&
             parentBounds.contains(viewport) && viewport.top > parentBounds.top &&
             viewport.bottom == parentBounds.bottom
-        return collectBaeminScreen(snapshotId, viewport, nodes.mapIndexed { i, node -> node.copy(label = masked[i]) }, covers, attachedBottomWindow)
-            ?.let { Capture(root.windowId, it) } ?: fail(Miss.NO_CANDIDATE)
+        val screen = collectBaeminScreen(snapshotId, viewport, nodes, covers, attachedBottomWindow)
+            ?: return fail(Miss.NO_CANDIDATE)
+        val masked = places.forRequest(screen, nodes, raws)
+            ?: return fail(if (places.knowsPlace) Miss.UNVERIFIED_LABEL else Miss.PLACE_UNKNOWN)
+        return Capture(root.windowId, masked)
     }
 
     private fun Rect.box() = PixelBox(left, top, right, bottom)

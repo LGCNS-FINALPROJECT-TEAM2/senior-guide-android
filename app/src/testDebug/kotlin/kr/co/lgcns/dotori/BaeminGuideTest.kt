@@ -15,6 +15,8 @@ import kr.co.lgcns.dotori.perception.parser.BaeminNode
 import kr.co.lgcns.dotori.perception.parser.BaeminScreen
 import kr.co.lgcns.dotori.perception.parser.collectBaeminScreen
 import kr.co.lgcns.dotori.perception.privacy.BaeminLabel
+import kr.co.lgcns.dotori.perception.privacy.BaeminPlaces
+import kr.co.lgcns.dotori.perception.privacy.RawBaeminLabel
 import okhttp3.Request
 import okio.Buffer
 import org.junit.Assert.*
@@ -68,8 +70,13 @@ class BaeminGuideTest {
     private var covers = emptyList<PixelBox>()
     private var window = 7
     private var last: Pair<Int, BaeminScreen>? = null
+    private val replayPlaces = BaeminPlaces()
+    private var replayRaw: List<RawBaeminLabel?>? = null
     private fun capture(id: String) = nodes?.let {
         collectBaeminScreen(id, PixelBox(0, 0, 1080, 2400), it, covers)
+    }?.let { screen ->
+        val raw = replayRaw
+        if (raw == null) screen else replayPlaces.forRequest(screen, requireNotNull(nodes), raw)
     }?.let { window to it }
     private val source = object : BaeminSource {
         override fun window() = window.takeIf { front }
@@ -166,6 +173,109 @@ class BaeminGuideTest {
         }.toString()))
         nodes = first
         guide.start()
+    }
+
+    private enum class ReplayMenu(val sends: Boolean) {
+        PRICED(true), NAME_ONLY(false), SAME_CARD_ACTION(true), OTHER_CARD_ACTION(false),
+        UNCERTAIN_PLACE(false), UNCERTAIN_CARD_LABEL(false),
+    }
+
+    private fun replayHome() {
+        val home = PixelBox(20, 50, 400, 120)
+        val search = PixelBox(20, 600, 420, 680)
+        replayRaw = listOf(null, RawBaeminLabel(home, null, "우리집, 현재 위치를 변경할 수 있습니다.", true),
+            RawBaeminLabel(search, "검색", null))
+        begin(listOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400)),
+            BaeminNode(0, home, clickable = true, hasLabel = true), BaeminNode(0, search, clickable = true, hasLabel = true)))
+        advance(1_000)
+        next.single().tap(2, "검색")
+        assertNotNull(visible?.target)
+    }
+
+    private fun replayShop(menu: ReplayMenu, top: Int) {
+        val row = PixelBox(10, top, 600, top + 150)
+        val title = PixelBox(20, top + 10, 400, top + 60)
+        val price = PixelBox(20, top + 70, 240, top + 120)
+        val action = PixelBox(410, top + 70, 550, top + 130)
+        val place = PixelBox(600, 1600, 900, 1670)
+        val tree = mutableListOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400)),
+            BaeminNode(0, row, clickable = true), BaeminNode(1, title, hasLabel = true))
+        val raw = mutableListOf<RawBaeminLabel?>(null, null, RawBaeminLabel(title, "커피콩빵", "커피콩빵"))
+        if (menu == ReplayMenu.PRICED) {
+            tree += BaeminNode(1, price, hasLabel = true)
+            raw += RawBaeminLabel(price, "2,500원", null)
+        }
+        if (menu != ReplayMenu.PRICED && menu != ReplayMenu.NAME_ONLY) {
+            val owner = if (menu == ReplayMenu.OTHER_CARD_ACTION) 0 else 1
+            val bounds = if (owner == 0) PixelBox(640, top + 70, 780, top + 130) else action
+            tree += BaeminNode(owner, bounds, clickable = true, hasLabel = true)
+            raw += RawBaeminLabel(bounds, null, "옵션 선택")
+        }
+        if (menu == ReplayMenu.UNCERTAIN_PLACE) {
+            tree += BaeminNode(0, place, clickable = true, hasLabel = true)
+            raw += RawBaeminLabel(place, "가상노을쉼터", "가상노을쉼터")
+        }
+        if (menu == ReplayMenu.UNCERTAIN_CARD_LABEL) {
+            val secondLabel = PixelBox(20, top + 70, 240, top + 120)
+            tree += BaeminNode(1, secondLabel, hasLabel = true)
+            raw += RawBaeminLabel(secondLabel, "가상노을쉼터", "가상노을쉼터")
+        }
+        nodes = tree
+        replayRaw = raw
+    }
+
+    private fun replayResult(stage: String, menu: ReplayMenu, before: Int) {
+        val delta = next.size - before
+        println("replay stage=$stage menu=$menu next=$delta notice=${notices.lastOrNull()}")
+        if (menu.sends) {
+            assertEquals(1, delta)
+            val items = next.last().body.getValue("screen").jsonObject.getValue("elements").jsonArray
+            val title = items.single { it.jsonObject["idx"]?.jsonPrimitive?.int == 2 }.jsonObject
+            assertEquals(JsonPrimitive("커피콩빵"), title["text"])
+            assertEquals(JsonPrimitive("커피콩빵"), title["desc"])
+            if (menu == ReplayMenu.SAME_CARD_ACTION) {
+                assertFalse(next.last().body.toString().contains("2,500원"))
+            }
+            next.last().tap(1, "커피콩빵")
+            assertNotNull(visible?.target)
+        } else {
+            assertEquals(0, delta)
+            assertEquals(BaeminNotice.UNREADABLE, notices.lastOrNull())
+            assertNull(visible?.target)
+        }
+    }
+
+    @Test fun replayPrivacyAtStoreEntryAndAfterScrolling() {
+        for (menu in ReplayMenu.entries) {
+            BaeminGuideTest().run {
+                replayHome()
+                replayShop(menu, 300)
+                val before = next.size
+                event(BaeminGuide.Event.CLICK)
+                advance(5_000)
+                replayResult("entry", menu, before)
+            }
+            BaeminGuideTest().run {
+                replayHome()
+                replayShop(ReplayMenu.PRICED, 300)
+                event(BaeminGuide.Event.CLICK)
+                advance(1_000)
+                assertEquals(2, next.size)
+                next.last().tap(1, "커피콩빵")
+                assertNotNull(visible?.target)
+                val before = next.size
+                replayShop(menu, 800)
+                event(BaeminGuide.Event.SCROLL)
+                advance(5_000)
+                replayResult("scroll", menu, before)
+                if (!menu.sends) {
+                    replayShop(ReplayMenu.SAME_CARD_ACTION, 1100)
+                    event(BaeminGuide.Event.SCROLL)
+                    advance(5_000)
+                    replayResult("recovery", ReplayMenu.SAME_CARD_ACTION, before)
+                }
+            }
+        }
     }
 
     @Test fun stableScreenIsSentOnceAndAnswerIsHighlighted() {
