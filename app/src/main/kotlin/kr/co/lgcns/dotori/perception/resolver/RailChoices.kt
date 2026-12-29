@@ -3,15 +3,20 @@ package kr.co.lgcns.dotori.perception.resolver
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 
 internal data class RailChoices(
-    val trains: List<PixelBox> = emptyList(),
-    val unreadTrains: List<PixelBox> = emptyList(),
+    val trains: List<RailTrainCard> = emptyList(),
     val seats: List<PixelBox> = emptyList(),
 )
 
-/** Only coordinates and availability evidence leave the guarded traversal. */
+internal data class RailTrainCard(val box: PixelBox, val available: Boolean, val stops: RailTrainStops)
+
+/** Only local card geometry, availability and station evidence leave the guarded traversal. */
 internal class RailChoiceCollector {
     private class Evidence(var available: Boolean = false, var blocked: Boolean = false)
-    private val trains = linkedMapOf<PixelBox, Evidence>()
+    private class TrainEvidence {
+        val availability = Evidence()
+        val labels = mutableSetOf<RailTrainLabel>()
+    }
+    private val trains = linkedMapOf<PixelBox, TrainEvidence>()
     private val seats = linkedMapOf<PixelBox, Evidence>()
     private var seatSelected = false
 
@@ -19,14 +24,16 @@ internal class RailChoiceCollector {
         if (!box.valid || !list.contains(box) ||
             box.right - box.left < (list.right - list.left) * 0.75 ||
             (box.top == list.top && box.bottom == list.bottom)) return null
-        trains.getOrPut(box) { Evidence() }
+        trains.getOrPut(box) { TrainEvidence() }
         return box
     }
 
-    fun trainLabel(box: PixelBox, label: String) {
-        val known = trains.getValue(box)
+    fun trainLabel(box: PixelBox, label: String, bounds: PixelBox = box) {
+        val row = trains.getValue(box)
+        val known = row.availability
         known.available = known.available || trainAvailability.containsMatchIn(label)
         known.blocked = known.blocked || unavailable.containsMatchIn(label)
+        if (bounds.valid && box.contains(bounds)) row.labels += RailTrainLabel(label, bounds)
     }
 
     fun seat(box: PixelBox, label: String, selected: Boolean) {
@@ -43,8 +50,11 @@ internal class RailChoiceCollector {
         fun valid(box: PixelBox) = box.valid && viewport.contains(box) && covers.none { it.overlaps(box) }
         val rows = trains.keys.filter(::valid).withoutOverlap()
         return RailChoices(
-            trains = rows.filter { trains.getValue(it).let { row -> row.available && !row.blocked } },
-            unreadTrains = rows.filter { trains.getValue(it).let { row -> !row.available && !row.blocked } },
+            trains = rows.mapNotNull { box ->
+                val row = trains.getValue(box)
+                if (row.availability.blocked) null
+                else RailTrainCard(box, row.availability.available, RailTrainStops.read(row.labels))
+            },
             seats = if (seatSelected) emptyList() else seats.keys
                 .filter { valid(it) && seats.getValue(it).let { seat -> seat.available && !seat.blocked } }
                 .withoutOverlap(),
