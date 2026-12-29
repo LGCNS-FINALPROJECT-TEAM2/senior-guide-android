@@ -29,16 +29,6 @@ class HighlightGeometryTest {
     }
 
     @Test
-    fun trainStrokeStartsAtCardEdgeAndExtendsOutward() {
-        val target = Box(100f, 200f, 980f, 350f)
-
-        val shape = HighlightGeometry.shape(target, density, 1080f, 2000f, insetDp = 0f)
-
-        assertEquals(target, shape.stroke.expand(-shape.strokeWidth / 2))
-        assertEquals(target.expand(14f), shape.outer.expand(shape.outerWidth / 2))
-    }
-
-    @Test
     fun targetAtTheScreenEdgeKeepsTheWholeBorderOnScreen() {
         val shape = HighlightGeometry.shape(Box(0f, 0f, 1080f, 100f), density, 1080f, 2000f)
 

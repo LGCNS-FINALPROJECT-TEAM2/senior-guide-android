@@ -69,7 +69,6 @@ internal class RailDisplay(
         val window: Int, val viewport: PixelBox, val covers: List<PixelBox>,
         val labelsHash: Int, val signature: String?, val keys: List<Long>?,
         val known: List<PixelBox>, val unread: List<RailTrainCard>, val route: RailTrainRoute,
-        val listBounds: List<PixelBox>, val visibleCards: List<PixelBox>,
     )
     private class TrainScan(val frame: TrainFrame) {
         var pending = false
@@ -191,12 +190,7 @@ internal class RailDisplay(
                     tappedSeats = null
                 }
                 fun showChoices(choices: List<PixelBox>) {
-                    val train = display.id == "e09-pick-train"
-                    // An unknown list extent cannot provide a safe area for the bubble.
-                    val list = if (train) screen.trainListBounds.ifEmpty { listOf(screen.viewport) } else emptyList()
-                    val adjacent = if (train) screen.visibleTrainCards.map { it.area() } else emptyList()
-                    if (presenter.showBubble(display.id, display.say, display.keep + list.map { it.area() },
-                            choices.map { it.area() }, neighbors = adjacent)) {
+                    if (presenter.showBubble(display.id, display.say, display.keep, choices.map { it.area() })) {
                         shownSeats = seats
                         menu()?.stepChanged(display.id, display.say)
                     }
@@ -208,8 +202,7 @@ internal class RailDisplay(
                     // Keep a matching frame visible during revalidation. Repeated events must
                     // neither restart the capture delay nor revive a scan discarded on scroll.
                     val frame = TrainFrame(screen.window, screen.viewport, screen.covers, screen.labels.hashCode(),
-                        screen.visibleList?.frameSig, screen.visibleList?.keys, display.choices, display.unreadTrains,
-                        route, screen.trainListBounds, screen.visibleTrainCards)
+                        screen.visibleList?.frameSig, screen.visibleList?.keys, display.choices, display.unreadTrains, route)
                     val active = scan?.takeIf { it.frame == frame } ?: TrainScan(frame).also { scan = it }
                     showChoices(display.choices + active.found)
                     if (!active.pending) {

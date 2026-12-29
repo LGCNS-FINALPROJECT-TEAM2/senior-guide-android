@@ -64,24 +64,6 @@ class BubblePlacementTest {
         assertFalse("가림을 피할 곳이 없으면 실패로 알린다", spot.clear)
     }
 
-    @Test fun trainBubbleAvoidsTheListIncludingPartiallyVisibleRows() {
-        val list = Box(0f, 390f, w, h - 80f)
-        val clippedCard = Box(0f, h - 250f, w, h - 80f)
-        val header = Box(0f, 80f, w, 185f)
-        for (bubbleHeight in listOf(108f, 190f)) {
-            val safe = BubblePlacement.alone(900f, bubbleHeight, w, h, 22f,
-                keepClear = listOf(header, list), safeTop = 80f, safeBottom = 80f, allowInteriorGap = true)
-            assertTrue(safe.clear)
-            assertFalse(safe.box.overlaps(clippedCard))
-            assertTrue(safe.box.bottom <= list.top)
-
-            val occupiedHeader = header.copy(bottom = list.top)
-            val blocked = BubblePlacement.alone(900f, bubbleHeight, w, h, 22f,
-                keepClear = listOf(occupiedHeader, list), safeTop = 80f, safeBottom = 80f, allowInteriorGap = true)
-            assertFalse(blocked.clear)
-        }
-    }
-
     @Test fun neverOverlapsTheHighlightItself() {
         listOf(Box(54f, 449f, 519f, 678f), Box(54f, 2000f, 1026f, 2200f), Box(0f, 1000f, 1080f, 1200f)).forEach { hl ->
             assertFalse(place(hl).box.overlaps(hl))

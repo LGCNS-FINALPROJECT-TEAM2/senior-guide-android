@@ -67,8 +67,7 @@ class HighlightPresenter(
     /** 강조는 보류하고 단계 [step]의 안내 [message]를 말풍선으로만 띄운다. [keepClear]는 덮지 않는다. 보이는 중이면 true. */
     fun showBubble(
         step: String, message: String, keepClear: List<Box> = emptyList(), choices: List<Box> = emptyList(),
-        neighbors: List<Box> = emptyList(),
-    ): Boolean = present(session.bubble(step, message, ++seq, choices), neighbors, keepClear)
+    ): Boolean = present(session.bubble(step, message, ++seq, choices), emptyList(), keepClear)
 
     /** 말풍선만 보이던 것을 지운다. 강조와 한 창이라 [hide]와 같다(화면 전환 · 교체). */
     fun hideBubble() = hide()

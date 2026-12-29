@@ -173,8 +173,6 @@ internal class SafeRailReader(
         val entries = if (detectStation) VisibleRailList(itemKeys) else null
         val lists = java.util.IdentityHashMap<ScrollArea, Int>()
         val choices = if (detectStation && localGuide) RailChoiceCollector() else null
-        val trainLists = mutableSetOf<PixelBox>()
-        val trainCards = mutableSetOf<PixelBox>()
         var stationSearchBounds: PixelBox? = null
         var remaining = 600
         fun visit(
@@ -219,16 +217,6 @@ internal class SafeRailReader(
                 }
             }
             val currentListDepth = if (node.isScrollable) depth else listDepth
-            if (choices != null && list != null && depth == currentListDepth + 2 && node.isVisibleToUser) {
-                val box = node.box()
-                val visible = box.intersect(list.bounds)
-                if (visible.valid && visible != list.bounds &&
-                    visible.right - visible.left >= (list.bounds.right - list.bounds.left) * 0.75) {
-                    // A clipped or unavailable row still occupies screen space.
-                    trainLists += list.bounds
-                    trainCards += visible
-                }
-            }
             val row = if (choices != null && trainRow == null && list != null &&
                 depth == currentListDepth + 2 && node.isEnabled && node.isVisibleToUser &&
                 node.isClickable && node.className?.toString() == "android.widget.Button"
@@ -302,9 +290,7 @@ internal class SafeRailReader(
             labels = local, swapBounds = swapBounds.toList(),
             visibleList = entries?.finish(root.windowId, viewport, covers, station),
             choices = if (station) RailChoices() else choices?.finish(viewport, covers) ?: RailChoices(),
-            stationSearchBounds = stationSearchBounds?.takeIf { station && viewport.contains(it) },
-            trainListBounds = trainLists.map { it.intersect(viewport) }.filter { it.valid },
-            visibleTrainCards = trainCards.map { it.intersect(viewport) }.filter { it.valid })
+            stationSearchBounds = stationSearchBounds?.takeIf { station && viewport.contains(it) })
     }
 }
 

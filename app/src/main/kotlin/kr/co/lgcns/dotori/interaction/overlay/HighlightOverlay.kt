@@ -165,8 +165,7 @@ internal class HighlightView(
      * 강조 대상이 있으면 강조선은 보이므로 늘 true다(말풍선만 생략하는 기존 동작).
      */
     fun aloneFits(windowManager: WindowManager): Boolean {
-        // Train instructions can be spoken with an empty overlay when no safe placement exists.
-        if (target != null || choices.isNotEmpty() || trainChoices) return true
+        if (target != null || choices.isNotEmpty()) return true
         if (message.isBlank()) return false
         val metrics = windowManager.currentWindowMetrics
         val bars = metrics.windowInsets.getInsets(WindowInsets.Type.systemBars())
@@ -267,29 +266,24 @@ internal class HighlightView(
             canvas.drawRoundRect(shape.stroke.toRectF(), corner, corner, paint)
         }
 
-        fun drawOutlines() {
-            if (aim != null) {
-                val local = aim.local()
-                outline(if (side == HighlightSide.INSIDE) HighlightFit.inside(local, dp)
-                    else HighlightGeometry.shape(local, dp, width.toFloat(), height.toFloat()))
-            }
-            if (!trainChoices) {
-                for (choice in choices) outline(HighlightFit.inside(choice.local(), dp))
-                return
-            }
-            // Card geometry may not expose individual glyphs. Exclude every card's interior,
-            // including where a neighbor is only partly visible, from all painted strokes.
+        if (aim != null) {
+            val local = aim.local()
+            outline(if (side == HighlightSide.INSIDE) HighlightFit.inside(local, dp)
+                else HighlightGeometry.shape(local, dp, width.toFloat(), height.toFloat()))
+        }
+        if (trainChoices) {
             val saved = canvas.save()
             for (card in neighbors + choices) canvas.clipOutRect(card.local().toRectF())
             for (choice in choices) {
                 outline(HighlightGeometry.shape(choice.local(), dp, width.toFloat(), height.toFloat(), insetDp = 0f))
             }
             canvas.restoreToCount(saved)
+        } else {
+            for (choice in choices) outline(HighlightFit.inside(choice.local(), dp))
         }
 
         val drawn = aim?.let { if (side == HighlightSide.INSIDE) it else HighlightFit.outsideReach(it, dp) }
         val outlines = listOfNotNull(drawn) + choices
-        if (!trainChoices) drawOutlines()
         if (message.isBlank()) return report(outlines)
         // 말풍선: 테두리 바깥에, 비켜야 할 곳을 덮지 않는 쪽으로(BubblePlacement).
         val pad = BUBBLE_PADDING_DP * dp
@@ -310,7 +304,7 @@ internal class HighlightView(
             keepClear = avoid,
             safeTop = bars?.top?.toFloat() ?: 0f,
             safeBottom = bars?.bottom?.toFloat() ?: 0f,
-            allowInteriorGap = allowInteriorGap || trainChoices,
+            allowInteriorGap = allowInteriorGap,
         ) else BubblePlacement.place(
             highlight = drawn!!.local(),
             bubbleWidth = textWidth + 2 * pad,
@@ -327,8 +321,7 @@ internal class HighlightView(
             safeBottom = bars?.bottom?.toFloat() ?: 0f,
         )
         // 놓을 자리가 없으면(가는날 · 역 교환 아이콘 등을 덮게 되면) 말풍선은 보류하고 강조만 남긴다. 안내는 음성으로 간다.
-        if (!spot.clear) return report(if (trainChoices) emptyList() else outlines)
-        if (trainChoices) drawOutlines()
+        if (!spot.clear) return report(outlines)
         val box = spot.box
         val tailSize = BUBBLE_TAIL_DP * dp
         paint.style = Paint.Style.FILL
