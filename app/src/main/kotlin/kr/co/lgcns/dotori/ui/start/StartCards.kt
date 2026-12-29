@@ -209,7 +209,6 @@ private fun BaeminOpenPreview() {
                 values = "컴포즈커피 신당동점 · 아메리카노 6잔 세트(HOT) · 커피콩빵 1개",
                 learningNotice = true,
                 onChoice = {},
-                appIcon = painterResource(R.drawable.acorn),
             )
             OpeningNotice("배달의민족")
         }
