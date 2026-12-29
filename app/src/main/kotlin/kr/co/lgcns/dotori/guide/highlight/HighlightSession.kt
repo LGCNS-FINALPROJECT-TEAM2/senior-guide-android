@@ -90,7 +90,7 @@ class HighlightSession {
         return show
     }
 
-    /** 오버레이가 [step]을 실제로 띄웠다. 이때부터 그 단계는 다시 읽지 않는다. */
+    /** [step]의 읽기를 확정한다. 이때부터 그 단계는 다시 읽지 않는다. */
     fun displayed(step: String) {
         if (!closed) spoken += step
     }

@@ -36,6 +36,8 @@ internal class BaeminScreen(
 ) {
     private val targets = BaeminTargets(snapshotId, viewport, candidates, covers = covers)
 
+    fun withLabels(masked: Map<Int, BaeminLabel>) = BaeminScreen(snapshotId, viewport, candidates, covers, masked)
+
     fun guidePosition(target: C1Target, responseSnapshotId: String): Position =
         targets.guidePosition(target, responseSnapshotId)
 

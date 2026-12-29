@@ -158,6 +158,83 @@ class BubblePlacementTest {
         assertTrue(controls.all { it.overlapArea(spot.box) == 0f })
     }
 
+    @Test fun scrollBubbleKeepsTheCenterAtDefaultSizeAndMovesLeftAtMaximumSize() {
+        val close = Box(923f, 124f, 1058f, 259f)
+        val recent = Box(34f, 400f, 545f, 530f)
+        val tabs = Box(56f, 536f, 1080f, 671f)
+        val rows = Box(56f, 687f, 1024f, 2109f)
+        val controls = listOf(close, recent, tabs, rows)
+        fun place(width: Float, height: Float, scroll: Boolean) =
+            BubblePlacement.alone(width, height, 1080f, 2340f, 22.5f, controls, 112f, 135f, scroll)
+
+        val basic = place(479.5f, 143.5f, true)
+        assertTrue(basic.clear)
+        assertEquals(540f, (basic.box.left + basic.box.right) / 2, 0.01f)
+
+        val enlarged = place(771.5f, 194.5f, true)
+        assertTrue(enlarged.clear)
+        assertEquals(basic.box.top, enlarged.box.top, 0.01f)
+        assertEquals(close.left, enlarged.box.right, 0.01f)
+        assertTrue(controls.none { it.overlaps(enlarged.box) })
+        assertFalse(place(771.5f, 194.5f, false).clear)
+        assertFalse(place(971.5f, 300.5f, true).clear)
+    }
+
+    @Test fun scrollBubbleCanMoveRightOfALeftControl() {
+        val leftControl = Box(0f, 100f, 220f, 260f)
+        val bottomControl = Box(0f, 320f, 1080f, 720f)
+        val spot = BubblePlacement.alone(
+            700f, 220f, 1080f, 720f, 20f, listOf(leftControl, bottomControl),
+            safeTop = 80f, allowInteriorGap = true,
+        )
+        assertTrue(spot.clear)
+        assertEquals(220f, spot.box.left, 0.01f)
+        assertEquals(100f, spot.box.top, 0.01f)
+    }
+
+    @Test fun scrollBubbleAboveTheNavigationBarWhenOnlyTheBottomFits() {
+        val occupied = Box(0f, 0f, 1080f, 1900f)
+        val spot = BubblePlacement.alone(
+            771.5f, 194.5f, 1080f, 2340f, 22.5f, listOf(occupied),
+            safeTop = 112f, safeBottom = 135f, allowInteriorGap = true,
+        )
+        assertTrue(spot.clear)
+        assertEquals(2182.5f, spot.box.bottom, 0.01f)
+        assertFalse(spot.box.overlaps(occupied))
+    }
+
+    @Test fun compactScrollBubbleFitsAboveTheSearchFieldWithoutCoveringTheCloseButton() {
+        val search = Box(56f, 271f, 1024f, 405f)
+        val close = Box(923f, 124f, 1058f, 259f)
+        val recent = Box(34f, 400f, 545f, 530f)
+        val tabs = Box(56f, 536f, 1080f, 671f)
+        val rows = Box(56f, 687f, 1024f, 2109f)
+        val controls = listOf(search, close, recent, tabs, rows)
+        fun place(w: Float, h: Float) = BubblePlacement.alone(
+            w, h, 1080f, 2340f, 22.5f, controls, 112f, 135f, allowInteriorGap = true,
+        )
+
+        assertFalse(place(771.5f, 194.5f).clear)
+        for (width in listOf(479.5f, 771.5f)) {
+            val compact = place(width, 130f)
+            assertTrue(compact.clear)
+            assertEquals(134.5f, compact.box.top, 0.01f)
+            assertTrue(controls.none { it.overlaps(compact.box) })
+        }
+    }
+
+    @Test fun stationHintBalancesItsVerticalGapAtDefaultFontScaleOnly() {
+        val hint = Box(300.25f, 134.5f, 779.75f, 194.5f)
+        val search = Box(56f, 270.5f, 1024f, 405f)
+        val close = Box(923f, 124f, 1058f, 259f)
+        val keepClear = listOf(search, close)
+        val balanced = BubblePlacement.balanceStationHint(hint, 1080f, 134.5f, 1f, keepClear)
+        assertEquals(hint.copy(top = 172.5f, bottom = 232.5f), balanced)
+        assertEquals(hint, BubblePlacement.balanceStationHint(hint, 1080f, 134.5f, 2f, keepClear))
+        val shifted = hint.copy(left = 297f, right = 776.5f)
+        assertEquals(shifted, BubblePlacement.balanceStationHint(shifted, 1080f, 134.5f, 1f, keepClear))
+    }
+
     @Test fun aBubbleTallerThanTheUsableAreaIsHeld() {
         val target = Box(40f, 1000f, 1040f, 1130f)
         val spot = BubblePlacement.place(target, 800f, 2400f, 1080f, 2340f, 22f, 22f, 27f, 27f, 33f, safeTop = 63f, safeBottom = 66f)
@@ -205,5 +282,55 @@ class BubblePlacementTest {
         )
         val spot = placeSmall(keep)
         assertFalse(spot.clear)
+    }
+
+    @Test
+    fun `검색과 하단 탭 사이에 안전한 자리가 있으면 표시한다`() {
+        val buttons = listOf(Box(0f, 100f, 1080f, 480f), Box(0f, 2100f, 1080f, 2205f))
+        val spot = BubblePlacement.alone(
+            bubbleWidth = 900f, bubbleHeight = 160f, screenWidth = 1080f, screenHeight = 2340f, margin = 48f,
+            keepClear = buttons, safeTop = 100f, safeBottom = 135f, allowInteriorGap = true,
+        )
+        assertTrue(spot.clear)
+        assertTrue(buttons.none { it.overlaps(spot.box) })
+        assertTrue(spot.box.top >= 480f && spot.box.bottom <= 2100f)
+    }
+
+    @Test
+    fun `메뉴 화면에서는 담기와 가격을 비켜 가운데 빈자리에 둔다`() {
+        fun alone(keep: List<Box>) = BubblePlacement.alone(
+            bubbleWidth = 640f, bubbleHeight = 154f, screenWidth = 1080f, screenHeight = 2340f, margin = 27f,
+            keepClear = keep, safeTop = 97f, safeBottom = 162f, allowInteriorGap = true,
+        )
+        // S24 울트라의 메뉴 화면 실측(16:47). 마지막이 「담기」다.
+        val add = Box(54f, 1968f, 1026f, 2120f)
+        val menu = listOf(Box(40f, 130f, 135f, 250f), Box(680f, 130f, 1040f, 250f), Box(424f, 640f, 1014f, 690f),
+            Box(68f, 705f, 325f, 785f), Box(68f, 831f, 639f, 899f), Box(68f, 975f, 162f, 1035f), Box(605f, 934f, 1012f, 1081f),
+            Box(68f, 1165f, 162f, 1220f), Box(808f, 1165f, 1012f, 1220f), Box(50f, 1360f, 870f, 1475f), Box(50f, 1515f, 270f, 1565f), add)
+        val spot = alone(menu)
+        assertTrue(spot.clear)
+        assertTrue("아무것도 덮지 않는다", menu.none { it.overlaps(spot.box) })
+        val rows = List(18) { Box(0f, 97f + it * 120f, 1080f, 217f + it * 120f) }
+        assertFalse("빈자리가 없으면 말풍선을 보류한다", alone(rows).clear)
+    }
+
+    @Test
+    fun `강조할 대상이 있어도 다른 버튼을 가리면 말풍선은 보류한다`() {
+        val target = Box(600f, 620f, 910f, 740f)
+        val spot = BubblePlacement.place(
+            highlight = target, bubbleWidth = 970f, bubbleHeight = 154f, screenWidth = 1080f, screenHeight = 2244f,
+            margin = 27f, gap = 24f, tailHeight = 30f, tailHalfWidth = 30f, corner = 36f,
+            keepClear = listOf(Box(0f, 0f, 1080f, 600f), Box(0f, 760f, 1080f, 2244f)), safeBottom = 162f,
+        )
+        assertFalse(spot.clear)
+    }
+
+    @Test
+    fun `창에 내비게이션 바 높이가 오지 않아도 화면에서 잰 만큼 비운다`() {
+        // S24 울트라 실측: 창은 96~2340, 내비게이션 바는 2178부터인데 창으로 온 높이는 0이었다.
+        assertEquals(162f, BubblePlacement.safeBottom(0f, windowBottom = 2340f, barTop = 2178f))
+        assertEquals("창이 바 위에서 끝나면 더 비우지 않는다", 0f, BubblePlacement.safeBottom(0f, 2178f, 2178f))
+        assertEquals("창으로 온 높이가 크면 그대로", 180f, BubblePlacement.safeBottom(180f, 2340f, 2178f))
+        assertEquals(0f, BubblePlacement.safeBottom(0f, 2000f, 2178f))
     }
 }

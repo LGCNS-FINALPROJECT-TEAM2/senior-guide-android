@@ -15,19 +15,27 @@ import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.perception.resolver.RailChoiceCollector
+import kr.co.lgcns.dotori.perception.resolver.RailRoomAvailability
+import kr.co.lgcns.dotori.perception.resolver.RailTrainCard
+import kr.co.lgcns.dotori.perception.resolver.RailTrainLabel
+import kr.co.lgcns.dotori.perception.resolver.RailTrainRoute
+import kr.co.lgcns.dotori.perception.resolver.RailTrainStops
 
 internal fun interface TrainReader {
     // null invalidates the entire frame, empty means no confirmed OCR rows.
-    fun find(window: Int, rows: List<PixelBox>, isCurrent: () -> Boolean, result: (List<PixelBox>?) -> Unit)
+    fun find(window: Int, route: RailTrainRoute, rows: List<RailTrainCard>, isCurrent: () -> Boolean, result: (List<PixelBox>?) -> Unit)
 }
 
-/** The PoC's fare-and-time check, limited to current train rows and performed on device. */
+/** Checks journey and availability within each current card, on device. */
 internal class RailTrainReader(private val service: DotoriAccessibilityService) : TrainReader {
     private val handler = Handler(Looper.getMainLooper())
     private var queued: Runnable? = null
     private var busy = false
 
-    override fun find(window: Int, rows: List<PixelBox>, isCurrent: () -> Boolean, result: (List<PixelBox>?) -> Unit) {
+    override fun find(
+        window: Int, route: RailTrainRoute, rows: List<RailTrainCard>, isCurrent: () -> Boolean,
+        result: (List<PixelBox>?) -> Unit,
+    ) {
         if (Build.VERSION.SDK_INT < 34) return result(emptyList())
         queued?.let(handler::removeCallbacks)
         val task = object : Runnable {
@@ -36,7 +44,7 @@ internal class RailTrainReader(private val service: DotoriAccessibilityService) 
                 if (busy) handler.postDelayed(this, 350)
                 else {
                     queued = null
-                    capture(window, rows, isCurrent, result)
+                    capture(window, route, rows, isCurrent, result)
                 }
             }
         }
@@ -45,7 +53,10 @@ internal class RailTrainReader(private val service: DotoriAccessibilityService) 
     }
 
     @TargetApi(34)
-    private fun capture(window: Int, rows: List<PixelBox>, isCurrent: () -> Boolean, result: (List<PixelBox>?) -> Unit) {
+    private fun capture(
+        window: Int, route: RailTrainRoute, rows: List<RailTrainCard>, isCurrent: () -> Boolean,
+        result: (List<PixelBox>?) -> Unit,
+    ) {
         fun failed() {
             busy = false
             if (isCurrent()) result(if (service.railTrainWindowIsCurrent(window, checkProtection = true)) emptyList() else null)
@@ -56,7 +67,7 @@ internal class RailTrainReader(private val service: DotoriAccessibilityService) 
         } ?: return failed()
         if (active.root?.packageName?.toString() != PrivacyGuard.RAIL) return failed()
         val bounds = Rect().also(active::getBoundsInScreen)
-        if (rows.any { !bounds.contains(it.left, it.top, it.right, it.bottom) }) return failed()
+        if (rows.any { !bounds.contains(it.box.rect()) }) return failed()
         busy = true
         try {
             service.takeScreenshotOfWindow(window, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
@@ -64,7 +75,7 @@ internal class RailTrainReader(private val service: DotoriAccessibilityService) 
 
                 override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
                     val crop = Rect().apply {
-                        rows.forEach { union(it.left, it.top, it.right, it.bottom) }
+                        rows.forEach { union(it.box.rect()) }
                         offset(-bounds.left, -bounds.top)
                     }
                     val bitmap = screenshot.hardwareBuffer.use { buffer ->
@@ -91,12 +102,21 @@ internal class RailTrainReader(private val service: DotoriAccessibilityService) 
                                 try {
                                     if (isCurrent() && task.isSuccessful && service.railTrainWindowIsCurrent(window, checkProtection = true)) {
                                         val lines = task.result.textBlocks.flatMap { it.lines }
-                                        result(rows.filter { row ->
-                                            val local = Rect(row.left, row.top, row.right, row.bottom)
+                                        result(rows.mapNotNull { row ->
+                                            val local = row.box.rect()
                                             local.offset(-bounds.left - crop.left, -bounds.top - crop.top)
                                             val inside = lines.filter { it.boundingBox?.let(local::contains) == true }
-                                            val words = inside.flatMap { it.elements }.map { it.text }
-                                            availableTrain(inside.joinToString(" ") { it.text }, words)
+                                            val words = inside.flatMap { it.elements }
+                                            val labels = words.mapNotNull { it.boundingBox?.label(it.text) }
+                                            val descriptions = inside.map { it.text }
+                                            val stops = RailTrainStops.read(labels, descriptions)
+                                            row.box.takeIf {
+                                                confirmsTrain(
+                                                    row, route, stops, descriptions.joinToString(" "),
+                                                    words.map { it.text },
+                                                    inside.mapNotNull { it.boundingBox?.label(it.text) },
+                                                )
+                                            }
                                         })
                                     } else failed()
                                 } finally {
@@ -118,9 +138,26 @@ internal class RailTrainReader(private val service: DotoriAccessibilityService) 
     }
 }
 
-private val trainTime = Regex("""(?:[01]?\d|2[0-3]):[0-5]\d""")
+private fun PixelBox.rect() = Rect(left, top, right, bottom)
+private fun Rect.label(text: String) = RailTrainLabel(text, PixelBox(left, top, right, bottom))
+
 private val fare = Regex("""(?<![\d,])(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{3,})\s*원""")
 
 internal fun availableTrain(text: String, words: List<String>): Boolean =
     !RailChoiceCollector.unavailable.containsMatchIn(text) &&
-        words.count(trainTime::matches) == 2 && fare.containsMatchIn(text)
+        words.count(RailTrainStops.clock::matches) == 2 && fare.containsMatchIn(text)
+
+internal fun confirmsTrain(
+    card: RailTrainCard, route: RailTrainRoute, visualStops: RailTrainStops, text: String, words: List<String>,
+    visualLabels: List<RailTrainLabel> = listOf(RailTrainLabel(text, card.box)),
+): Boolean {
+    if (!(card.stops + visualStops).matches(route)) return false
+    val visualBlocked = RailChoiceCollector.unavailable.containsMatchIn(text)
+    if (card.rooms.blocked.isEmpty() && !visualBlocked) {
+        return card.available || availableTrain(text, words)
+    }
+    val visualPrice = fare.takeIf { words.count(RailTrainStops.clock::matches) == 2 }
+    val visualRooms = RailRoomAvailability.read(visualLabels, visualPrice)
+    if (visualBlocked && visualRooms.blocked.isEmpty()) return false
+    return (card.rooms + visualRooms).available
+}

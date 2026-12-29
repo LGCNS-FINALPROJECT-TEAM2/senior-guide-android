@@ -1,5 +1,7 @@
 package kr.co.lgcns.dotori.perception.parser
 
+import kr.co.lgcns.dotori.data.remote.toMapless
+import kr.co.lgcns.dotori.data.remote.MaplessScreen
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
@@ -184,6 +186,21 @@ class BaeminScreenTest {
                 popup.guidePosition(action.target, requireNotNull(response.key)))
         }
         assertEquals(1, sent)
+    }
+
+    @Test fun measuredPopupMembershipSurvivesTheRealRequestPath() {
+        val popup = fixture("bCurrent", "/device/baemin-popup-structure-1221.json")
+        val screen = popup.toMapless("com.sampleapp", 1)
+        // 표본에는 글자가 없다. 보낼 수 있는 화면이 되도록 가상 이름만 붙인다.
+        val named = MaplessScreen(screen.packageName, screen.snapshotId, screen.window,
+            screen.elements.map { it.copy(text = "가상") })
+        val sent = requireNotNull(named.payload(1440, 3120)).getValue("elements").jsonArray.map { it.jsonObject }
+            .associate { it.getValue("idx").jsonPrimitive.int to it["isPopup"]?.jsonPrimitive?.boolean }
+        assertEquals(popup.candidates.associate { it.idx to it.isPopup }, sent)
+        assertEquals(true, sent[111])
+        assertEquals(false, sent[200])
+        assertTrue(7 in sent)
+        assertNull(sent[7])
     }
 
     @Test fun modalOptionSheetMarksItsTitleAndButtonsWithoutMarkingTheBackdrop() {

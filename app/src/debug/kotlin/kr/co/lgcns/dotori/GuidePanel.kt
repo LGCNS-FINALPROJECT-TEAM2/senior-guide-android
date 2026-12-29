@@ -38,7 +38,7 @@ internal fun GuidePanel(
     useMap: Boolean, chooseMap: (Boolean) -> Unit,
     reportScroll: Boolean, chooseReport: (Boolean) -> Unit,
     message: String, accepting: Boolean, options: List<String>, card: kr.co.lgcns.dotori.guide.start.StartCard?,
-    cardValues: String?, goal: DotoriApplication.Goal, setup: Boolean, edit: () -> Unit,
+    cardGoal: String, cardApp: String, cardValues: String?, goal: DotoriApplication.Goal, setup: Boolean, edit: () -> Unit,
     close: () -> Unit, retry: (() -> Unit)?, send: (String, String, String, GuideInput, Boolean) -> Unit, launch: () -> Unit,
 ) {
     var base by remember { mutableStateOf("") }
@@ -89,7 +89,7 @@ internal fun GuidePanel(
                     }
                 }
                 if (card != null) kr.co.lgcns.dotori.ui.start.StartCardView(
-                    card, "기차표 예매", "코레일톡", cardValues, false,
+                    card, cardGoal, cardApp, cardValues, false,
                     onChoice = { if (it == kr.co.lgcns.dotori.ui.component.Choice.Primary) launch() else edit() },
                     onClose = close,
                 )

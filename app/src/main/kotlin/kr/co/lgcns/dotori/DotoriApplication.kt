@@ -138,7 +138,16 @@ internal open class DotoriApplication : Application() {
 
     internal open fun localHomeContent(owner: CharSequence?, window: Int, activeWindow: Int?) = false
 
+    internal open fun localHomeBounds(window: Int, activeWindow: Int?) = false
+
     internal open fun railProtectionEvent() = false
+
+    /** 배민을 안내하는 동안 true. 이때 화면 변경은 아래 네 함수로만 전한다. */
+    internal open val guidesBaemin = false
+    internal open fun baeminWindowChanged() {}
+    internal open fun baeminChanged() {}
+    internal open fun baeminScrolled() {}
+    internal open fun baeminClicked() {}
 
     protected fun refreshHomeContent(window: Int) = tracker?.refreshHomeContent(window, ::onHomeReady) == true
 

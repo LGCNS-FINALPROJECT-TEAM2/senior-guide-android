@@ -25,8 +25,11 @@ data class HighlightShape(
  * 주황 선 바깥에 흰 줄 1dp를 둔다. 화면을 넘으면 화면 안쪽으로 줄인다.
  */
 object HighlightGeometry {
-    fun shape(target: Box, density: Float, screenWidth: Float, screenHeight: Float): HighlightShape {
-        val inset = DotoriTokens.HIGHLIGHT_INSET_DP * density
+    fun shape(
+        target: Box, density: Float, screenWidth: Float, screenHeight: Float,
+        insetDp: Float = DotoriTokens.HIGHLIGHT_INSET_DP,
+    ): HighlightShape {
+        val inset = insetDp * density
         val stroke = DotoriTokens.HIGHLIGHT_STROKE_DP * density
         val outer = DotoriTokens.HIGHLIGHT_OUTER_LINE_DP * density
         val reach = stroke + outer

@@ -56,7 +56,11 @@ internal fun Response.guideBody(): String {
     return bytes.decodeToString(throwOnInvalidSequence = true)
 }
 
-internal fun httpSender(dispatch: (() -> Unit) -> Unit) = object : GuideSender {
+/** [observe]는 응답마다 경로, HTTP 상태(응답이 없으면 null), 추적번호만 받는다. 본문과 인증값은 넘기지 않는다. */
+internal fun httpSender(
+    observe: (path: String, status: Int?, trace: String?) -> Unit = { _, _, _ -> },
+    dispatch: (() -> Unit) -> Unit,
+): GuideSender = object : GuideSender {
     override fun send(request: Request, receive: (Result<String>) -> Unit) = sendObserved(request, {}, receive)
 
     override fun sendObserved(
@@ -64,9 +68,13 @@ internal fun httpSender(dispatch: (() -> Unit) -> Unit) = object : GuideSender {
     ): Cancelable {
         val call = GuideTransport.client.newCall(request)
         call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) = dispatch { receive(Result.failure(e)) }
+            override fun onFailure(call: Call, e: IOException) {
+                if (!call.isCanceled()) observe(request.url.encodedPath, null, null)
+                dispatch { receive(Result.failure(e)) }
+            }
             override fun onResponse(call: Call, response: Response) {
                 val traceId = response.header("X-Trace-Id")
+                observe(request.url.encodedPath, response.code, traceId)
                 val result = runCatching { response.use { it.guideBody() } }
                 dispatch {
                     onResponse(traceId)

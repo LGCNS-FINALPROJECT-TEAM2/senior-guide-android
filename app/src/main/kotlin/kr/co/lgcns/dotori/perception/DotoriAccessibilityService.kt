@@ -57,6 +57,21 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     val baeminWindow: Int? get() = baeminReader.window
 
+    /** 마지막 배민 읽기의 결과(시험 기록용). 화면 글자는 없다. */
+    val baeminReadResult: String get() = "${baeminReader.miss ?: "OK"} 칸=${baeminReader.visited}"
+
+    /** 마지막으로 읽을 때 배민 위에 있던 창(시험 기록용). */
+    val baeminCovers: String get() = baeminReader.covers
+
+    /** 배민 홈에서 배달지 이름을 확인하기 전이라 읽지 않았는지. */
+    val baeminNeedsHome: Boolean get() = baeminReader.miss == SafeBaeminReader.Miss.PLACE_UNKNOWN
+
+    fun forgetBaeminPlaces() = baeminReader.forgetPlaces()
+
+    fun currentBaeminWindow(): Int? = baeminReader.currentWindow()
+
+    fun baeminUnchanged(snapshotId: String) = baeminReader.unchanged(snapshotId)
+
     fun resolveBaeminTarget(target: C1Target, snapshotId: String) =
         baeminReader.guidePosition(target, snapshotId)
 
@@ -222,11 +237,25 @@ internal class DotoriAccessibilityService : AccessibilityService() {
             statusBar.clear()
             return
         }
+        // The food guide rereads before it keeps or drops a hint, so it only needs the kind of change.
+        if (event != null && app.guidesBaemin) {
+            // Resolve the click against the submitted screen before the guide advances or cancels it.
+            recordBaeminTestEvent(event)
+            val food = event.packageName?.toString() == SafeBaeminReader.BAEMIN
+            when (event.eventType) {
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> app.baeminWindowChanged()
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> if (food) app.baeminChanged()
+                AccessibilityEvent.TYPE_VIEW_SCROLLED -> if (food) app.baeminScrolled()
+                AccessibilityEvent.TYPE_VIEW_CLICKED -> if (food) app.baeminClicked()
+                else -> Unit
+            }
+            return
+        }
         // Check before cancelling a queued rail read or dismissing the current guide.
         if (statusBar.ignore(this, event, app.trackedRailWindow)) return
         // An overlay redraw must not cancel a pending read of the underlying screen.
         if (event != null && isGuideOverlayEvent(event)) return
-        if (event != null) recordBaeminTestEvent(event)
         if (event != null && (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
                 event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                 event.packageName?.toString() == SafeBaeminReader.BAEMIN && when (event.eventType) {
@@ -269,6 +298,9 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         // Never retain the event or inspect its text. Other packages only invalidate.
         val update = if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && event.packageName == null) {
             val changes = event.windowChanges
+            // Only a pure bounds update can preserve a local home hint during revalidation.
+            if (changes == AccessibilityEvent.WINDOWS_CHANGE_BOUNDS && reader.localGuide &&
+                app.localHomeBounds(event.windowId, reader.currentWindow())) return
             app.windowChanged(
                 event.windowId,
                 boundsChanged = changes and AccessibilityEvent.WINDOWS_CHANGE_BOUNDS != 0,
@@ -366,6 +398,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     private fun disconnect() {
         baeminReader.invalidate()
+        baeminReader.forgetPlaces()
         if (listening) {
             unregisterReceiver(displayEvents)
             listening = false
