@@ -74,7 +74,7 @@ class HighlightOverlay(
                 overlay.hide()
                 val view = HighlightView(context, command.target, command.message, neighbors, keepClear, onArea,
                     allowInteriorGap, command.choices, balanceStationHint = command.step == "e03d-scroll-station",
-                    allowOverlap = allowOverlap)
+                    allowOverlap = allowOverlap, trainChoices = command.step == "e09-pick-train")
                 // 말풍선만 그릴 때는 가리지 않고 배치할 자리가 있어야 한다.
                 view.aloneFits(windowManager) && overlay.show { view }
             }
@@ -126,6 +126,7 @@ internal class HighlightView(
     private val choices: List<Box> = emptyList(),
     private val balanceStationHint: Boolean = false,
     private val allowOverlap: Boolean = false,
+    private val trainChoices: Boolean = false,
 ) : View(context) {
     private var lastArea: List<Box>? = null
     private data class ScrollBubble(val layout: StaticLayout, val screenBox: Box, val textOffsetY: Float)
@@ -275,7 +276,16 @@ internal class HighlightView(
             outline(if (side == HighlightSide.INSIDE) HighlightFit.inside(local, dp)
                 else HighlightGeometry.shape(local, dp, width.toFloat(), height.toFloat()))
         }
-        for (choice in choices) outline(HighlightFit.inside(choice.local(), dp))
+        if (trainChoices) {
+            val saved = canvas.save()
+            for (card in neighbors + choices) canvas.clipOutRect(card.local().toRectF())
+            for (choice in choices) {
+                outline(HighlightGeometry.shape(choice.local(), dp, width.toFloat(), height.toFloat(), insetDp = 0f))
+            }
+            canvas.restoreToCount(saved)
+        } else {
+            for (choice in choices) outline(HighlightFit.inside(choice.local(), dp))
+        }
 
         val drawn = aim?.let { if (side == HighlightSide.INSIDE) it else HighlightFit.outsideReach(it, dp) }
         val outlines = listOfNotNull(drawn) + choices
