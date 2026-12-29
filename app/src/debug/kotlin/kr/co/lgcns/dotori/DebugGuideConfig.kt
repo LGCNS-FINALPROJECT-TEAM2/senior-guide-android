@@ -81,6 +81,13 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
     private var cards = StartCardFlow()
     private var display: RailDisplay? = null
+    private var baeminLab: BaeminTrial? = null
+
+    /** debug 「배민 시험」(3.4.2.1)이 쓰는 강조 시험기. 접근성 서비스가 없으면 null. */
+    fun baeminTrial(): BaeminTrial? {
+        val service = guideService as? DotoriAccessibilityService ?: return null
+        return baeminLab ?: BaeminTrial(service).also { baeminLab = it }
+    }
     private fun renderer(): RailDisplay? {
         val service = guideService as? DotoriAccessibilityService ?: return null
         return display ?: RailDisplay(service, speech, { menu }, { soundOn }).also { display = it }
