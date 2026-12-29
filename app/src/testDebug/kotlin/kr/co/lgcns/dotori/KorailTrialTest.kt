@@ -8,6 +8,8 @@ import kr.co.lgcns.dotori.interaction.overlay.Box
 import kr.co.lgcns.dotori.perception.resolver.LocalLabel
 import kr.co.lgcns.dotori.perception.resolver.RailChoices
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
+import kr.co.lgcns.dotori.perception.resolver.RailTrainCard
+import kr.co.lgcns.dotori.perception.resolver.RailTrainStops
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import kotlinx.serialization.json.*
@@ -225,11 +227,12 @@ class KorailTrialTest {
             }
             override fun hide() { draws.add(emptyList()) }
         }
-        val reader = TrainReader { _, _, _, result -> callbacks.add(result) }
+        val reader = TrainReader { _, _, _, _, result -> callbacks.add(result) }
         val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {}), reader) { KorailV6.map }
         assertTrue(display.start(target))
         val row = PixelBox(10, 200, 1000, 300)
-        val list = frame(trains).copy(choices = RailChoices(unreadTrains = listOf(row)))
+        display.render(frame(home()))
+        val list = frame(trains).copy(choices = RailChoices(trains = listOf(RailTrainCard(row, false, RailTrainStops()))))
         repeat(4) { display.render(list.copy()) }
         callbacks.single()(listOf(row))
         assertEquals(listOf(row.area()), draws.last())
@@ -269,13 +272,16 @@ class KorailTrialTest {
         val second = PixelBox(10, 195, 300, 265)
         val passengerSeat = PixelBox(15, 130, 65, 200)
         val nextCarSeat = PixelBox(90, 125, 140, 195)
-        val offered = RailChoices(trains = listOf(first), unreadTrains = listOf(second))
+        val known = RailTrainStops(setOf("서울"), setOf("대전"))
+        val unread = RailTrainCard(second, false, RailTrainStops())
+        val offered = RailChoices(trains = listOf(RailTrainCard(first, true, known), unread))
         val list = frame(trains).copy(choices = offered)
+        r.next(frame(home()))
         assertEquals(listOf(first), r.next(list)?.choices)
-        assertEquals(listOf(second), r.next(list)?.unreadTrains)
+        assertEquals(listOf(unread), r.next(list)?.unreadTrains)
         assertNull(r.next(list.copy(scrolling = true)))
         assertEquals(listOf(second), r.next(frame(compactTrains).copy(
-            choices = RailChoices(trains = listOf(second)),
+            choices = RailChoices(trains = listOf(RailTrainCard(second, true, known))),
         ))?.choices)
         assertTrue(r.next(frame(sheet).copy(choices = offered))?.choices.orEmpty().isEmpty())
         val car = frame(seats).copy(choices = RailChoices(seats = listOf(passengerSeat)))
@@ -318,6 +324,27 @@ class KorailTrialTest {
         assertEquals("장바구니 하나", 1, shown.yields.size)
         assertTrue(shown.look.none { it in shown.yields })
         assertTrue(requireNotNull(route().next(frame(home("부산", other)))).yields.isEmpty())
+    }
+
+    @Test fun trainChoicesUseTheHomeDepartureWhenItWasNotRequested() {
+        val r = route()
+        val matching = PixelBox(10, 120, 300, 190)
+        val wrongDeparture = PixelBox(10, 195, 300, 265)
+        val wrongArrival = PixelBox(10, 270, 300, 340)
+        val missingArrival = PixelBox(10, 345, 300, 415)
+        val list = frame(trains).copy(choices = RailChoices(trains = listOf(
+            RailTrainCard(wrongDeparture, true, RailTrainStops(setOf("용산"), setOf("대전"))),
+            RailTrainCard(wrongArrival, true, RailTrainStops(setOf("서울"), setOf("서대전"))),
+            RailTrainCard(matching, true, RailTrainStops(setOf("서울"), setOf("대전"))),
+            RailTrainCard(missingArrival, true, RailTrainStops(setOf("서울"))),
+        )))
+        val fromUnknown = requireNotNull(r.next(list))
+        assertTrue(fromUnknown.choices.isEmpty())
+        assertTrue(fromUnknown.unreadTrains.isEmpty())
+        r.next(frame(home()))
+        val fromSeoul = requireNotNull(r.next(list))
+        assertEquals(listOf(matching), fromSeoul.choices)
+        assertEquals(listOf(missingArrival), fromSeoul.unreadTrains.map { it.box })
     }
 
     @Test fun doNotRestoreTrainPromptWithoutSameWindowAndCompactHeader() {

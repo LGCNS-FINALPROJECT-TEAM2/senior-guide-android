@@ -17,6 +17,8 @@ import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
+import kr.co.lgcns.dotori.perception.resolver.RailTrainCard
+import kr.co.lgcns.dotori.perception.resolver.RailTrainRoute
 
 internal fun PixelBox.area() = Box(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
 
@@ -73,7 +75,7 @@ internal class RailDisplay(
     private data class TrainFrame(
         val window: Int, val viewport: PixelBox, val covers: List<PixelBox>,
         val labelsHash: Int, val signature: String?, val keys: List<Long>?,
-        val known: List<PixelBox>, val unread: List<PixelBox>,
+        val known: List<PixelBox>, val unread: List<RailTrainCard>, val route: RailTrainRoute,
     )
     private class TrainScan(val frame: TrainFrame) {
         var pending = false
@@ -168,18 +170,19 @@ internal class RailDisplay(
                         menu()?.stepChanged(display.id, display.say)
                     }
                 }
-                if (display.unreadTrains.isEmpty() || trainReader == null) {
+                val route = display.trainRoute
+                if (display.unreadTrains.isEmpty() || trainReader == null || route == null) {
                     showChoices(display.choices)
                 } else {
                     // Keep a matching frame visible during revalidation. Repeated events must
                     // neither restart the capture delay nor revive a scan discarded on scroll.
                     val frame = TrainFrame(screen.window, screen.viewport, screen.covers, screen.labels.hashCode(),
-                        screen.visibleList?.frameSig, screen.visibleList?.keys, display.choices, display.unreadTrains)
+                        screen.visibleList?.frameSig, screen.visibleList?.keys, display.choices, display.unreadTrains, route)
                     val active = scan?.takeIf { it.frame == frame } ?: TrainScan(frame).also { scan = it }
                     showChoices(display.choices + active.found)
                     if (!active.pending) {
                         active.pending = true
-                        trainReader.find(screen.window, display.unreadTrains, { scan === active }) { found ->
+                        trainReader.find(screen.window, route, display.unreadTrains, { scan === active }) { found ->
                             if (scan === active) {
                                 active.pending = false
                                 if (found == null) {
@@ -231,7 +234,8 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         val id: String, val say: String, val target: PixelBox?, val keep: List<Box>,
         val direction: ScrollDirection? = null,
         val choices: List<PixelBox> = emptyList(),
-        val unreadTrains: List<PixelBox> = emptyList(),
+        val unreadTrains: List<RailTrainCard> = emptyList(),
+        val trainRoute: RailTrainRoute? = null,
         /** 누르지 않고 볼 곳(312). 말풍선이 덮지 않고 딤만 옅다. */
         val look: List<Box> = emptyList(),
         /** 말풍선을 놓을 빈 자리가 없을 때만 덮어도 되는 버튼. */
@@ -336,12 +340,17 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             listOfNotNull(screen.stationSearchBounds?.takeIf { edge.id == "e03d-scroll-station" }?.area())
         val currentChoiceScreen = compactTrain || (turn as? GuideTurn.Show)?.step?.edge?.id == edge.id ||
             (turn == null && lastWindow == screen.window && engine.screen == edge.from)
+        val route = if (currentChoiceScreen && edge.id == "e09-pick-train") RailTrainRoute.from(
+            slots["departure"]?.takeIf(String::isNotBlank) ?: engine.homeValues[HomeField.DEPARTURE],
+            slots["arrival"],
+        ) else null
+        val candidates = route?.let { expected -> screen.choices.trains.filter { it.stops.agreesWith(expected) } }.orEmpty()
+        val (confirmed, unread) = candidates.partition { it.available && route != null && it.stops.matches(route) }
         val choices = when (edge.id.takeIf { currentChoiceScreen }) {
-            "e09-pick-train" -> screen.choices.trains
+            "e09-pick-train" -> confirmed.map { it.box }
             "e10a-pick-seat" -> screen.choices.seats
             else -> emptyList()
         }
-        val unread = if (currentChoiceScreen && edge.id == "e09-pick-train") screen.choices.unreadTrains else emptyList()
         val line = if (edge.id == "e03d-scroll-station") when (direction) {
             ScrollDirection.UP -> "위에 있어요. 화면을 내려 주세요"
             ScrollDirection.UNKNOWN -> "위아래로 천천히 밀어 주세요"
@@ -358,10 +367,10 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             edge.id == "e08-search" && fields.isNotEmpty() ->
                 keep - fields.map { it.second }.toSet() - listOfNotNull(target?.area()).toSet() -
                     (screen.swapBounds + screen.labels.filter { "바꾸기" in it.text }.mapNotNull { it.button }).map { it.area() }.toSet()
-            choices.isNotEmpty() -> keep - (choices + unread).map { it.area() }.toSet()
+            choices.isNotEmpty() -> keep - (choices + unread.map { it.box }).map { it.area() }.toSet()
             else -> emptyList()
         }
-        return Display(edge.id, line, target, keep, direction, choices, unread, look, yields)
+        return Display(edge.id, line, target, keep, direction, choices, unread, route, look, yields)
     }
 
     private fun isCompactTrainList(elements: List<UiText>): Boolean {
