@@ -29,11 +29,13 @@ internal object HighlightLook {
         val inside = side == HighlightSide.INSIDE
         val edge = if (inside) {
             HighlightFit.inside(target, density).let { it.outer.expand(it.outerWidth / 2) }
+        } else if (side == HighlightSide.EDGE) {
+            target.expand(line)
         } else {
             HighlightGeometry.shape(target, density, screenWidth, screenHeight).let { it.stroke.expand(-it.strokeWidth / 2) }.expand(line)
         }
         val hole = edge.expand(-line)
-        val corner = (if (inside) DotoriTokens.HIGHLIGHT_ROW_CORNER_DP else DotoriTokens.HIGHLIGHT_CORNER_DP) * density
+        val corner = (if (side != HighlightSide.OUTSIDE) DotoriTokens.HIGHLIGHT_ROW_CORNER_DP else DotoriTokens.HIGHLIGHT_CORNER_DP) * density
         return Bright(
             hole = hole,
             corner = minOf(corner, hole.width / 2, hole.height / 2).coerceAtLeast(0f),

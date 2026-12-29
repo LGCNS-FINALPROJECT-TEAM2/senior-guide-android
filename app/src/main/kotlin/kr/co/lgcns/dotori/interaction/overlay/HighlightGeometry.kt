@@ -27,8 +27,11 @@ data class HighlightShape(
  * 테두리가 차지하는 자리는 6dp와 그 바깥의 1dp다. 화면을 넘으면 화면 안쪽으로 줄인다. 그 자리에 무엇을 그릴지는 [HighlightLook]이 정한다.
  */
 object HighlightGeometry {
-    fun shape(target: Box, density: Float, screenWidth: Float, screenHeight: Float): HighlightShape {
-        val inset = DotoriTokens.HIGHLIGHT_INSET_DP * density
+    fun shape(
+        target: Box, density: Float, screenWidth: Float, screenHeight: Float,
+        insetDp: Float = DotoriTokens.HIGHLIGHT_INSET_DP,
+    ): HighlightShape {
+        val inset = insetDp * density
         val stroke = DotoriTokens.HIGHLIGHT_STROKE_DP * density
         val outer = DotoriTokens.HIGHLIGHT_OUTER_LINE_DP * density
         val reach = stroke + outer

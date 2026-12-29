@@ -22,20 +22,30 @@ internal data class HighlightScene(
     val stationHint: Boolean = false,
     /** 말풍선을 놓을 빈 자리가 없을 때만 덮어도 되는 버튼. */
     val yields: List<Box> = emptyList(),
+    /** 열차 카드를 고르는 화면. 선을 카드의 가장자리부터 바깥으로 그려 글자에 닿지 않게 한다(3.4.1.5). */
+    val trainCards: Boolean = false,
 ) {
     /** 누를 곳 모두. */
     val aims: List<Box> = listOfNotNull(target) + also
 
+    /** 선이 들어가면 안 되는 카드. 일부만 보이는 옆 카드도 넣는다. 카드들을 담은 목록은 뺀다. */
+    val lineFree: List<Box> =
+        if (!trainCards) emptyList() else aims + neighbors.filterNot { n -> aims.any { it != n && it within n } }
+
+    private infix fun Box.within(other: Box) =
+        left >= other.left && top >= other.top && right <= other.right && bottom <= other.bottom
+
     /** 여러 곳이면 모양을 맞춘다. 하나라도 이웃과 붙어 있으면 모두 안쪽에 그린다. */
     fun side(density: Float): HighlightSide =
-        if (aims.any { HighlightFit.side(it, neighbors + aims, density) == HighlightSide.INSIDE }) HighlightSide.INSIDE else HighlightSide.OUTSIDE
+        if (trainCards) HighlightSide.EDGE
+        else if (aims.any { HighlightFit.side(it, neighbors + aims, density) == HighlightSide.INSIDE }) HighlightSide.INSIDE else HighlightSide.OUTSIDE
 }
 
 /**
  * 딤 한 장. 누를 곳([brights])은 걷고 흰 선과 옅은 테를 두르며, 볼 곳([look])은 딤만 옅게 한다.
  * 강조 창과 카드 뒤의 딤([CardDim])이 같은 모양을 쓴다. 길은 한 번만 셈해 둔다. 좌표는 창 안의 px다.
  */
-internal class DimSheet(context: Context, width: Float, height: Float, private val brights: List<Bright> = emptyList(), look: List<Box> = emptyList()) {
+internal class DimSheet(context: Context, width: Float, height: Float, private val brights: List<Bright> = emptyList(), look: List<Box> = emptyList(), private val lineFree: List<Box> = emptyList()) {
     private val color = DotoriTokens.DIM_ARGB.toInt()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -65,11 +75,14 @@ internal class DimSheet(context: Context, width: Float, height: Float, private v
             fill.alpha = ((color ushr 24) * DotoriTokens.HIGHLIGHT_LOOK_DIM_RATIO).roundToInt()
             canvas.drawPath(pale, fill)
         }
+        val saved = canvas.save()
+        lineFree.forEach { canvas.clipOutRect(it.toRectF()) }
         // 여러 곳이면 테를 두르지 않는다. 좌석처럼 붙어 있는 자리에서 테가 서로 겹친다.
         stroke.color = DotoriTokens.HIGHLIGHT_HALO_ARGB.toInt()
         brights.filter { it.haloWidth > 0f }.forEach { ring(canvas, it, it.halo, it.haloWidth) }
         stroke.color = DotoriTokens.HIGHLIGHT_LINE_ARGB.toInt()
         brights.forEach { ring(canvas, it, it.line, it.lineWidth) }
+        canvas.restoreToCount(saved)
     }
 
     private fun ring(canvas: Canvas, bright: Bright, center: Box, width: Float) {

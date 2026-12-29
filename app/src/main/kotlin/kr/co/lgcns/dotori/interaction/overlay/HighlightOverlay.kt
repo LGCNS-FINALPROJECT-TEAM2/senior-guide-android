@@ -76,7 +76,7 @@ class HighlightOverlay(
             val shown = present(HighlightScene(
                 command.target, command.message, neighbors, keepClear, also + command.choices, look,
                 direction = direction.takeIf { it != ScrollDirection.UNKNOWN }, stationHint = command.step == "e03d-scroll-station",
-                yields = command.yields,
+                yields = command.yields, trainCards = command.step == "e09-pick-train",
             ))
             if (shown) onShown(command) else hide()
             shown
@@ -224,7 +224,8 @@ internal class HighlightView(
      * 강조 대상이 있으면 강조선은 보이므로 늘 true다(말풍선만 생략하는 기존 동작).
      */
     fun aloneFits(windowManager: WindowManager): Boolean {
-        if (scene.aims.isNotEmpty()) return true // 고를 곳만 있을 때(303)도 테두리는 보인다
+        // 고를 곳만 있을 때(303)도 테두리는 보인다. 열차 차례는 말풍선을 놓을 자리가 없어도 음성으로 안내한다(3.4.1.5).
+        if (scene.aims.isNotEmpty() || scene.trainCards) return true
         if (scene.message.isBlank()) return false
         val metrics = windowManager.currentWindowMetrics
         val screen = Screen(metrics.bounds.width().toFloat(), metrics.bounds.height().toFloat(), windowManager)
@@ -257,17 +258,18 @@ internal class HighlightView(
             )
             if (spot.clear) return say to spot
         }
+        val interior = allowInteriorGap || scene.trainCards
         fun at(compact: Boolean, arrow: Boolean = true): Pair<SayBubble, BubbleSpot> {
             val say = SayBubble(context, scene.message, SayBubble.widthNear(context, screen.width), direction = scene.direction.takeIf { arrow }, compact = compact)
             val spot = BubblePlacement.alone(
                 say.width, say.height, screen.width, screen.height, margin,
-                keepClear = avoid, safeTop = screen.top, safeBottom = screen.bottom, allowInteriorGap = allowInteriorGap,
+                keepClear = avoid, safeTop = screen.top, safeBottom = screen.bottom, allowInteriorGap = interior,
             )
             return say to spot
         }
         val usual = at(compact = false)
         // 밀라는 말은 버튼 사이의 좁은 틈에도 놓는다. 글자는 그대로 두고 위아래 여백만 줄이고, 그래도 안 들어가면 화살표를 뺀다.
-        val (say, spot) = if (!allowInteriorGap || usual.second.clear) usual
+        val (say, spot) = if (!interior || usual.second.clear) usual
         else at(compact = true).takeIf { it.second.clear } ?: at(compact = true, arrow = false)
         if (!scene.stationHint || !spot.clear) return say to spot
         val box = BubblePlacement.balanceStationHint(spot.box, screen.width, screen.top + margin, resources.configuration.fontScale, avoid)
@@ -311,7 +313,9 @@ internal class HighlightView(
         val aims = scene.aims
         val avoid = avoided().filterNot { it in aims }
         // 토리가 비킬 곳: 볼 곳과, 지금 단계에서 읽어야 하는 칸(덮어도 되는 버튼을 따로 받은 화면에서만 가려낼 수 있다).
-        val reading = scene.look + if (scene.yields.isEmpty()) emptyList() else avoid.filterNot { it in scene.yields }
+        // 열차 목록은 화면의 대부분이라 토리까지 비키면 갈 곳이 없다. 목록은 말풍선만 비킨다.
+        val reading = scene.look + if (scene.yields.isEmpty()) emptyList()
+        else avoid.filterNot { it in scene.yields || scene.trainCards && it in scene.neighbors }
         val side = scene.side(dp)
         fun reach(aim: Box) = HighlightLook.reach(aim, side, dp)
         fun bright(aim: Box) = HighlightLook.of(aim.local(), side, aims.size > 1, dp, screen.width, screen.height)
@@ -331,12 +335,18 @@ internal class HighlightView(
                 val holes = rows.map(::hole)
                 val keep = (avoid + rows).map { it.local() }
                 fun beside() = near(say, screen, holes, keep, OverlayStage.tori?.boxWith(rows.map(::reach) + reading)?.local())
-                if (aims.size == 1) beside() else over(say, screen, holes, avoid.map { it.local() }) ?: beside().copy(tail = TailDirection.NONE)
+                val clearOf = avoid.map { it.local() }
+                // 열차 카드는 하나만 맞아도 목록 밖에 말한다. 곁에 두면 다른 카드의 글자를 가린다(3.4.1.5).
+                if (scene.trainCards) over(say, screen, holes, clearOf) ?: BubblePlacement.alone(
+                    say.width, say.height, screen.width, screen.height, margin,
+                    keepClear = keep, safeTop = screen.top, safeBottom = screen.bottom, allowInteriorGap = true,
+                ).copy(tail = TailDirection.NONE)
+                else if (aims.size == 1) beside() else over(say, screen, holes, clearOf) ?: beside().copy(tail = TailDirection.NONE)
             }
             // 누를 곳 곁이 먼저다. 곁에 빈 자리가 없으면 지금 단계와 관계없는 버튼([HighlightScene.yields])을 덮고라도 곁에 둔다.
             // 화면 반대쪽에 떨어져 있으면 어디를 말하는지 이어지지 않는다. 이 창은 터치를 받지 않아 덮인 버튼도 눌린다.
             val usual = find(avoid)
-            fun Pair<List<Box>, BubbleSpot>.good() = second.clear && (aims.size > 1 || second.tail != TailDirection.NONE)
+            fun Pair<List<Box>, BubbleSpot>.good() = second.clear && (aims.size > 1 || scene.trainCards || second.tail != TailDirection.NONE)
             if (scene.yields.isEmpty() || usual.good()) usual
             else find(avoid.filterNot { it in scene.yields }).takeIf { it.good() || !usual.second.clear } ?: usual
         }
@@ -344,7 +354,7 @@ internal class HighlightView(
         report(shown.map(::reach) + reading + listOfNotNull(placed?.box?.onScreen())) // 볼 곳도 토리가 가리지 않게 알린다
         val brights = shown.map(::bright)
         aimTori(around(brights.map { it.hole }).onScreen())
-        val sheet = DimSheet(context, screen.width, screen.height, brights, scene.look.map { it.local() })
+        val sheet = DimSheet(context, screen.width, screen.height, brights, scene.look.map { it.local() }, scene.lineFree.map { it.local() })
         return Plan(sheet, say?.takeIf { placed != null }, placed, x, y)
     }
 

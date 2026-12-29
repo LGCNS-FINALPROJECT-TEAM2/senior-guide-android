@@ -87,7 +87,7 @@ private class DimView(context: Context, val blurred: Boolean) : View(context) {
         val scene = scene ?: return DimSheet(context, w, h)
         val side = scene.side(dp)
         val brights = scene.aims.map { HighlightLook.of(it.local(), side, scene.aims.size > 1, dp, w, h) }
-        return DimSheet(context, w, h, brights, scene.look.map { it.local() })
+        return DimSheet(context, w, h, brights, scene.look.map { it.local() }, scene.lineFree.map { it.local() })
     }
 
     override fun onDraw(canvas: Canvas) {

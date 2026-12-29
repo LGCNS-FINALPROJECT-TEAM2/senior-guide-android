@@ -39,6 +39,27 @@ class HighlightLookTest {
         assertSame("구멍", target.expand(-3f), it.hole)
     }
 
+    /** 열차 카드: 선은 카드의 가장자리에서 시작해 바깥으로만 그린다(3.4.1.5). */
+    @Test fun theLineNeverEntersATrainCard() {
+        for (many in listOf(false, true)) {
+            val it = look(HighlightSide.EDGE, many)
+            assertSame("구멍이 카드와 같음", target, it.hole)
+            assertSame("선의 안쪽 끝이 카드의 끝", target, inner(it.line, it.lineWidth))
+        }
+    }
+
+    /** 일부만 보이는 옆 카드에도 선이 들어가지 않는다. 카드들을 담은 목록을 빼지 않으면 선이 모두 사라진다. */
+    @Test fun linesStayOffEveryTrainCardButNotOffTheList() {
+        val list = Box(0f, 200f, 360f, 700f)
+        val first = Box(4f, 210f, 356f, 320f)
+        val second = Box(4f, 320f, 356f, 430f)
+        val clipped = Box(4f, 650f, 356f, 700f)
+        val scene = HighlightScene(null, "타실 열차를 골라 주세요", neighbors = listOf(first, second, clipped, list), also = listOf(first), trainCards = true)
+        assertEquals(HighlightSide.EDGE, scene.side(1f))
+        assertEquals(setOf(first, second, clipped), scene.lineFree.toSet())
+        assertTrue(scene.copy(trainCards = false).lineFree.isEmpty())
+    }
+
     @Test fun manyTargetsGetThinnerRings() {
         val it = look(HighlightSide.INSIDE, many = true)
         assertEquals(2.4f, it.lineWidth, 0.001f)
