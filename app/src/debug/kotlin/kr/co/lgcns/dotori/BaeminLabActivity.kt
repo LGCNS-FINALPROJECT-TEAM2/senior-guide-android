@@ -7,8 +7,12 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import kr.co.lgcns.dotori.guide.wait.ConnectionChoice
+import kr.co.lgcns.dotori.guide.wait.ConnectionEffect
+import kr.co.lgcns.dotori.guide.wait.ConnectionPhase
 import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
 
 /**
@@ -18,6 +22,8 @@ import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
 class BaeminLabActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var log: TextView
+    private lateinit var cardTitle: TextView
+    private lateinit var cardButtons: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,7 +46,16 @@ class BaeminLabActivity : Activity() {
             trial()?.hide()
             log.text = "지웠어요. 예약된 재시도도 취소했어요."
         })
-        setContentView(root)
+        // 3.4.2.3 406 시험: 배민에서 강조한 뒤 끊김을 만들고, 다른 메뉴를 연 뒤 「다시 해 보기」로 복구를 본다.
+        root.addView(button("연결 끊김 · 요청 중 (3.4.2.3)") { loseLater(ConnectionPhase.REQUESTING, false) })
+        root.addView(button("연결 끊김 · 안내 중 (3.4.2.3)") { loseLater(ConnectionPhase.GUIDING, false) })
+        root.addView(button("끊김 · 계속 가능 (배너)") { loseLater(ConnectionPhase.GUIDING, true) })
+        root.addView(button("연결 돌아옴 (배너일 때)") { restoreLater() })
+        cardTitle = TextView(this).apply { textSize = 18f; setPadding(0, 32, 0, 8) }
+        cardButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(cardTitle)
+        root.addView(cardButtons)
+        setContentView(ScrollView(this).apply { addView(root) })
     }
 
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
@@ -50,6 +65,12 @@ class BaeminLabActivity : Activity() {
     }
 
     private fun trial(): BaeminTrial? = (application as? DebugGuideConfig)?.baeminTrial()
+
+    /** 기록 끝에 시험기 번호를 붙인다. 번호가 바뀌면 그 사이 접근성 서비스가 다시 연결된 것이다. */
+    private fun stamp(text: String): String {
+        val app = application as? DebugGuideConfig
+        return "$text [시험기 #${app?.baeminLabGeneration} · 서비스 ${app?.baeminLabServiceId}]"
+    }
 
     private fun highlightLater(wideRowsOnly: Boolean) {
         handler.removeCallbacksAndMessages(null)
@@ -77,9 +98,65 @@ class BaeminLabActivity : Activity() {
         startActivity(baemin.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         handler.postDelayed({
             val result = trial.switchTo(direct)
-            log.text = result
+            log.text = stamp(result)
             Toast.makeText(applicationContext, result, Toast.LENGTH_SHORT).show()
         }, DELAY_MS)
+    }
+
+    private fun bringBaemin(): Boolean {
+        val baemin = packageManager.getLaunchIntentForPackage(SafeBaeminReader.BAEMIN) ?: return false
+        startActivity(baemin.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return true
+    }
+
+    /** 배민을 앞으로 불러오고 2초 뒤 연결이 끊긴 것으로 친다. 카드는 이 화면에 보인다. */
+    private fun loseLater(phase: ConnectionPhase, canContinue: Boolean) {
+        handler.removeCallbacksAndMessages(null)
+        val trial = trial() ?: run { log.text = "접근성 서비스가 꺼져 있어요."; return }
+        if (!bringBaemin()) return
+        handler.postDelayed({ show(trial.loseConnection(phase, canContinue)) }, DELAY_MS)
+    }
+
+    private fun restoreLater() {
+        handler.removeCallbacksAndMessages(null)
+        val trial = trial() ?: return
+        if (!bringBaemin()) return
+        handler.postDelayed({ show(trial.restoreConnection()) }, DELAY_MS)
+    }
+
+    private fun show(result: BaeminTrial.ConnectionResult) {
+        log.text = stamp(result.note)
+        Toast.makeText(applicationContext, result.note, Toast.LENGTH_SHORT).show()
+        showCard(result.card)
+        if (result.reread) attempt(requireNotNull(trial()), wideRowsOnly = true, RETRIES)
+    }
+
+    private fun showCard(card: ConnectionEffect.Card?) {
+        cardButtons.removeAllViews()
+        if (card == null) {
+            cardTitle.text = ""
+            return
+        }
+        cardTitle.text = listOfNotNull("406 · " + card.title, card.body).joinToString("\n")
+        for (choice in listOf(card.secondary, card.primary)) {
+            cardButtons.addView(button(label(choice)) { chooseLater(card.key, choice) })
+        }
+    }
+
+    /** 「다시 해 보기」면 배민을 앞으로 불러와 지금 화면을 새로 읽고 다시 강조한다(이전 좌표는 쓰지 않는다). */
+    private fun chooseLater(key: Int, choice: ConnectionChoice) {
+        handler.removeCallbacksAndMessages(null)
+        val trial = trial() ?: return
+        showCard(null)
+        if (choice == ConnectionChoice.TRY_AGAIN && !bringBaemin()) return
+        handler.postDelayed({ show(trial.chooseConnection(key, choice)) }, if (choice == ConnectionChoice.TRY_AGAIN) DELAY_MS else 0L)
+    }
+
+    private fun label(choice: ConnectionChoice) = when (choice) {
+        ConnectionChoice.STOP_REQUEST -> "그만하기"
+        ConnectionChoice.SPEAK_AGAIN -> "다시 말하기"
+        ConnectionChoice.END_GUIDE -> "끝내기"
+        ConnectionChoice.TRY_AGAIN -> "다시 해 보기"
     }
 
     /** 배민을 연 직후에는 접근성 창 정보가 늦게 바뀔 수 있어 읽기 실패면 1초 간격으로 다시 읽는다. */
@@ -89,7 +166,7 @@ class BaeminLabActivity : Activity() {
             handler.postDelayed({ attempt(trial, wideRowsOnly, left - 1) }, RETRY_MS)
             return
         }
-        log.text = result
+        log.text = stamp(result)
         Toast.makeText(applicationContext, result, Toast.LENGTH_SHORT).show()
     }
 

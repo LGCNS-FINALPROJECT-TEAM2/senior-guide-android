@@ -82,11 +82,25 @@ internal class DebugGuideConfig : DotoriApplication() {
     private var cards = StartCardFlow()
     private var display: RailDisplay? = null
     private var baeminLab: BaeminTrial? = null
+    private var baeminLabService: DotoriAccessibilityService? = null
+
+    /** 시험기를 새로 만든 횟수. 접근성 서비스가 다시 연결될 때만 늘어야 한다(진단용). */
+    var baeminLabGeneration = 0
+        private set
+
+    /** 시험기에 붙인 접근성 서비스 객체 번호(진단용). 바뀌면 서비스 객체가 새로 만들어진 것이다. */
+    val baeminLabServiceId: Int? get() = baeminLabService?.let(System::identityHashCode)
+
+    /** 406 시험 상태. 시험기를 새로 만들어도 이어 간다. */
+    private val baeminConnection = kr.co.lgcns.dotori.guide.wait.ConnectionLossFlow(soundOn = { false })
 
     /** debug 「배민 시험」(3.4.2.1)이 쓰는 강조 시험기. 접근성 서비스가 없으면 null. */
     fun baeminTrial(): BaeminTrial? {
         val service = guideService as? DotoriAccessibilityService ?: return null
-        return baeminLab ?: BaeminTrial(service).also { baeminLab = it }
+        // 접근성을 껐다 켜면 서비스 객체가 바뀐다. 예전 서비스로 만든 시험 객체는 화면을 읽지도 그리지도 못하니 새로 만든다.
+        if (baeminLabService === service) baeminLab?.let { return it }
+        runCatching { baeminLab?.hide() }
+        return BaeminTrial(service, baeminConnection).also { baeminLab = it; baeminLabService = service; baeminLabGeneration++ }
     }
     private fun renderer(): RailDisplay? {
         val service = guideService as? DotoriAccessibilityService ?: return null
