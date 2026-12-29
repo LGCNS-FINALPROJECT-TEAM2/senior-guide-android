@@ -295,6 +295,27 @@ class MaplessGuideTest {
         }
     }
 
+    @Test fun popupMembershipIsSentAsReadAndUnknownIsOmitted() {
+        learning()
+        assertTrue(ask(screen(
+            button(1, "닫기", 200).copy(isPopup = true),
+            button(2, "담기", 400).copy(isPopup = false),
+            button(3, "모름", 600),
+        )))
+        val items = sent.last().body.getValue("screen").jsonObject.getValue("elements").jsonArray.map { it.jsonObject }
+        assertEquals(listOf(JsonPrimitive(true), JsonPrimitive(false), null), items.map { it["isPopup"] })
+    }
+
+    @Test fun baeminPopupMembershipReachesRequestElements() {
+        fun label(text: String) = BaeminLabel(text, null)
+        val read = checkNotNull(collectBaeminScreen("snap-1", PixelBox(0, 0, 1080, 2400), listOf(
+            BaeminNode(null, PixelBox(0, 0, 1080, 2400)),
+            BaeminNode(0, PixelBox(0, 200, 1080, 400), clickable = true, hasLabel = true,
+                requiredOptionLabel = true, label = label("필수 선택")),
+        ), attachedBottomWindow = true))
+        assertEquals(listOf<Boolean?>(true), read.toMapless(FOOD, 1).elements.map { it.isPopup })
+    }
+
     @Test fun labelFromAnotherRowIsRejected() {
         val rows = screen(button(1, null, 200), text(2, "커피", 1, 210), button(3, null, 400), text(4, "빵", 3, 410))
         learning()

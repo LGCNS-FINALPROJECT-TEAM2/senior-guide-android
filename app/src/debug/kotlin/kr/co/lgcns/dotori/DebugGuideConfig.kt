@@ -6,6 +6,11 @@ import kr.co.lgcns.dotori.guide.engine.GuideTurn
 import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 import kr.co.lgcns.dotori.interaction.overlay.Box
+import kr.co.lgcns.dotori.interaction.overlay.HighlightOverlay
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
@@ -86,6 +91,10 @@ internal class DebugGuideConfig : DotoriApplication() {
         val service = guideService as? DotoriAccessibilityService ?: return null
         return display ?: RailDisplay(service, speech, { menu }, { soundOn }).also { display = it }
     }
+    private var baemin: BaeminGuide? = null
+    private var baeminDisplay: BaeminDisplay? = null
+    private val baeminGoal: Boolean
+        get() = (session?.currentGoal?.get("package") as? JsonPrimitive)?.contentOrNull == SafeBaeminReader.BAEMIN
     private var useMap by mutableStateOf(false)
     private var reportScroll by mutableStateOf(false)
     private var armed: RailFrame? = null
@@ -130,6 +139,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             failed = { error ->
                 setGuideWaiting(false)
                 resetHome()
+                baemin?.halt()
                 message = when {
                     error?.serverBusy == true ->
                         "서버가 바쁩니다. ${error.retryAfterSeconds ?: 10}초 뒤 다시 시도해 주세요."
@@ -142,7 +152,8 @@ internal class DebugGuideConfig : DotoriApplication() {
             } },
             retryAvailable = { ready ->
                 canRetry = ready
-                if (ready) message = if (session?.needsFreshHome == true)
+                if (ready) message = if (baemin != null) "다시 시도를 누르고 배민으로 돌아가면 안내를 계속합니다."
+                else if (session?.needsFreshHome == true)
                     "화면이 바뀌었습니다. 다시 시도를 누르면 코레일톡 홈을 새로 확인합니다."
                 else "같은 요청을 다시 보낼 수 있습니다."
             },
@@ -164,7 +175,10 @@ internal class DebugGuideConfig : DotoriApplication() {
         if (action is GuideAction.Stop && action.reason == "SENSITIVE_SCREEN") {
             val active = session ?: return
             active.protectScreen(frame?.window ?: bookingWindow ?: railReader?.currentWindow() ?: trackedRailWindow)
-            if (active.isProtected) showProtection(railReader?.protectionKind() ?: Protected.LOGIN)
+            if (active.isProtected) showProtection(railReader?.protectionKind() ?: when (action.sensitiveKind) {
+                "PAYMENT", "TRANSFER" -> Protected.PAYMENT
+                else -> Protected.LOGIN
+            })
             return
         }
         resetHome()
@@ -172,6 +186,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         armed = null
         railReader?.localGuide = false
         display?.hide()
+        baemin?.stop()
         menu?.invalidateHighlight()
         if (action !is GuideAction.Scroll) menu?.stopDirection()
         if (action is GuideAction.Notify) {
@@ -187,6 +202,12 @@ internal class DebugGuideConfig : DotoriApplication() {
                 } else if (owner.currentGoal == null && !cards.isConfirmed) {
                     accepting = true
                     message = "요청 내용을 다시 말씀해 주세요."
+                } else if (baeminGoal) {
+                    val guide = baemin
+                    if (cards.isConfirmed && guide != null) {
+                        message = "배민으로 돌아가면 안내를 계속합니다."
+                        guide.start()
+                    } else checkOtherApp()
                 } else if (cards.isConfirmed && !useMap) {
                     message = "코레일톡으로 돌아가면 안내를 계속합니다."
                     firstHome.start()
@@ -200,6 +221,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             return
         }
         if (action is GuideAction.OpenApp && action.packageName == PrivacyGuard.RAIL) {
+            closeBaemin()
             offerStart()
             return
         }
@@ -271,7 +293,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         }
     }
 
-    /** 커넥톰이 없는 앱은 지원 상태부터 묻는다. 화면을 읽어 보내는 일은 3.3.2.3 뒤에 잇는다. */
+    /** 커넥톰이 없는 앱은 지원 상태부터 묻는다. 안내할 수 있는 배민이면 시작 카드를 띄운다. */
     private fun checkOtherApp(): Boolean {
         val owner = session ?: return false
         val before = message
@@ -283,13 +305,108 @@ internal class DebugGuideConfig : DotoriApplication() {
                     message = support.say
                     speech.read(support.say) { if (owner === session && activeSource != null) closeGuide() }
                 }
-                AppSupport.Learning -> message = "안내할 수 있는 앱입니다. 화면 읽기는 아직 연결하지 않았습니다."
+                AppSupport.Learning -> if (baeminGoal) offerBaemin()
+                    else message = "안내할 수 있는 앱입니다. 화면 읽기는 아직 연결하지 않았습니다."
                 AppSupport.Supported -> message = "커넥톰이 있는 앱입니다. 이 폰에는 아직 커넥톰이 없습니다."
                 AppSupport.Hold -> message = "안내할 수 있는 앱인지 확인하지 못했습니다. 종료 후 다시 시작하세요."
             }
         }
         if (!asked) message = before
         return asked
+    }
+
+    private fun offerBaemin() {
+        cardValues = null
+        val service = guideService as? DotoriAccessibilityService
+        // 「익히는 중」은 첫 안내에서 한 번 알리므로 카드에는 다시 보이지 않는다.
+        cards.begin(service?.currentBaeminWindow() != null, false,
+            if (installed(SafeBaeminReader.BAEMIN) == null) AppInstall.NOT_INSTALLED else AppInstall.INSTALLED)
+        openRail = true
+        message = "요청 내용을 확인해 주세요."
+    }
+
+    private fun createBaemin(): BaeminGuide? {
+        val service = guideService as? DotoriAccessibilityService ?: return null
+        val view = BaeminDisplay(
+            HighlightOverlay(service, service.getSystemService(WindowManager::class.java), service::avoid),
+            speech, getString(R.string.start_learning),
+        ) { soundOn && menu?.canGuide == true }
+        val source = object : BaeminSource {
+            override fun read(snapshotId: String): MaplessScreen? {
+                val screen = service.readBaeminScreen(snapshotId) ?: return null
+                val window = service.baeminWindow ?: return null
+                return screen.toMapless(SafeBaeminReader.BAEMIN, window)
+            }
+            override fun unchanged(snapshotId: String) = service.baeminUnchanged(snapshotId)
+            override fun locate(target: C1Target, snapshotId: String) = service.resolveBaeminTarget(target, snapshotId)
+        }
+        val output = object : BaeminOutput {
+            override val ready get() = menu?.canGuide != false
+            override fun ask(screen: MaplessScreen, answer: (MaplessAnswer) -> Unit): Boolean {
+                cards.targetAppShown()
+                if (!cards.isConfirmed) return false
+                val env = environment(SafeBaeminReader.BAEMIN) ?: return false
+                return session?.guideNextWithoutMap(screen, env) {
+                    setGuideWaiting(false)
+                    answer(it)
+                } == true
+            }
+            override fun cancelRequest() {
+                setGuideWaiting(false)
+                session?.screenChanged()
+            }
+            override fun show(step: String, line: String, target: PixelBox?, buttons: List<PixelBox>) {
+                view.show(step, line, target, buttons)
+                menu?.stepChanged(step, line)
+                message = line
+            }
+            override fun firstLearning() = view.announceLearning()
+            override fun hide() = view.hide()
+            override fun other(action: GuideAction) = finishBaemin(action)
+            override fun status(value: BaeminStatus) {
+                if (canRetry) return
+                message = when (value) {
+                    BaeminStatus.ASKING -> "화면을 보고 있어요."
+                    BaeminStatus.GUIDING -> "안내 위치를 확인하고 있습니다."
+                    BaeminStatus.WAITING_SCREEN -> "배민 화면으로 돌아가면 안내를 이어 갈게요."
+                    BaeminStatus.UNSTABLE -> "화면이 계속 바뀌고 있어요. 하던 대로 누르시면 다시 볼게요."
+                }
+            }
+        }
+        baeminDisplay?.close()
+        baeminDisplay = view
+        return BaeminGuide(source, output, timer).also { baemin = it }
+    }
+
+    private fun finishBaemin(action: GuideAction) {
+        if (action is GuideAction.Ask) guideService?.let { MainActivity.openFromTori(it) }
+        receive(action, null)
+    }
+
+    private fun closeBaemin() {
+        baemin?.stop()
+        baemin = null
+        baeminDisplay?.close()
+        baeminDisplay = null
+    }
+
+    override val guidesBaemin get() = baemin != null
+    override fun baeminWindowChanged() = baeminEvent(BaeminGuide.Event.WINDOW)
+    override fun baeminChanged() = baeminEvent(BaeminGuide.Event.CONTENT)
+    override fun baeminScrolled() = baeminEvent(BaeminGuide.Event.SCROLL)
+    override fun baeminClicked() = baeminEvent(BaeminGuide.Event.CLICK)
+
+    private fun baeminEvent(kind: BaeminGuide.Event) {
+        if (session?.isProtected == true) recoverBaemin() else baemin?.event(kind)
+    }
+
+    /** 멈춘 화면과 다른 배민 창이 앞에 왔을 때만 이어 간다. */
+    private fun recoverBaemin() {
+        val owner = session ?: return
+        val window = (guideService as? DotoriAccessibilityService)?.currentBaeminWindow() ?: return
+        if (!owner.recoverBookingProtection(window)) return
+        menu?.protectedLeft()
+        baemin?.start()
     }
 
     private fun offerStart() {
@@ -304,6 +421,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun requestMenu(): Boolean {
         if (!super.requestMenu()) return false
         display?.hide()
+        baemin?.menuOpened()
         suspendBooking()
         return true
     }
@@ -312,6 +430,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         when (effect) {
             GuideEffect.Interrupted -> {
                 session?.interrupt()
+                baemin?.stop()
                 resetHome()
                 handler.removeCallbacks(reread)
                 setGuideWaiting(false)
@@ -348,7 +467,11 @@ internal class DebugGuideConfig : DotoriApplication() {
         val guide = guideIdentity
         handler.postDelayed({
             if (owner !== session || guide !== guideIdentity || menu?.canGuide != true) return@postDelayed
-            if (railReader?.localGuide == true) {
+            val food = baemin
+            if (food != null) {
+                message = "배민 화면을 다시 확인합니다."
+                food.start()
+            } else if (railReader?.localGuide == true) {
                 // Rebind after the 503 overlay is gone so its removal cannot invalidate the restored hint.
                 railReader?.currentWindow()?.let { window ->
                     screenChanged(PrivacyGuard.RAIL, window)?.let(::scheduleRefresh)
@@ -362,6 +485,10 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     override fun railProtectionEvent(): Boolean {
         val owner = session ?: return false
+        if (baemin != null) {
+            if (owner.isProtected) recoverBaemin()
+            return owner.isProtected
+        }
         val reader = railReader ?: return owner.isProtected
         if (!cards.isConfirmed && !owner.isProtected) return false
         val coordinator = booking
@@ -410,6 +537,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         setGuideWaiting(false)
         armed = null
         display?.hide()
+        baemin?.stop()
         speech.cancel()
         booking?.close()
         menu?.protectedEntered(kind, notifiedBefore)
@@ -493,6 +621,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         setGuideWaiting(false)
         handler.removeCallbacks(reread)
         display?.hide()
+        baemin?.leave()
         menu?.invalidateHighlight()
         firstHome.invalidate()
         if (booking == null) session?.screenChanged()
@@ -500,9 +629,11 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     override fun onHomeReady(frame: RailFrame) = firstHome.ready(frame)
 
-    private fun railEnvironment(): RailEnvironment? {
+    private fun railEnvironment() = environment(PrivacyGuard.RAIL)
+
+    private fun environment(packageName: String): RailEnvironment? {
         val service = guideService ?: return null
-        val info = installed(PrivacyGuard.RAIL) ?: return null
+        val info = installed(packageName) ?: return null
         val bounds = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
         return RailEnvironment(info.versionName.orEmpty(), info.longVersionCode,
             service.resources.configuration.fontScale, bounds.width(), bounds.height())
@@ -510,6 +641,15 @@ internal class DebugGuideConfig : DotoriApplication() {
 
     private fun retryGuide() {
         val owner = session ?: return
+        val food = baemin
+        if (food != null) {
+            owner.screenChanged()
+            if (owner.takeFreshHomeRetry()) {
+                message = "배민으로 돌아가면 안내를 계속합니다."
+                food.start()
+            } else if (owner.retryBusy()) message = "응답을 기다리고 있습니다."
+            return
+        }
         // The controls can become visible before the accessibility window event.
         if (railReader?.currentWindow() == null) owner.screenChanged()
         if (cards.isConfirmed && !useMap && owner.takeFreshHomeRetry()) {
@@ -524,7 +664,8 @@ internal class DebugGuideConfig : DotoriApplication() {
     override fun GuideControls() {
         val request = goal ?: return
         GuidePanel(useMap, { useMap = it; reportScroll = false }, reportScroll, { reportScroll = it },
-            message, accepting, options, cards.card.takeIf { openRail }, cardValues, request, session == null,
+            message, accepting, options, cards.card.takeIf { openRail },
+            if (baeminGoal) "음식 주문" else "기차표 예매", if (baeminGoal) "배민" else "코레일톡", cardValues, request, session == null,
             edit = {
                 cards.edit()
                 openRail = false
@@ -538,12 +679,15 @@ internal class DebugGuideConfig : DotoriApplication() {
             launch = launch@{
                 if (!openRail) return@launch
                 val confirm = cards.card == StartCard.CONFIRM
-                val intent = packageManager.getLaunchIntentForPackage(PrivacyGuard.RAIL)
+                val food = baeminGoal
+                val intent = packageManager.getLaunchIntentForPackage(
+                    if (food) SafeBaeminReader.BAEMIN else PrivacyGuard.RAIL)
                 if (!confirm && intent == null) {
-                    message = "코레일톡 설치 상태를 확인하세요."
+                    message = if (food) "배민 설치 상태를 확인하세요." else "코레일톡 설치 상태를 확인하세요."
                     return@launch
                 }
-                if (useMap && renderer()?.start(session?.currentGoal) != true) {
+                val foodGuide = if (food) createBaemin() ?: return@launch else null
+                if (!food && useMap && renderer()?.start(session?.currentGoal) != true) {
                     message = "내장 v6 또는 예매 목표와 도착역을 확인할 수 없습니다. 종료 후 다시 요청하세요."
                     return@launch
                 }
@@ -551,9 +695,10 @@ internal class DebugGuideConfig : DotoriApplication() {
                     if (cards.confirm() != StartStep.FirstGuide) return@launch
                 } else if (cards.openApp() != StartStep.Opening) return@launch
                 openRail = false
-                if (useMap) railReader?.localGuide = true else firstHome.start()
+                if (foodGuide != null) foodGuide.start()
+                else if (useMap) railReader?.localGuide = true else firstHome.start()
                 if (!confirm) startActivity(requireNotNull(intent).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                handler.postDelayed(launchCheck, 300L)
+                if (!food) handler.postDelayed(launchCheck, 300L)
             })
     }
 
@@ -561,6 +706,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         handler.removeCallbacks(refreshBooking)
         booking?.close()
         booking = null
+        closeBaemin()
         cards = StartCardFlow()
         cardValues = null
         handler.removeCallbacks(reread)

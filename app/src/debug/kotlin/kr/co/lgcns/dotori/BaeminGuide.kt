@@ -1,0 +1,279 @@
+package kr.co.lgcns.dotori
+
+import java.util.UUID
+import kr.co.lgcns.dotori.data.remote.MaplessAnswer
+import kr.co.lgcns.dotori.data.remote.MaplessScreen
+import kr.co.lgcns.dotori.guide.response.C1Target
+import kr.co.lgcns.dotori.guide.response.GuideAction
+import kr.co.lgcns.dotori.guide.response.TapPolicy
+import kr.co.lgcns.dotori.guide.wait.Cancelable
+import kr.co.lgcns.dotori.guide.wait.RetryTimer
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.bounds.Position
+
+/** 지금 배민 화면. 읽을 수 없거나 배민이 아니면 null · false · STALE이다. */
+internal interface BaeminSource {
+    fun read(snapshotId: String): MaplessScreen?
+
+    /** 마지막으로 읽은 [snapshotId] 화면의 창과 칸 배치가 그대로인지. */
+    fun unchanged(snapshotId: String): Boolean
+
+    /** 화면을 다시 읽어 확인한 [target]의 위치. 화면이나 그 칸의 글자가 바뀌었으면 STALE이다. */
+    fun locate(target: C1Target, snapshotId: String): Position
+}
+
+internal interface BaeminOutput {
+    /** 메뉴 등이 떠 있어 안내를 보이면 안 되는 동안 false다. */
+    val ready: Boolean
+
+    /** 요청을 보냈으면 true. 보낼 수 없으면 요청 없이 false다. */
+    fun ask(screen: MaplessScreen, answer: (MaplessAnswer) -> Unit): Boolean
+    fun cancelRequest()
+
+    /** [target]이 null이면 말풍선만 보인다. 같은 [step]은 한 번만 읽는다. */
+    fun show(step: String, line: String, target: PixelBox?, buttons: List<PixelBox>)
+
+    /** 이 안내의 첫 답이다. 「익히는 중」을 한 번 알린다. */
+    fun firstLearning()
+    fun hide()
+
+    /** 화면 위 안내가 아닌 답(질문, 멈춤, 끝). 이때 배민 안내는 이미 멈춰 있다. */
+    fun other(action: GuideAction)
+    fun status(value: BaeminStatus)
+}
+
+internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE }
+
+/**
+ * 배민 화면 읽기 → 다음 안내 요청 → 위치 확인 → 표시를 잇는다(3.5.4.2). 앱은 누르거나 넘기지 않는다.
+ *
+ * - 화면은 짧은 간격으로 두 번 읽어 배치가 같을 때만 보낸다.
+ * - 배민의 광고는 스스로 바뀐다. 그래서 변경 알림만으로 안내를 버리지 않고 다시 읽어 달라졌을 때만 버린다.
+ * - 사용자가 배민을 누르면 배치가 같아 보여도 새로 읽어 묻는다.
+ * - 사용자가 누르지 않았는데 [MAX_AUTOMATIC]번 잇달아 다시 묻게 되면 멈추고, 누르면 다시 시작한다.
+ *
+ * 메인 스레드에서만 부른다.
+ */
+internal class BaeminGuide(
+    private val source: BaeminSource,
+    private val output: BaeminOutput,
+    private val timer: RetryTimer,
+    private val newId: () -> String = { UUID.randomUUID().toString() },
+) {
+    enum class Event { CLICK, SCROLL, CONTENT, WINDOW }
+    private enum class State { OFF, SETTLING, ASKED, GUIDING, HALTED }
+
+    private var state = State.OFF
+    private var task: Cancelable? = null
+    private var scheduled: Any? = null
+    private var screen: MaplessScreen? = null
+    private var action: GuideAction? = null
+    private var request: Any? = null
+    private var tries = 0
+    private var automatic = 0
+    private var step = 0
+    private var lastLine: String? = null
+    private var tapped = false
+
+    fun start() {
+        automatic = 0
+        settle()
+    }
+
+    /** 더 안내하지 않는다. [start]로만 다시 시작한다. */
+    fun stop() = drop(State.OFF)
+
+    /** 요청이 실패했다. 사용자가 배민을 누르거나 [start]를 부를 때까지 묻지 않는다. */
+    fun halt() {
+        if (state != State.OFF) drop(State.HALTED)
+    }
+
+    /** 화면이 꺼지는 등 배민을 벗어난 것이 확실할 때. */
+    fun leave() {
+        if (state == State.ASKED || state == State.GUIDING) changed()
+    }
+
+    /** 메뉴가 떴다. 표시만 지우고 답은 남겨 두었다가 메뉴가 닫히면 다시 확인해 보인다. */
+    fun menuOpened() {
+        if (state != State.ASKED && state != State.GUIDING) return
+        output.hide()
+        schedule(MENU_MS, ::recheck)
+    }
+
+    fun event(kind: Event) {
+        if (state == State.OFF) return
+        if (kind == Event.CLICK) {
+            tapped = true
+            output.cancelRequest()
+            start()
+            return
+        }
+        when (state) {
+            State.SETTLING -> if (task == null) {
+                tries = 0
+                schedule(SETTLE_MS, ::firstRead)
+            }
+            // 이미 잡힌 확인이 있으면 미루지 않는다. 계속 움직이는 화면에서도 확인이 돌아온다.
+            State.ASKED, State.GUIDING -> if (task == null) {
+                schedule(if (kind == Event.SCROLL) SCROLL_MS else CONTENT_MS, ::recheck)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun drop(next: State) {
+        task?.cancel()
+        task = null
+        scheduled = null
+        request = null
+        screen = null
+        action = null
+        state = next
+        output.hide()
+    }
+
+    private fun settle() {
+        drop(State.SETTLING)
+        tries = 0
+        schedule(SETTLE_MS, ::firstRead)
+    }
+
+    private fun changed() {
+        // 밀어 달라고 했으면 화면이 바뀌는 것이 맞다.
+        if (action is GuideAction.Scroll) automatic = 0
+        output.cancelRequest()
+        settle()
+    }
+
+    private fun schedule(delay: Long, run: () -> Unit) {
+        task?.cancel()
+        // 취소와 엇갈려 늦게 온 알림은 버린다.
+        val key = Any()
+        scheduled = key
+        task = timer.schedule(delay) {
+            if (scheduled !== key) return@schedule
+            scheduled = null
+            task = null
+            run()
+        }
+    }
+
+    private fun firstRead() {
+        if (!output.ready) return schedule(MENU_MS, ::firstRead)
+        val read = source.read(newId()) ?: return again()
+        screen = read
+        schedule(STABLE_MS, ::secondRead)
+    }
+
+    private fun secondRead() {
+        if (!output.ready) return schedule(MENU_MS, ::firstRead)
+        val id = screen?.snapshotId ?: return again()
+        if (!source.unchanged(id)) return again()
+        val current = source.read(id) ?: return again()
+        if (automatic >= MAX_AUTOMATIC) {
+            drop(State.HALTED)
+            output.status(BaeminStatus.UNSTABLE)
+            return
+        }
+        send(current)
+    }
+
+    private fun again() {
+        screen = null
+        if (++tries < MAX_READS) return schedule(READ_AGAIN_MS, ::firstRead)
+        // 다음 화면 변경 알림이 오면 다시 읽는다.
+        output.status(BaeminStatus.WAITING_SCREEN)
+    }
+
+    private fun send(current: MaplessScreen) {
+        val owner = Any()
+        request = owner
+        screen = current
+        state = State.ASKED
+        val sent = output.ask(current) { if (request === owner) receive(it) }
+        if (request !== owner) return
+        if (sent) {
+            automatic++
+            if (state == State.ASKED) output.status(BaeminStatus.ASKING)
+        } else {
+            request = null
+            state = State.SETTLING
+            again()
+        }
+    }
+
+    private fun receive(answer: MaplessAnswer) {
+        request = null
+        val next = answer.action
+        if (!staysOnScreen(next)) {
+            stop()
+            output.other(next)
+            return
+        }
+        if (answer.firstLearning) output.firstLearning()
+        action = next
+        state = State.GUIDING
+        val line = line(next)
+        // 누르지 않았는데 같은 말을 다시 받았으면 같은 단계로 보아 또 읽지 않는다.
+        if (tapped || line != lastLine) step++
+        tapped = false
+        lastLine = line
+        output.status(BaeminStatus.GUIDING)
+        render()
+    }
+
+    /** 이 화면에 말을 띄워 두고, 화면이 바뀌면 다시 묻는 답(C1: 품절 · 마감 등으로 막혀도 세션은 이어진다). */
+    private fun staysOnScreen(action: GuideAction) = when (action) {
+        is GuideAction.Highlight, is GuideAction.PickByUser, is GuideAction.Scroll, is GuideAction.OpenApp -> true
+        is GuideAction.Stop -> action.reason in setOf("SCREEN_BLOCKED", "RISK_SCREEN", "USER_DECLINED")
+        else -> false
+    }
+
+    private fun recheck() {
+        if (!output.ready) {
+            output.hide()
+            return schedule(MENU_MS, ::recheck)
+        }
+        if (state == State.GUIDING) return render()
+        val id = screen?.snapshotId
+        if (id == null || !source.unchanged(id)) changed()
+    }
+
+    private fun render() {
+        val current = screen ?: return
+        val now = action ?: return
+        if (!output.ready) return menuOpened()
+        val buttons = current.elements.filter { it.canTap }.map { it.bounds }
+        val name = "baemin-$step"
+        if (now is GuideAction.Highlight && now.tapPolicy == TapPolicy.GUIDE) {
+            when (val position = source.locate(now.target, current.snapshotId)) {
+                is Position.Highlight -> output.show(name, line(now), position.bounds, buttons)
+                Position.Hold.STALE -> changed()
+                // 가려졌거나 잘렸으면 짚지 않고, 화면이 바뀔 때 다시 확인한다.
+                else -> output.hide()
+            }
+        } else if (source.unchanged(current.snapshotId)) output.show(name, line(now), null, buttons)
+        else changed()
+    }
+
+    private fun line(action: GuideAction): String = when (action) {
+        is GuideAction.Highlight -> action.say ?: action.sub ?:
+            if (action.tapPolicy == TapPolicy.GUIDE) "표시된 버튼을 눌러 주세요." else "직접 써 주세요."
+        is GuideAction.Scroll -> action.say ?: if (action.forward) "아래로 밀어 주세요." else "위로 밀어 주세요."
+        is GuideAction.PickByUser -> action.say ?: "직접 골라 주세요."
+        is GuideAction.Stop -> action.blocked?.message ?: action.say ?: "이 화면에서는 더 안내할 수 없어요."
+        is GuideAction.OpenApp -> action.say ?: "안내하던 화면으로 돌아가 주세요."
+        else -> ""
+    }
+
+    internal companion object {
+        const val SETTLE_MS = 500L
+        const val STABLE_MS = 200L
+        const val READ_AGAIN_MS = 400L
+        const val CONTENT_MS = 300L
+        const val SCROLL_MS = 100L
+        const val MENU_MS = 500L
+        const val MAX_READS = 10
+        const val MAX_AUTOMATIC = 5
+    }
+}
