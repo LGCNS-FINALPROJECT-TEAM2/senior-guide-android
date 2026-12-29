@@ -29,6 +29,8 @@ internal data class RailTargets(
     val swapBounds: List<PixelBox> = emptyList(),
     val choices: RailChoices = RailChoices(),
     val stationSearchBounds: PixelBox? = null,
+    val trainListBounds: List<PixelBox> = emptyList(),
+    val visibleTrainCards: List<PixelBox> = emptyList(),
 ) {
     fun resolve(control: RailControl, expectedWindow: Int): Position {
         if (station || window != expectedWindow) return Position.Hold.STALE
