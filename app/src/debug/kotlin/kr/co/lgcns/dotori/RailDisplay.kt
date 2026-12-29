@@ -44,11 +44,14 @@ internal class RailDisplay(
 
     private var menu: () -> GuideMenuSession? = { null }
     private var allowSpeech: () -> Boolean = { true }
-    val presenter = HighlightPresenter(overlay) { _, line -> if (allowSpeech()) speech.readScreen(line) }
+    val presenter = HighlightPresenter(overlay) { _, line, started ->
+        if (allowSpeech()) speech.readScreen(line, started)
+    }
     private val map by lazy(loadMap)
     private var trial: KorailTrial? = null
     private var tapTarget: Pair<PixelBox, UiText>? = null
     private var highlightedTarget: PixelBox? = null
+    private var homeWindow: Int? = null
     private var arrivalWindow: Int? = null
     private data class TrainFrame(
         val window: Int, val viewport: PixelBox, val covers: List<PixelBox>,
@@ -62,6 +65,7 @@ internal class RailDisplay(
     private var scan: TrainScan? = null
 
     fun showsArrivalIn(window: Int) = arrivalWindow == window && presenter.isShowing
+    fun showsHomeIn(window: Int) = homeWindow == window && presenter.isShowing
 
     fun start(goal: JsonObject?): Boolean {
         hide()
@@ -82,6 +86,7 @@ internal class RailDisplay(
     fun clearTap() {
         tapTarget = null
         highlightedTarget = null
+        homeWindow = null
         arrivalWindow = null
     }
 
@@ -155,6 +160,7 @@ internal class RailDisplay(
             val area = display.target.area()
             if (presenter.show(display.id, area, display.say, display.keep - area, display.keep)) {
                 highlightedTarget = display.target
+                if (current.onHome) homeWindow = screen.window
                 if (display.isArrival) arrivalWindow = screen.window
                 current.highlightShown()
                 menu()?.stepChanged(display.id, display.say)
@@ -190,6 +196,8 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         val isArrival get() = id == "e03b-arrival"
     }
     private val engine = ContinuousGuide { map }.apply { start("book_ticket", slots) }
+    private val stationDirection = StationDirection()
+    val onHome get() = engine.screen == "K1_MAIN"
     private var last: GuideTurn? = null
     private var lastWindow: Int? = null
     private var displayedEdge: Connectome.Edge? = null
@@ -229,6 +237,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         if (!engine.isGuiding || screen.scrolling || screen.labels.isEmpty()) return null
         val elements = screen.labels.map { UiText(if (it.button == null) "TEXT" else "BUTTON", it.text) }
         event = engine.onScreen(UUID.randomUUID().toString(), elements)
+        if (engine.screen != "K2_STATION") stationDirection.reset()
         val turn = event
         returnTo?.let { origin ->
             if (engine.screen != origin) return null
@@ -271,13 +280,16 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             else -> edge.selector?.let { screen.selection(it, slots) }
         }
         if (step.highlight && target == null) return null
-        val direction = if (edge.action == "SCROLL") when (edge.scrollDirection) {
+        if (edge.id == "e03c-pick-arrival") stationDirection.remember(screen, target)
+        val direction = if (edge.id == "e03d-scroll-station") stationDirection.resolve(screen)
+        else if (edge.action == "SCROLL") when (edge.scrollDirection) {
             "NEXT" -> ScrollDirection.DOWN
             "PREVIOUS", "PREV" -> ScrollDirection.UP
             else -> null
         } else null
         // On a scroll screen, the full-window ancestor is not an individual control.
-        val keep = buttons.filterNot { direction != null && it.contains(screen.viewport) }.map { it.area() }
+        val keep = buttons.filterNot { direction != null && it.contains(screen.viewport) }.map { it.area() } +
+            listOfNotNull(screen.stationSearchBounds?.takeIf { edge.id == "e03d-scroll-station" }?.area())
         val currentChoiceScreen = compactTrain || (turn as? GuideTurn.Show)?.step?.edge?.id == edge.id ||
             (turn == null && lastWindow == screen.window && engine.screen == edge.from)
         val choices = when (edge.id.takeIf { currentChoiceScreen }) {
@@ -286,7 +298,12 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             else -> emptyList()
         }
         val unread = if (currentChoiceScreen && edge.id == "e09-pick-train") screen.choices.unreadTrains else emptyList()
-        return Display(edge.id, step.say, target, keep, direction, choices, unread)
+        val line = if (edge.id == "e03d-scroll-station") when (direction) {
+            ScrollDirection.UP -> "위에 있어요. 화면을 내려 주세요"
+            ScrollDirection.UNKNOWN -> "위아래로 천천히 밀어 주세요"
+            else -> step.say
+        } else step.say
+        return Display(edge.id, line, target, keep, direction, choices, unread)
     }
 
     private fun isCompactTrainList(elements: List<UiText>): Boolean {

@@ -136,6 +136,8 @@ internal open class DotoriApplication : Application() {
 
     internal open fun localHomeContent(owner: CharSequence?, window: Int, activeWindow: Int?) = false
 
+    internal open fun localHomeBounds(window: Int, activeWindow: Int?) = false
+
     internal open fun railProtectionEvent() = false
 
     protected fun refreshHomeContent(window: Int) = tracker?.refreshHomeContent(window, ::onHomeReady) == true

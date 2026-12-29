@@ -158,6 +158,83 @@ class BubblePlacementTest {
         assertTrue(controls.all { it.overlapArea(spot.box) == 0f })
     }
 
+    @Test fun scrollBubbleKeepsTheCenterAtDefaultSizeAndMovesLeftAtMaximumSize() {
+        val close = Box(923f, 124f, 1058f, 259f)
+        val recent = Box(34f, 400f, 545f, 530f)
+        val tabs = Box(56f, 536f, 1080f, 671f)
+        val rows = Box(56f, 687f, 1024f, 2109f)
+        val controls = listOf(close, recent, tabs, rows)
+        fun place(width: Float, height: Float, scroll: Boolean) =
+            BubblePlacement.alone(width, height, 1080f, 2340f, 22.5f, controls, 112f, 135f, scroll)
+
+        val basic = place(479.5f, 143.5f, true)
+        assertTrue(basic.clear)
+        assertEquals(540f, (basic.box.left + basic.box.right) / 2, 0.01f)
+
+        val enlarged = place(771.5f, 194.5f, true)
+        assertTrue(enlarged.clear)
+        assertEquals(basic.box.top, enlarged.box.top, 0.01f)
+        assertEquals(close.left, enlarged.box.right, 0.01f)
+        assertTrue(controls.none { it.overlaps(enlarged.box) })
+        assertFalse(place(771.5f, 194.5f, false).clear)
+        assertFalse(place(971.5f, 300.5f, true).clear)
+    }
+
+    @Test fun scrollBubbleCanMoveRightOfALeftControl() {
+        val leftControl = Box(0f, 100f, 220f, 260f)
+        val bottomControl = Box(0f, 320f, 1080f, 720f)
+        val spot = BubblePlacement.alone(
+            700f, 220f, 1080f, 720f, 20f, listOf(leftControl, bottomControl),
+            safeTop = 80f, allowInteriorGap = true,
+        )
+        assertTrue(spot.clear)
+        assertEquals(220f, spot.box.left, 0.01f)
+        assertEquals(100f, spot.box.top, 0.01f)
+    }
+
+    @Test fun scrollBubbleAboveTheNavigationBarWhenOnlyTheBottomFits() {
+        val occupied = Box(0f, 0f, 1080f, 1900f)
+        val spot = BubblePlacement.alone(
+            771.5f, 194.5f, 1080f, 2340f, 22.5f, listOf(occupied),
+            safeTop = 112f, safeBottom = 135f, allowInteriorGap = true,
+        )
+        assertTrue(spot.clear)
+        assertEquals(2182.5f, spot.box.bottom, 0.01f)
+        assertFalse(spot.box.overlaps(occupied))
+    }
+
+    @Test fun compactScrollBubbleFitsAboveTheSearchFieldWithoutCoveringTheCloseButton() {
+        val search = Box(56f, 271f, 1024f, 405f)
+        val close = Box(923f, 124f, 1058f, 259f)
+        val recent = Box(34f, 400f, 545f, 530f)
+        val tabs = Box(56f, 536f, 1080f, 671f)
+        val rows = Box(56f, 687f, 1024f, 2109f)
+        val controls = listOf(search, close, recent, tabs, rows)
+        fun place(w: Float, h: Float) = BubblePlacement.alone(
+            w, h, 1080f, 2340f, 22.5f, controls, 112f, 135f, allowInteriorGap = true,
+        )
+
+        assertFalse(place(771.5f, 194.5f).clear)
+        for (width in listOf(479.5f, 771.5f)) {
+            val compact = place(width, 130f)
+            assertTrue(compact.clear)
+            assertEquals(134.5f, compact.box.top, 0.01f)
+            assertTrue(controls.none { it.overlaps(compact.box) })
+        }
+    }
+
+    @Test fun stationHintBalancesItsVerticalGapAtDefaultFontScaleOnly() {
+        val hint = Box(300.25f, 134.5f, 779.75f, 194.5f)
+        val search = Box(56f, 270.5f, 1024f, 405f)
+        val close = Box(923f, 124f, 1058f, 259f)
+        val keepClear = listOf(search, close)
+        val balanced = BubblePlacement.balanceStationHint(hint, 1080f, 134.5f, 1f, keepClear)
+        assertEquals(hint.copy(top = 172.5f, bottom = 232.5f), balanced)
+        assertEquals(hint, BubblePlacement.balanceStationHint(hint, 1080f, 134.5f, 2f, keepClear))
+        val shifted = hint.copy(left = 297f, right = 776.5f)
+        assertEquals(shifted, BubblePlacement.balanceStationHint(shifted, 1080f, 134.5f, 1f, keepClear))
+    }
+
     @Test fun aBubbleTallerThanTheUsableAreaIsHeld() {
         val target = Box(40f, 1000f, 1040f, 1130f)
         val spot = BubblePlacement.place(target, 800f, 2400f, 1080f, 2340f, 22f, 22f, 27f, 27f, 33f, safeTop = 63f, safeBottom = 66f)
