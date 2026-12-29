@@ -345,6 +345,11 @@ class KorailTrialTest {
         val fromSeoul = requireNotNull(r.next(list))
         assertEquals(listOf(matching), fromSeoul.choices)
         assertEquals(listOf(missingArrival), fromSeoul.unreadTrains.map { it.box })
+        val onlyUnread = requireNotNull(r.next(frame(trains).copy(choices = RailChoices(trains = listOf(
+            RailTrainCard(missingArrival, true, RailTrainStops(setOf("서울"))),
+        )))))
+        assertTrue(onlyUnread.choices.isEmpty())
+        assertTrue("글자 인식을 기다릴 때도 말풍선이 목록 위에 설 수 있다", onlyUnread.yields.isNotEmpty())
     }
 
     @Test fun doNotRestoreTrainPromptWithoutSameWindowAndCompactHeader() {

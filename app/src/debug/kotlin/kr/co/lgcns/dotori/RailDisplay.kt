@@ -373,7 +373,8 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             edge.id == "e08-search" && fields.isNotEmpty() ->
                 keep - fields.map { it.second }.toSet() - listOfNotNull(target?.area()).toSet() -
                     (screen.swapBounds + screen.labels.filter { "바꾸기" in it.text }.mapNotNull { it.button }).map { it.area() }.toSet()
-            choices.isNotEmpty() -> keep - (choices + unread.map { it.box }).map { it.area() }.toSet()
+            // 글자 인식으로만 확인하는 열차도 있다. 확인되기 전부터 말풍선이 목록 위에 설 자리를 둔다.
+            choices.isNotEmpty() || unread.isNotEmpty() -> keep - (choices + unread.map { it.box }).map { it.area() }.toSet()
             else -> emptyList()
         }
         return Display(edge.id, line, target, keep, direction, choices, unread, route, look, yields)
