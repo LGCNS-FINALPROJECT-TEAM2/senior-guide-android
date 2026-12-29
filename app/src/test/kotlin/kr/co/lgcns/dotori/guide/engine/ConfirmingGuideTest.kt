@@ -328,7 +328,7 @@ class ConfirmingGuideTest {
         )
         val no = sent(see(seats))
         assertEquals("c1" to "NO", no.confirmId to no.answer)
-        assertTrue(reply(no, declined).isEmpty())
+        assertTrue(reply(no, declined).single() is ConfirmCommand.Other)
         assertTrue(reply(no, allow("c1")).isEmpty())
         assertTrue(see(seats).isEmpty()) // 듣는 동안에는 아무것도 하지 않는다.
         run(g.onEdited(mapOf("arrival" to "부산")))
@@ -366,7 +366,9 @@ class ConfirmingGuideTest {
         toCard()
         choose("c1", ConfirmChoice.EDIT)
         run(g.onEdited(mapOf("seat" to "창가")))
-        assertEquals("NO", sent(see(seats)).answer) // 「아니요」를 먼저 보내고 다음 화면에서 안내한다.
+        val no = sent(see(seats))
+        assertEquals("NO", no.answer)
+        reply(no, declined)
         assertEquals("e10a-pick-seat", edge(see(seats)))
     }
 
@@ -636,7 +638,7 @@ class ConfirmingGuideTest {
         val no = sent(commands)
         assertEquals("c1" to "NO", no.confirmId to no.answer)
         // 「아니요」와 다음 물음은 화면 번호가 다르다.
-        assertEquals(ConfirmCommand.ReadScreen, commands.last())
+        assertEquals(ConfirmCommand.ReadScreen, reply(no, declined).last())
         val ask = (see(seats).single() as ConfirmCommand.Guide).turn as GuideTurn.AskServer
         assertEquals(ConnectomeStep.Reason.GOAL_CHANGED, ask.reason)
         assertNotEquals(no.snapshotId, ask.snapshotId)
@@ -649,14 +651,18 @@ class ConfirmingGuideTest {
         toCard()
         choose("c1", ConfirmChoice.EDIT)
         run(g.askAgain())
-        assertEquals("c1" to "NO", sent(see(seats)).let { it.confirmId to it.answer })
+        val firstNo = sent(see(seats))
+        assertEquals("c1" to "NO", firstNo.confirmId to firstNo.answer)
+        reply(firstNo, declined)
         val again = sent(see(seats))
         assertEquals("USER", again.stuck)
         assertNull(again.answer)
         reply(again, confirm("c2"))
         choose("c2", ConfirmChoice.EDIT)
         run(g.onEdited(mapOf("seat" to "창가")))
-        assertEquals("c2" to "NO", sent(see(seats)).let { it.confirmId to it.answer })
+        val secondNo = sent(see(seats))
+        assertEquals("c2" to "NO", secondNo.confirmId to secondNo.answer)
+        reply(secondNo, declined)
         assertEquals("e10a-pick-seat", edge(see(seats)))
     }
 

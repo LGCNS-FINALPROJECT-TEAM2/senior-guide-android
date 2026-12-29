@@ -190,14 +190,7 @@ internal class BookingFlow(
                 action.target
             }
             is GuideAction.Highlight -> action.target
-            is GuideAction.Stop -> {
-                if (action.reason == "USER_DECLINED" && guide.pending == null) {
-                    clearPending()
-                    emit(ConfirmCommand.Other(action))
-                    return true
-                }
-                null
-            }
+            is GuideAction.Stop -> null
             is GuideAction.Wait -> if (guide.pending == null) return false else null
             else -> return false
         }
