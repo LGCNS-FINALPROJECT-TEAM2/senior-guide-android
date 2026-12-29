@@ -1,0 +1,7 @@
+<!-- 로고 「도토리」의 글자. ㅗ의 점은 색이 달라 logo_dotori_dots.xml에 따로 있다. 둘을 같은 자리에 겹쳐 쓴다. 색은 쓰는 곳에서 tint로 정한다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="74.3dp" android:height="23dp"
+    android:viewportWidth="323" android:viewportHeight="100">
+    <path android:strokeColor="#FF000000" android:strokeWidth="10"
+        android:pathData="M87,11H14V48H87M4,91H96M201,9H128V49H201M128,29H198M118,91H210M236,11H290V48H241V85H295M318,1V99" />
+</vector>

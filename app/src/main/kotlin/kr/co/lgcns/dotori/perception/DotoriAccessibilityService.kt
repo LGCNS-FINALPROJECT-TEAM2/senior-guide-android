@@ -17,7 +17,9 @@ import androidx.core.content.ContextCompat
 import kr.co.lgcns.dotori.DotoriApplication
 import kr.co.lgcns.dotori.GuideSource
 import kr.co.lgcns.dotori.MainActivity
+import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.menu.GuideMenuSession
+import kr.co.lgcns.dotori.interaction.haptic.DotoriHaptic
 import kr.co.lgcns.dotori.interaction.overlay.MenuOverlay
 import kr.co.lgcns.dotori.interaction.overlay.HighlightOverlay
 import android.view.WindowManager
@@ -32,6 +34,7 @@ import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
 import kr.co.lgcns.dotori.perception.privacy.SafeRailReader
+import kr.co.lgcns.dotori.ui.design.DotoriTokens
 
 // SM-S948N reported another window change 1.37 s after the initial unlock burst.
 // Only the fallback waits for quiet. Normal rail events still refresh after 80 ms.
@@ -50,6 +53,12 @@ internal class DotoriAccessibilityService : AccessibilityService() {
     }
 
     fun readBaeminScreen(snapshotId: String) = baeminReader.readScreen(snapshotId)
+
+    val baeminWindow: Int? get() = baeminReader.window
+
+    fun currentBaeminWindow(): Int? = baeminReader.currentWindow()
+
+    fun baeminUnchanged(snapshotId: String) = baeminReader.unchanged(snapshotId)
 
     fun resolveBaeminTarget(target: C1Target, snapshotId: String) =
         baeminReader.guidePosition(target, snapshotId)
@@ -73,6 +82,35 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     private val refresh = Handler(Looper.getMainLooper())
     fun avoid(areas: List<kr.co.lgcns.dotori.interaction.overlay.Box>) = toriButton.avoid(areas)
+
+    /** 알려 준 곳을 맞게 눌렀다. 짧게 한 번 울린다. 틀렸을 때는 부르지 않는다. */
+    fun correctTap() = toriButton.play(DotoriHaptic.CORRECT)
+
+    /** 311.1 맞게 눌렀는데 다음 화면이 아직이다. */
+    fun opening() = toriButton.status(getString(R.string.status_opening))
+
+    /** 서버의 답을 기다린다. 금방 오면 보이지 않는다. */
+    fun thinking() = toriButton.status(getString(R.string.status_thinking), DotoriTokens.STATUS_THINKING_AFTER_MS)
+
+    /** 다음 안내를 보였거나 안내가 멈췄다. */
+    fun clearStatus() = toriButton.status(null)
+
+    /** 501 목표 완료. 안내를 닫은 뒤에 부른다. 진동은 카드가 준다. */
+    fun showDone() {
+        doneCard.done()
+        doneShown = true
+    }
+
+    /** 도토리 앱을 열거나 새로 부탁하면 끝난 카드를 거둔다. */
+    private fun hideDone() {
+        if (!doneShown) return
+        doneShown = false
+        doneCard.dismiss()
+    }
+
+    private var doneShown = false
+
+    private val doneCard by lazy { MenuOverlay(this) }
     private val overlays = GuideOverlayEvents()
     private val statusBar = StatusBarEvents()
     // Window changes during unlock cancel ordinary reads. Keep one independent fallback.
@@ -200,6 +238,11 @@ internal class DotoriAccessibilityService : AccessibilityService() {
             listening = true
         }
         toriButton.show()
+        toriButton.inApp = app.inFront
+        app.onFront = {
+            toriButton.inApp = it
+            if (it) hideDone()
+        }
     }
 
     fun railTrainWindowIsCurrent(window: Int, checkProtection: Boolean = false): Boolean =
@@ -213,6 +256,19 @@ internal class DotoriAccessibilityService : AccessibilityService() {
             refresh.removeCallbacks(afterShade)
             overlays.clear()
             statusBar.clear()
+            return
+        }
+        // The food guide rereads before it keeps or drops a hint, so it only needs the kind of change.
+        if (event != null && app.guidesBaemin) {
+            val food = event.packageName?.toString() == SafeBaeminReader.BAEMIN
+            when (event.eventType) {
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> app.baeminWindowChanged()
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> if (food) app.baeminChanged()
+                AccessibilityEvent.TYPE_VIEW_SCROLLED -> if (food) app.baeminScrolled()
+                AccessibilityEvent.TYPE_VIEW_CLICKED -> if (food) app.baeminClicked()
+                else -> Unit
+            }
             return
         }
         // Check before cancelling a queued rail read or dismissing the current guide.
@@ -323,6 +379,8 @@ internal class DotoriAccessibilityService : AccessibilityService() {
         unlock.screenOff(null)
         shade.clear()
         statusBar.clear()
+        app.onFront = null
+        hideDone()
         toriButton.hide()
         overlays.clear()
         refresh.removeCallbacksAndMessages(null)

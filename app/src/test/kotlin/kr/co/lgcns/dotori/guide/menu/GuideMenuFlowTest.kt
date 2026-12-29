@@ -28,6 +28,15 @@ class GuideMenuFlowTest {
         )
     }
 
+    /** 306의 「안내 계속하기」는 닫기로 온다. 메뉴를 띄울 때 거둔 강조를 다시 보이게 알려야 한다. */
+    @Test fun closingTheMenuGoesOnGuiding() {
+        normal()
+        flow.openMenu()
+        assertTrue(flow.choose(lastCard().key, GuideChoice.CLOSE))
+        assertEquals(1, count(GuideEffect.Continued::class.java))
+        assertEquals(0, count(GuideEffect.Closed::class.java))
+    }
+
     @Test fun writingStepHidesReplayAndEdit() {
         flow.stepChanged("304", "동과 호수를 써 주세요", StepKind.WRITING)
         flow.openMenu()

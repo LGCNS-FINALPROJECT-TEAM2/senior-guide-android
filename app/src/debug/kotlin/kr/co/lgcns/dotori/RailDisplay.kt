@@ -17,6 +17,8 @@ import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
+import kr.co.lgcns.dotori.perception.resolver.RailTrainCard
+import kr.co.lgcns.dotori.perception.resolver.RailTrainRoute
 
 internal fun PixelBox.area() = Box(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
 
@@ -44,6 +46,23 @@ internal class RailDisplay(
 
     private var menu: () -> GuideMenuSession? = { null }
     private var allowSpeech: () -> Boolean = { true }
+    /** 알려 준 곳을 맞게 눌렀을 때. 표시마다 한 번만 부른다. */
+    var onCorrect: () -> Unit = {}
+    private var shownChoices = emptyList<PixelBox>()
+
+    /** 맞게 누른 뒤 다음 화면을 기다리는 동안, 누를 때 있던 화면의 글. 같은 화면이 다시 읽혀도 방금 누른 곳을 또 밝히지 않는다. */
+    private var leaving: Int? = null
+    private var lastRead: Int? = null
+    val waitingForNext get() = leaving != null
+
+    fun waitForNext() {
+        leaving = lastRead ?: return
+        hide()
+    }
+
+    fun stopWaiting() { leaving = null }
+
+    private var felt = false
     val presenter = HighlightPresenter(overlay) { _, line, started ->
         if (allowSpeech()) speech.readScreen(line, started)
     }
@@ -56,7 +75,8 @@ internal class RailDisplay(
     private data class TrainFrame(
         val window: Int, val viewport: PixelBox, val covers: List<PixelBox>,
         val labelsHash: Int, val signature: String?, val keys: List<Long>?,
-        val known: List<PixelBox>, val unread: List<PixelBox>,
+        val known: List<PixelBox>, val unread: List<RailTrainCard>, val route: RailTrainRoute,
+        val listBounds: List<PixelBox>, val visibleCards: List<PixelBox>,
     )
     private class TrainScan(val frame: TrainFrame) {
         var pending = false
@@ -69,23 +89,39 @@ internal class RailDisplay(
 
     fun start(goal: JsonObject?): Boolean {
         hide()
+        leaving = null
+        lastRead = null
         presenter.restart()
         trial = KorailTrial.create(map, goal)
         return trial != null
     }
 
-    fun tap(bounds: Rect) {
-        val target = highlightedTarget ?: return
-        val hit = PixelBox(bounds.left, bounds.top, bounds.right, bounds.bottom)
+    fun tap(bounds: Rect) = feel(PixelBox(bounds.left, bounds.top, bounds.right, bounds.bottom))
+
+    internal fun feel(hit: PixelBox) {
         if (!hit.valid) return
-        if (target.overlaps(hit)) {
+        val target = highlightedTarget
+        if (target != null && target.overlaps(hit)) {
+            correct()
             tapTarget?.second?.let { trial?.clicked(it) }
-        }
+        } else if (target == null && shownChoices.any { it.holdsCenterOf(hit) }) correct()
     }
+
+    private fun correct() {
+        if (felt) return
+        felt = true
+        onCorrect()
+    }
+
+    // 옆자리와 모서리가 닿아 있어 가운데로 가른다.
+    private fun PixelBox.holdsCenterOf(hit: PixelBox) =
+        (hit.left + hit.right) / 2 in left until right && (hit.top + hit.bottom) / 2 in top until bottom
 
     fun clearTap() {
         tapTarget = null
         highlightedTarget = null
+        shownChoices = emptyList()
+        felt = false
         homeWindow = null
         arrivalWindow = null
     }
@@ -107,6 +143,10 @@ internal class RailDisplay(
             hide()
             return null
         }
+        val read = screen.labels.hashCode()
+        if (leaving == read) return null
+        leaving = null
+        lastRead = read
         val display = current.next(screen)
         if (display == null || display.unreadTrains.isEmpty()) discardChoices()
         if (current.offTrack) {
@@ -125,22 +165,30 @@ internal class RailDisplay(
                 activeMenu.scroll(display.id, display.say, display.direction, display.keep)
             } else {
                 fun showChoices(choices: List<PixelBox>) {
-                    if (presenter.showBubble(display.id, display.say, display.keep, choices.map { it.area() })) {
+                    val train = display.id == "e09-pick-train"
+                    // An unknown list extent cannot provide a safe area for the bubble.
+                    val list = if (train) screen.trainListBounds.ifEmpty { listOf(screen.viewport) } else emptyList()
+                    val adjacent = if (train) screen.visibleTrainCards.map { it.area() } else emptyList()
+                    if (presenter.showBubble(display.id, display.say, display.keep, choices.map { it.area() },
+                            yields = display.yields, neighbors = adjacent + list.map { it.area() })) {
+                        shownChoices = choices
                         menu()?.stepChanged(display.id, display.say)
                     }
                 }
-                if (display.unreadTrains.isEmpty() || trainReader == null) {
+                val route = display.trainRoute
+                if (display.unreadTrains.isEmpty() || trainReader == null || route == null) {
                     showChoices(display.choices)
                 } else {
                     // Keep a matching frame visible during revalidation. Repeated events must
                     // neither restart the capture delay nor revive a scan discarded on scroll.
                     val frame = TrainFrame(screen.window, screen.viewport, screen.covers, screen.labels.hashCode(),
-                        screen.visibleList?.frameSig, screen.visibleList?.keys, display.choices, display.unreadTrains)
+                        screen.visibleList?.frameSig, screen.visibleList?.keys, display.choices, display.unreadTrains, route,
+                        screen.trainListBounds, screen.visibleTrainCards)
                     val active = scan?.takeIf { it.frame == frame } ?: TrainScan(frame).also { scan = it }
                     showChoices(display.choices + active.found)
                     if (!active.pending) {
                         active.pending = true
-                        trainReader.find(screen.window, display.unreadTrains, { scan === active }) { found ->
+                        trainReader.find(screen.window, route, display.unreadTrains, { scan === active }) { found ->
                             if (scan === active) {
                                 active.pending = false
                                 if (found == null) {
@@ -158,7 +206,8 @@ internal class RailDisplay(
             if (arrivalWindow != null && !display.isArrival) speech.cancelScreen()
             clearTap()
             val area = display.target.area()
-            if (presenter.show(display.id, area, display.say, display.keep - area, display.keep)) {
+            if (presenter.show(display.id, area, display.say, display.keep - area, display.keep,
+                    display.look, display.yields)) {
                 highlightedTarget = display.target
                 if (current.onHome) homeWindow = screen.window
                 if (display.isArrival) arrivalWindow = screen.window
@@ -191,7 +240,12 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
         val id: String, val say: String, val target: PixelBox?, val keep: List<Box>,
         val direction: ScrollDirection? = null,
         val choices: List<PixelBox> = emptyList(),
-        val unreadTrains: List<PixelBox> = emptyList(),
+        val unreadTrains: List<RailTrainCard> = emptyList(),
+        val trainRoute: RailTrainRoute? = null,
+        /** 누르지 않고 볼 곳(312). 말풍선이 덮지 않고 딤만 옅다. */
+        val look: List<Box> = emptyList(),
+        /** 말풍선을 놓을 빈 자리가 없을 때만 덮어도 되는 버튼. */
+        val yields: List<Box> = emptyList(),
     ) {
         val isArrival get() = id == "e03b-arrival"
     }
@@ -292,18 +346,38 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             listOfNotNull(screen.stationSearchBounds?.takeIf { edge.id == "e03d-scroll-station" }?.area())
         val currentChoiceScreen = compactTrain || (turn as? GuideTurn.Show)?.step?.edge?.id == edge.id ||
             (turn == null && lastWindow == screen.window && engine.screen == edge.from)
+        val route = if (currentChoiceScreen && edge.id == "e09-pick-train") RailTrainRoute.from(
+            slots["departure"]?.takeIf(String::isNotBlank) ?: engine.homeValues[HomeField.DEPARTURE],
+            slots["arrival"],
+        ) else null
+        val candidates = route?.let { expected -> screen.choices.trains.filter { it.stops.agreesWith(expected) } }.orEmpty()
+        val (confirmed, unread) = candidates.partition { it.available && route != null && it.stops.matches(route) }
         val choices = when (edge.id.takeIf { currentChoiceScreen }) {
-            "e09-pick-train" -> screen.choices.trains
+            "e09-pick-train" -> confirmed.map { it.box }
             "e10a-pick-seat" -> screen.choices.seats
             else -> emptyList()
         }
-        val unread = if (currentChoiceScreen && edge.id == "e09-pick-train") screen.choices.unreadTrains else emptyList()
         val line = if (edge.id == "e03d-scroll-station") when (direction) {
             ScrollDirection.UP -> "위에 있어요. 화면을 내려 주세요"
             ScrollDirection.UNKNOWN -> "위아래로 천천히 밀어 주세요"
             else -> step.say
         } else step.say
-        return Display(edge.id, line, target, keep, direction, choices, unread)
+        // 조회 버튼 차례에는 도토리가 말로 알린 칸을 함께 밝힌다. 말풍선은 예매 칸이 아닌 버튼(정기권 등)만 덮을 수 있다.
+        val fields = if (edge.id != "e08-search") emptyList() else screen.labels.mapNotNull { label ->
+            // 「출발역 도착역 바꾸기」는 두 칸의 이름이 함께 들어 있어 칸으로 보지 않는다.
+            HomeField.entries.filter { it.label in label.text }.singleOrNull()?.let { it to (label.button ?: return@mapNotNull null).area() }
+        }
+        val look = fields.filter { (field) -> field == HomeField.DEPARTURE || field == HomeField.PASSENGERS || field == HomeField.SEAT }
+            .map { it.second }.distinct()
+        val yields = when {
+            edge.id == "e08-search" && fields.isNotEmpty() ->
+                keep - fields.map { it.second }.toSet() - listOfNotNull(target?.area()).toSet() -
+                    (screen.swapBounds + screen.labels.filter { "바꾸기" in it.text }.mapNotNull { it.button }).map { it.area() }.toSet()
+            // 글자 인식으로만 확인하는 열차도 있다. 확인되기 전부터 말풍선이 목록 위에 설 자리를 둔다.
+            choices.isNotEmpty() || unread.isNotEmpty() -> keep - (choices + unread.map { it.box }).map { it.area() }.toSet()
+            else -> emptyList()
+        }
+        return Display(edge.id, line, target, keep, direction, choices, unread, route, look, yields)
     }
 
     private fun isCompactTrainList(elements: List<UiText>): Boolean {

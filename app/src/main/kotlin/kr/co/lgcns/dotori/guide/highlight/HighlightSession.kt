@@ -1,5 +1,6 @@
 package kr.co.lgcns.dotori.guide.highlight
 
+import kr.co.lgcns.dotori.guide.menu.ScrollDirection
 import kr.co.lgcns.dotori.interaction.overlay.Box
 
 /** 강조를 지운 이유. 기록과 시험에 쓴다. */
@@ -23,10 +24,16 @@ sealed interface HighlightCommand {
      * [target]에 강조와 말풍선을 보인다. [target]이 null이면 강조 없이 말풍선만 보인다([HighlightSession.bubble]).
      * [speak]가 true면 **표시가 성공한 뒤에만** 안내를 읽는다
      * (성공하면 [HighlightSession.displayed]를 부른다). 같은 단계를 다시 보이는 단순 복구는 speak=false다.
+     *
+     * [look]은 누르지 않고 볼 곳, [direction]은 밀어야 할 때 누를 곳이 있는 방향이다. [yields]는 말풍선을 놓을 빈 자리가 없을 때만
+     * 덮어도 되는 버튼(지금 단계와 관계없는 것)이다. 비워 두면 전처럼 어떤 버튼도 덮지 않는다.
      */
     data class Show(
         val step: String, val target: Box?, val message: String, val speak: Boolean,
         val choices: List<Box> = emptyList(),
+        val look: List<Box> = emptyList(),
+        val direction: ScrollDirection? = null,
+        val yields: List<Box> = emptyList(),
     ) : HighlightCommand
 
     data class Hide(val reason: HideReason) : HighlightCommand
@@ -61,8 +68,9 @@ class HighlightSession {
     val isClosed: Boolean get() = closed
 
     /** 접근성 서비스가 확정한 단계 [step]의 누를 곳 [target]. [seq]는 요청 순서(클수록 최신). */
-    fun confirmed(step: String, target: Box, message: String, seq: Long): HighlightCommand =
-        accept(step, target, message, seq)
+    fun confirmed(
+        step: String, target: Box, message: String, seq: Long, look: List<Box> = emptyList(), yields: List<Box> = emptyList(),
+    ): HighlightCommand = accept(HighlightCommand.Show(step, target, message, speak = true, look = look, yields = yields), seq)
 
     /**
      * 강조는 보류하고 말풍선만 보인다(누를 곳 좌표가 없거나 아직 확정되지 않은 화면). 규칙은 [confirmed]와 같다:
@@ -70,22 +78,19 @@ class HighlightSession {
      */
     fun bubble(
         step: String, message: String, seq: Long, choices: List<Box> = emptyList(),
-    ): HighlightCommand = accept(step, null, message, seq, choices)
+        direction: ScrollDirection? = null, yields: List<Box> = emptyList(),
+    ): HighlightCommand =
+        accept(HighlightCommand.Show(step, null, message, speak = true, choices = choices, direction = direction, yields = yields), seq)
 
-    private fun accept(
-        step: String, target: Box?, message: String, seq: Long, choices: List<Box> = emptyList(),
-    ): HighlightCommand {
+    private fun accept(next: HighlightCommand.Show, seq: Long): HighlightCommand {
         if (closed || moving) return HighlightCommand.Keep
         if (seq <= lastSeq || seq <= staleUpTo) return HighlightCommand.Keep
         lastSeq = seq
         val current = showing
         // 단계 · 위치 · 문구가 모두 같을 때만 그대로 둔다. 같은 단계 · 위치에서 문구만 바뀌면(「아래로」 → 「위로 스크롤해 주세요」)
         // 새 글로 다시 그린다. 단계는 이미 읽었으므로 speak=false(방향이 바뀐 때 읽기는 3.2.1.3, 12/24 석주님 리뷰 ①).
-        if (current != null && current.step == step && current.target == target && current.message == message &&
-            current.choices == choices) {
-            return HighlightCommand.Keep
-        }
-        val show = HighlightCommand.Show(step, target, message, speak = step !in spoken, choices = choices)
+        if (current != null && current.copy(speak = true) == next) return HighlightCommand.Keep
+        val show = next.copy(speak = next.step !in spoken)
         showing = show
         return show
     }

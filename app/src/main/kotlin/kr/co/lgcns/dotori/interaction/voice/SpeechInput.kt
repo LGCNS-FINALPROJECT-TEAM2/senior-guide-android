@@ -9,6 +9,9 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /** 말하기 한 번 동안 일어난 일. 화면 상태를 바꾸는 데만 쓰고 소리와 문장은 남기지 않는다. */
 internal sealed interface SpeechEvent {
@@ -38,6 +41,10 @@ internal class SpeechInput(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
     private var onEvent: ((SpeechEvent) -> Unit)? = null
     private val timeout = Runnable { finish(SpeechEvent.Missed) }
+
+    /** 지금 들리는 소리의 크기(0 ~ 1). 화면의 막대와 고리만 따라간다. 듣고 있지 않으면 null. */
+    var level by mutableStateOf<Float?>(null)
+        private set
 
     fun isAvailable(): Boolean =
         Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
@@ -71,6 +78,7 @@ internal class SpeechInput(private val context: Context) {
     fun cancel() {
         main.removeCallbacks(timeout)
         onEvent = null
+        level = null
         val old = recognizer
         recognizer = null
         old?.cancel()
@@ -114,7 +122,10 @@ internal class SpeechInput(private val context: Context) {
             )
         }
 
-        override fun onRmsChanged(rmsdB: Float) = Unit
+        // 안드로이드는 이 값의 범위를 정해 두지 않았다. 흔히 쓰는 -2 ~ 10으로 두고, 시험폰에서 보고 맞춘다.
+        override fun onRmsChanged(rmsdB: Float) {
+            if (recognizer === speech) level = ((rmsdB - QUIET_DB) / (LOUD_DB - QUIET_DB)).coerceIn(0f, 1f)
+        }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onPartialResults(partialResults: Bundle?) = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -122,5 +133,7 @@ internal class SpeechInput(private val context: Context) {
 
     companion object {
         private const val TIMEOUT_MS = 20_000L
+        private const val QUIET_DB = -2f
+        private const val LOUD_DB = 10f
     }
 }

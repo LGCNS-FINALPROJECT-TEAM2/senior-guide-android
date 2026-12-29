@@ -69,7 +69,7 @@ internal class GuideMenuSession(
         if (!canGuide) return false
         stepChanged(id, text)
         scrollBubble = true
-        val shown = try { presenter.showBubble(id, text, keepClear) } finally { scrollBubble = false }
+        val shown = try { presenter.showBubble(id, text, keepClear, direction = direction) } finally { scrollBubble = false }
         if (shown && directions.shouldSpeak(id, direction)) speak(GuideEffect.Speak(null, text, false), SpeechOwner.DIRECTION)
         return shown
     }

@@ -2,41 +2,28 @@ package kr.co.lgcns.dotori.ui.menu
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineBreak
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kr.co.lgcns.dotori.R
 import kr.co.lgcns.dotori.guide.menu.GuideCard
 import kr.co.lgcns.dotori.guide.menu.GuideChoice
 import kr.co.lgcns.dotori.guide.menu.GuideLine
 import kr.co.lgcns.dotori.ui.component.Choice
 import kr.co.lgcns.dotori.ui.component.ChoiceButtons
+import kr.co.lgcns.dotori.ui.component.ChoiceRow
 import kr.co.lgcns.dotori.ui.component.DotoriCard
+import kr.co.lgcns.dotori.ui.component.DotoriNotice
+import kr.co.lgcns.dotori.ui.component.SingleButton
 import kr.co.lgcns.dotori.ui.component.SingleFire
-import kr.co.lgcns.dotori.ui.design.DotoriTokens
-import kr.co.lgcns.dotori.ui.start.startCardMaxHeight
+import kr.co.lgcns.dotori.ui.component.ToriSign
+import kr.co.lgcns.dotori.interaction.overlay.splitSay
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
+import kr.co.lgcns.dotori.ui.tori.ToriPose
 
 /** [GuideLine]의 글. 소리로 읽을 때도 같은 글을 쓴다(소리로 나온 말은 글자로도 보인다). */
 @Composable
@@ -57,21 +44,51 @@ private fun choiceLabel(choice: GuideChoice, card: GuideCard): String = when (ch
     GuideChoice.DONT_KNOW -> stringResource(R.string.menu_dont_know)
     GuideChoice.DONE_WRITING -> stringResource(R.string.menu_done_writing)
     GuideChoice.DONE -> stringResource(R.string.menu_done)
-    GuideChoice.END -> stringResource(if (card == GuideCard.OFF_TRACK) R.string.menu_end_guide else R.string.menu_end)
-    GuideChoice.CLOSE -> stringResource(R.string.start_close)
+    GuideChoice.END -> stringResource(if (card == GuideCard.OFF_TRACK || card == GuideCard.MENU) R.string.menu_end_guide else R.string.menu_end)
+    // 메뉴의 닫기는 하던 안내로 돌아가는 일이라 그렇게 부른다.
+    GuideChoice.CLOSE -> stringResource(if (card == GuideCard.MENU) R.string.menu_continue_guide else R.string.start_close)
     GuideChoice.CONTINUE -> stringResource(R.string.menu_continue)
     GuideChoice.RESUME -> stringResource(R.string.menu_resume)
+}
+
+/** 카드에서 [GuideCard.choices]를 놓는 자리. [GuideCard.MENU]를 빼고는 하나도 빠지지 않고, 겹치는 것은 없다(GuideCardPlacesTest). */
+internal data class GuideCardPlaces(
+    /** 가운데의 누르는 줄. 위에서부터. */
+    val rows: List<GuideChoice>,
+    /** 아래 버튼. 왼쪽 보조와 오른쪽 주요. 주요가 없으면 보조 하나가 가로로 꽉 찬다. */
+    val secondary: GuideChoice,
+    val primary: GuideChoice?,
+    /** 오른쪽 위 닫기를 두는지. */
+    val close: Boolean,
+    /** 어느 쪽도 권하지 않는 물음이면 true. 두 버튼의 무게가 같다. */
+    val equal: Boolean = false,
+)
+
+internal val GuideCard.places: GuideCardPlaces
+    get() = when (this) {
+        // 버튼은 둘뿐이다(12/28 해원님). 「다시 듣기」 「수정하기」 「모르겠어요」의 처리는 GuideMenuFlow에 그대로 있다.
+        GuideCard.MENU -> GuideCardPlaces(emptyList(), GuideChoice.END, GuideChoice.CLOSE, close = false)
+        GuideCard.MENU_WRITING -> GuideCardPlaces(listOf(GuideChoice.DONT_KNOW), GuideChoice.END, GuideChoice.DONE_WRITING, close = true)
+        GuideCard.WAITING -> GuideCardPlaces(emptyList(), GuideChoice.END, GuideChoice.DONE, close = false)
+        GuideCard.OFF_TRACK -> GuideCardPlaces(emptyList(), GuideChoice.CONTINUE, GuideChoice.END, close = false, equal = true)
+        GuideCard.ENDED -> GuideCardPlaces(emptyList(), GuideChoice.RESUME, GuideChoice.CLOSE, close = false)
+    }
+
+private fun GuideChoice.icon(): Int? = when (this) {
+    GuideChoice.REPLAY -> R.drawable.ic_sound
+    GuideChoice.EDIT -> R.drawable.ic_edit
+    GuideChoice.DONT_KNOW -> R.drawable.ic_help
+    else -> null
 }
 
 /**
  * 306 · 310 · 315 · 503 공통 카드(3.2.1.3). 무엇을 보일지는 [kr.co.lgcns.dotori.guide.menu.GuideMenuFlow]가 정한다.
  *
- * - [GuideCard.MENU] 306: 제목 = 지금 단계 안내([title]), 본문 = 진행 상태([progress]).
- *   윗줄 「다시 듣기」 · 「수정하기」, 둘째 줄 「모르겠어요」, 맨 아래 글자 버튼 「끝내기」 · 「닫기」.
- * - [GuideCard.MENU_WRITING] 쓰는 단계: 「다 썼어요」, 「모르겠어요」, 글자 버튼 「끝내기」 · 「닫기」.
+ * - [GuideCard.MENU] 306: 제목 = 지금 단계 안내([title])의 첫 문장, 까닭 = 나머지 문장. 「안내 끝내기」 · 「안내 계속하기」.
+ * - [GuideCard.MENU_WRITING] 쓰는 단계: 할 일 줄 「모르겠어요」, 아래 「끝내기」 · 「다 썼어요」, 오른쪽 위 닫기.
  * - [GuideCard.WAITING] 315: 「다 했어요」 · 「끝내기」만.
- * - [GuideCard.OFF_TRACK] 310 두 번째: 「안내를 끝낼까요?」 「안내 끝내기」 · 「계속하기」.
- * - [GuideCard.ENDED] 503: 「안내를 끝냈어요」 「하던 일은 남겨 둘게요」 「이어서 하기」 · 「닫기」.
+ * - [GuideCard.OFF_TRACK] 310 두 번째: 「안내를 끝낼까요?」 「계속하기」 · 「안내 끝내기」. 두 버튼의 무게가 같다.
+ * - [GuideCard.ENDED] 503: 「안내를 끝냈어요」 「하던 일은 남겨 둘게요」 「이어서 하기」 · 「닫기」. 끝내기로 온 카드라 닫기가 주요 버튼이다.
  *
  * 빠르게 여러 번 눌러도 [onChoice]는 한 번만 부른다. 다른 카드로 바뀌면 [resetKey](카드 key)를 바꾼다.
  */
@@ -86,97 +103,54 @@ fun GuideCardView(
 ) {
     val gate = remember(resetKey) { SingleFire() }
     val choose = { choice: GuideChoice -> if (gate.tryFire()) onChoice(choice) }
+    val say = title?.let(::splitSay)
     val heading = when (card) {
-        GuideCard.MENU, GuideCard.MENU_WRITING -> title ?: stringResource(R.string.menu_title_fallback)
+        GuideCard.MENU, GuideCard.MENU_WRITING -> say?.first ?: stringResource(R.string.menu_title_fallback)
         GuideCard.WAITING -> stringResource(R.string.menu_waiting)
         GuideCard.OFF_TRACK -> stringResource(R.string.menu_off_track_ask)
         GuideCard.ENDED -> stringResource(R.string.menu_ended_title)
     }
     val body = when (card) {
-        GuideCard.MENU, GuideCard.MENU_WRITING -> progress
+        GuideCard.MENU, GuideCard.MENU_WRITING -> progress ?: say?.second
         GuideCard.ENDED -> stringResource(R.string.menu_ended_body)
         else -> null
     }
-    DotoriCard(title = heading, body = body, modifier = modifier, maxHeight = startCardMaxHeight()) {
-        // 두 버튼 줄은 공통 ChoiceButtons를 쓴다. 긴 글은 앱이 단어 사이에서 두 줄로 나누고, 안 되면 위아래로 놓는다
-        // (미리보기 200%에서 「다 썼 / 어요」처럼 글자 단위로 끊기던 것, 12/24).
-        val (secondary, primary) = card.pair
-        ChoiceButtons(
-            secondaryLabel = choiceLabel(secondary, card),
-            primaryLabel = choiceLabel(primary, card),
-            onChoice = { choose(if (it == Choice.Primary) primary else secondary) },
-            resetKey = resetKey,
-            emphasizePrimary = card != GuideCard.MENU,
-        )
-        if (card == GuideCard.MENU) {
-            OutlinedButton(
-                onClick = { choose(GuideChoice.DONT_KNOW) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = DotoriTokens.PRIMARY_BUTTON_HEIGHT_DP.dp),
-                shape = shape,
-            ) { Label(choiceLabel(GuideChoice.DONT_KNOW, card)) }
-        }
-        val big = if (card == GuideCard.MENU) setOf(secondary, primary, GuideChoice.DONT_KNOW) else setOf(secondary, primary)
-        val small = card.choices.filter { it !in big }
-        if (small.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(DotoriTokens.BUTTON_GAP_DP.dp)) {
-                small.forEach { choice ->
-                    TextButton(
-                        onClick = { choose(choice) },
-                        modifier = Modifier.weight(1f).heightIn(min = DotoriTokens.MIN_TOUCH_TARGET_DP.dp),
-                    ) { Label(choiceLabel(choice, card)) }
-                }
-            }
+    val places = card.places
+    DotoriCard(
+        title = heading,
+        body = body,
+        modifier = modifier,
+        tori = if (card == GuideCard.ENDED) ToriPose.Calm else ToriPose.Down,
+        onClose = if (places.close) { { choose(GuideChoice.CLOSE) } } else null,
+        rows = if (places.rows.isEmpty()) {
+            null
+        } else {
+            { places.rows.forEach { ChoiceRow(choiceLabel(it, card), { choose(it) }, icon = it.icon()?.let { icon -> painterResource(icon) }) } }
+        },
+    ) {
+        if (places.primary == null) {
+            SingleButton(choiceLabel(places.secondary, card), { choose(places.secondary) }, resetKey = resetKey, primary = false)
+        } else {
+            ChoiceButtons(
+                secondaryLabel = choiceLabel(places.secondary, card),
+                primaryLabel = choiceLabel(places.primary, card),
+                onChoice = { choose(if (it == Choice.Primary) places.primary else places.secondary) },
+                resetKey = resetKey,
+                emphasizePrimary = !places.equal,
+            )
         }
     }
 }
 
-/**
- * 큰 버튼 두 개(왼쪽 보조, 오른쪽 주요). 나머지는 맨 아래 글자 버튼이다.
- * 306은 윗줄 「다시 듣기」 · 「수정하기」(같은 무게), 둘째 줄 「모르겠어요」, 맨 아래 「끝내기」 · 「닫기」(확정본 306).
- */
-private val GuideCard.pair: Pair<GuideChoice, GuideChoice>
-    get() = when (this) {
-        GuideCard.MENU -> GuideChoice.REPLAY to GuideChoice.EDIT
-        GuideCard.MENU_WRITING -> GuideChoice.DONT_KNOW to GuideChoice.DONE_WRITING
-        GuideCard.WAITING -> GuideChoice.END to GuideChoice.DONE
-        GuideCard.OFF_TRACK -> GuideChoice.END to GuideChoice.CONTINUE
-        GuideCard.ENDED -> GuideChoice.CLOSE to GuideChoice.RESUME
-    }
-
-private val shape = RoundedCornerShape(DotoriTokens.BUTTON_CORNER_DP.dp)
-
+/** 501 목표 완료. 토리가 뛰며 웃고 체크 표시가 나온다. 무엇이 끝났는지는 뒤의 화면이 보여 주므로 까닭을 붙이지 않는다. */
 @Composable
-private fun Label(text: String) {
-    Text(
-        text,
-        style = TextStyle(fontSize = DotoriTokens.LABEL_LARGE_SP.sp, fontWeight = FontWeight.Bold, lineBreak = LineBreak.Heading),
-        textAlign = TextAlign.Center,
-    )
-}
+internal fun DoneCard(onClose: () -> Unit, modifier: Modifier = Modifier) = DotoriCard(
+    title = stringResource(R.string.done_title), modifier = modifier, tori = ToriPose.Joy, sign = ToriSign.Done, dimmed = false,
+) { SingleButton(stringResource(R.string.start_close), onClose, primary = false) }
 
 /** 카드 없이 보이는 한 줄(310 처음, 보호 화면 직접 처리 안내). TalkBack도 읽는다. */
 @Composable
-fun GuideNotice(line: GuideLine, modifier: Modifier = Modifier) {
-    // 다른 앱 화면 위에 뜨므로 카드와 같은 바탕을 깐다(바탕 없이 글자만 두면 앱 화면 색에 따라 안 보인다).
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(DotoriTokens.CARD_CORNER_DP.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 4.dp,
-    ) {
-        Text(
-            text = guideLineText(line),
-            modifier = Modifier.padding(DotoriTokens.CARD_PADDING_DP.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            color = MaterialTheme.colorScheme.onSurface,
-            // 어절 단위 줄바꿈(Android 13 이상). 「기 / 다리고」처럼 단어 가운데에서 끊지 않게.
-            style = TextStyle(
-                fontSize = DotoriTokens.BODY_SP.sp,
-                lineHeight = DotoriTokens.BODY_LINE_SP.sp,
-                lineBreak = LineBreak.Heading,
-            ),
-        )
-    }
-}
+fun GuideNotice(line: GuideLine, modifier: Modifier = Modifier) = DotoriNotice(guideLineText(line), modifier)
 
 @Preview(name = "306 기본", widthDp = 360, heightDp = 780)
 @Preview(name = "306 기본 200%", widthDp = 360, heightDp = 780, fontScale = 2f)

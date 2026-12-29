@@ -253,15 +253,15 @@ private class RailMark(
         val origin = IntArray(2)
         getLocationOnScreen(origin)
         val target = RectF(rect).apply { offset(-origin[0].toFloat(), -origin[1].toFloat()) }
-        // 대상보다 사방 10dp 바깥에 6dp 선과 바깥 흰 줄 1dp. 색과 모서리는 임시값(DotoriTokens).
+        // 대상보다 사방 10dp 바깥에 6dp 선과 바깥 흰 줄 1dp. 색과 모서리는 이 시험 앱에서만 쓴다.
         val shape = HighlightGeometry.shape(
             Box(target.left, target.top, target.right, target.bottom), dp, width.toFloat(), height.toFloat())
-        val corner = DotoriTokens.HIGHLIGHT_CORNER_DP * dp
+        val corner = CORNER_DP * dp
         paint.style = Paint.Style.STROKE
-        paint.color = DotoriTokens.HIGHLIGHT_OUTER_ARGB.toInt()
+        paint.color = OUTER_ARGB.toInt()
         paint.strokeWidth = shape.outerWidth
         canvas.drawRoundRect(shape.outer.toRectF(), corner + shape.strokeWidth, corner + shape.strokeWidth, paint)
-        paint.color = DotoriTokens.HIGHLIGHT_ARGB.toInt()
+        paint.color = STROKE_ARGB.toInt()
         paint.strokeWidth = shape.strokeWidth
         canvas.drawRoundRect(shape.stroke.toRectF(), corner, corner, paint)
         // 말풍선은 테두리 바깥 기준으로 놓아 테두리와 겹치지 않게 한다.
@@ -286,3 +286,7 @@ private class RailMark(
 }
 
 private fun Box.toRectF() = RectF(left, top, right, bottom)
+
+private const val CORNER_DP = 12f
+private const val STROKE_ARGB = 0xFFE8590C
+private const val OUTER_ARGB = 0xFFFFFFFF

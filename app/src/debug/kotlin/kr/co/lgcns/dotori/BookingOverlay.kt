@@ -2,18 +2,17 @@ package kr.co.lgcns.dotori
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.PixelFormat
 import android.os.Build
-import android.view.Gravity
 import android.view.WindowManager
-import android.view.WindowManager.LayoutParams
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.*
@@ -24,11 +23,16 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kr.co.lgcns.dotori.data.remote.BookingDisplay
 import kr.co.lgcns.dotori.guide.confirm.ReserveCard
 import kr.co.lgcns.dotori.guide.highlight.HighlightPresenter
+import kr.co.lgcns.dotori.interaction.overlay.CardDim
+import kr.co.lgcns.dotori.interaction.overlay.CardStage
 import kr.co.lgcns.dotori.interaction.overlay.HighlightOverlay
+import kr.co.lgcns.dotori.interaction.overlay.OverlayStage
+import kr.co.lgcns.dotori.interaction.overlay.cardWindow
 import kr.co.lgcns.dotori.interaction.voice.SpeechEvent
 import kr.co.lgcns.dotori.interaction.voice.SpeechInput
 import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.ui.component.BodyText
 import kr.co.lgcns.dotori.ui.component.Choice
 import kr.co.lgcns.dotori.ui.confirm.ReserveConfirmCard
 import kr.co.lgcns.dotori.ui.theme.DotoriTheme
@@ -47,6 +51,7 @@ internal class BookingOverlay(
             if (step == "payment-entry") paymentEntryStarted?.invoke()
         }
     }
+    private val dim = CardDim(service)
     private var dismiss: (() -> Unit)? = null
     private var cardView: ComposeView? = null
 
@@ -78,6 +83,7 @@ internal class BookingOverlay(
         cardView = null
         dismiss?.invoke()
         dismiss = null
+        button = null
         border.hide()
     }
 
@@ -112,34 +118,36 @@ internal class BookingOverlay(
                 }
             }
         }
+        // 자리를 직접 봐 달라는 카드(313.3)는 고른 자리를 가리지 않게 화면 위에 딤 없이, 나머지는 아래에 둔다.
+        val top = card is ReserveCard.Unreadable
         val view = ComposeView(service).apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 DotoriTheme {
-                    ReserveConfirmCard(card, onChoice = { select(it == Choice.Primary) }, voiceAction = {
-                        TextButton(onClick = ::listen, enabled = !listening) {
-                            Text(stringResource(if (listening) R.string.voice_listening else R.string.answer_by_voice))
-                        }
-                        notice?.let { Text(stringResource(it)) }
-                    })
+                    CardStage(top) { margin ->
+                        ReserveConfirmCard(card, onChoice = { select(it == Choice.Primary) }, modifier = margin, voiceAction = {
+                            TextButton(onClick = ::listen, enabled = !listening) {
+                                Text(stringResource(if (listening) R.string.voice_listening else R.string.answer_by_voice))
+                            }
+                            notice?.let { BodyText(stringResource(it), Modifier.fillMaxWidth()) }
+                        })
+                    }
                 }
             }
         }
-        val params = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
-            LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, LayoutParams.FLAG_NOT_FOCUSABLE or
-                LayoutParams.FLAG_NOT_TOUCH_MODAL or LayoutParams.FLAG_SECURE, PixelFormat.TRANSLUCENT).apply {
-            title = "DotoriBooking"
-            gravity = Gravity.TOP
-        }
         dismiss = {
+            dim.hide()
+            OverlayStage.cardGone(this)
             if (view.parent != null) windows.removeViewImmediate(view)
             view.disposeComposition()
             owner.lifecycle.currentState = Lifecycle.State.DESTROYED
         }
+        if (!top) dim.show()
         try {
-            windows.addView(view, params)
+            windows.addView(view, cardWindow(service, "DotoriBooking", top))
             cardView = view
+            OverlayStage.cardShown(this)
         } catch (_: WindowManager.BadTokenException) {
             clear()
         } catch (_: SecurityException) {
@@ -147,9 +155,19 @@ internal class BookingOverlay(
         }
     }
 
+    private var button: PixelBox? = null
+
+    /** 알려 준 「예매」를 눌렀으면 true. 한 번만 알린다. */
+    fun takeTap(bounds: android.graphics.Rect): Boolean {
+        val target = button ?: return false
+        if (!target.overlaps(PixelBox(bounds.left, bounds.top, bounds.right, bounds.bottom))) return false
+        button = null
+        return true
+    }
+
     override fun highlight(box: PixelBox, step: String) {
         val area = box.area()
-        border.show(step, area, "예매 버튼을 눌러 주세요.", emptyList(), listOf(area))
+        button = box.takeIf { border.show(step, area, "예매 버튼을 눌러 주세요.", emptyList(), listOf(area)) }
     }
     override fun edit() {
         Toast.makeText(service, "예매를 보류했어요. 내용을 수정해 주세요.", Toast.LENGTH_SHORT).show()

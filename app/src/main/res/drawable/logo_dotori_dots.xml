@@ -1,0 +1,7 @@
+<!-- 로고 「도토리」에서 ㅗ의 점 둘. 밝은 화면과 어두운 화면에서 색이 같다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="74.3dp" android:height="23dp"
+    android:viewportWidth="323" android:viewportHeight="100">
+    <path android:fillColor="#FFB0531F"
+        android:pathData="M41.6,69.5a8.4,8.4 0,1 1,16.8 0a8.4,8.4 0,1 1,-16.8 0M155.6,69.5a8.4,8.4 0,1 1,16.8 0a8.4,8.4 0,1 1,-16.8 0" />
+</vector>

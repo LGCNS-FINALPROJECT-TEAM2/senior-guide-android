@@ -8,6 +8,8 @@ import kr.co.lgcns.dotori.interaction.overlay.Box
 import kr.co.lgcns.dotori.perception.resolver.LocalLabel
 import kr.co.lgcns.dotori.perception.resolver.RailChoices
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
+import kr.co.lgcns.dotori.perception.resolver.RailTrainCard
+import kr.co.lgcns.dotori.perception.resolver.RailTrainStops
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import kotlinx.serialization.json.*
@@ -225,11 +227,12 @@ class KorailTrialTest {
             }
             override fun hide() { draws.add(emptyList()) }
         }
-        val reader = TrainReader { _, _, _, result -> callbacks.add(result) }
+        val reader = TrainReader { _, _, _, _, result -> callbacks.add(result) }
         val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {}), reader) { KorailV6.map }
         assertTrue(display.start(target))
         val row = PixelBox(10, 200, 1000, 300)
-        val list = frame(trains).copy(choices = RailChoices(unreadTrains = listOf(row)))
+        display.render(frame(home()))
+        val list = frame(trains).copy(choices = RailChoices(trains = listOf(RailTrainCard(row, false, RailTrainStops()))))
         repeat(4) { display.render(list.copy()) }
         callbacks.single()(listOf(row))
         assertEquals(listOf(row.area()), draws.last())
@@ -269,19 +272,84 @@ class KorailTrialTest {
         val second = PixelBox(10, 195, 300, 265)
         val passengerSeat = PixelBox(15, 130, 65, 200)
         val nextCarSeat = PixelBox(90, 125, 140, 195)
-        val offered = RailChoices(trains = listOf(first), unreadTrains = listOf(second))
+        val known = RailTrainStops(setOf("서울"), setOf("대전"))
+        val unread = RailTrainCard(second, false, RailTrainStops())
+        val offered = RailChoices(trains = listOf(RailTrainCard(first, true, known), unread))
         val list = frame(trains).copy(choices = offered)
+        r.next(frame(home()))
         assertEquals(listOf(first), r.next(list)?.choices)
-        assertEquals(listOf(second), r.next(list)?.unreadTrains)
+        assertEquals(listOf(unread), r.next(list)?.unreadTrains)
         assertNull(r.next(list.copy(scrolling = true)))
         assertEquals(listOf(second), r.next(frame(compactTrains).copy(
-            choices = RailChoices(trains = listOf(second)),
+            choices = RailChoices(trains = listOf(RailTrainCard(second, true, known))),
         ))?.choices)
         assertTrue(r.next(frame(sheet).copy(choices = offered))?.choices.orEmpty().isEmpty())
         val car = frame(seats).copy(choices = RailChoices(seats = listOf(passengerSeat)))
         assertEquals(listOf(passengerSeat), r.next(car)?.choices)
         assertEquals(listOf(nextCarSeat), r.next(car.copy(choices = RailChoices(seats = listOf(nextCarSeat))))?.choices)
         assertNull(r.next(frame(payment).copy(choices = offered)))
+    }
+
+    /** 맞게 누르면 표시마다 한 번만 알린다. 밝히지 않은 곳과 테두리가 닿은 옆자리는 알리지 않는다. */
+    @Test fun onlyTheFirstCorrectTapIsFelt() {
+        val overlay = object : HighlightDisplay {
+            override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>) = true
+            override fun hide() = Unit
+        }
+        var felt = 0
+        val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {})) { KorailV6.map }
+        display.onCorrect = { felt++ }
+        assertTrue(display.start(target))
+        val first = PixelBox(100, 200, 200, 300)
+        val second = PixelBox(300, 200, 400, 300)
+        display.render(frame(trains))
+        display.render(frame(sheet))
+        display.render(frame(seats).copy(choices = RailChoices(seats = listOf(first, second))))
+        display.feel(PixelBox(200, 200, 300, 300))
+        assertEquals("두 자리 사이의 고를 수 없는 자리", 0, felt)
+        display.feel(second)
+        display.feel(second)
+        assertEquals(1, felt)
+        display.render(null)
+        display.feel(first)
+        assertEquals("표시가 사라진 뒤", 1, felt)
+    }
+
+    /** 조회 버튼 차례: 말로 알린 세 칸은 함께 보이고 말풍선이 덮지 않는다. 예매 칸이 아닌 버튼만 덮을 수 있다. */
+    @Test fun searchStepLetsTheUserSeeWhatWasFilledIn() {
+        val r = route()
+        val shown = requireNotNull(r.next(frame(home())))
+        assertEquals("e08-search", shown.id)
+        assertEquals(3, shown.look.size)
+        assertEquals("장바구니 하나", 1, shown.yields.size)
+        assertTrue(shown.look.none { it in shown.yields })
+        assertTrue(requireNotNull(route().next(frame(home("부산", other)))).yields.isEmpty())
+    }
+
+    @Test fun trainChoicesUseTheHomeDepartureWhenItWasNotRequested() {
+        val r = route()
+        val matching = PixelBox(10, 120, 300, 190)
+        val wrongDeparture = PixelBox(10, 195, 300, 265)
+        val wrongArrival = PixelBox(10, 270, 300, 340)
+        val missingArrival = PixelBox(10, 345, 300, 415)
+        val list = frame(trains).copy(choices = RailChoices(trains = listOf(
+            RailTrainCard(wrongDeparture, true, RailTrainStops(setOf("용산"), setOf("대전"))),
+            RailTrainCard(wrongArrival, true, RailTrainStops(setOf("서울"), setOf("서대전"))),
+            RailTrainCard(matching, true, RailTrainStops(setOf("서울"), setOf("대전"))),
+            RailTrainCard(missingArrival, true, RailTrainStops(setOf("서울"))),
+        )))
+        val fromUnknown = requireNotNull(r.next(list))
+        assertTrue(fromUnknown.choices.isEmpty())
+        assertTrue(fromUnknown.unreadTrains.isEmpty())
+        r.next(frame(home()))
+        val fromSeoul = requireNotNull(r.next(list))
+        assertEquals(listOf(matching), fromSeoul.choices)
+        assertEquals(listOf(missingArrival), fromSeoul.unreadTrains.map { it.box })
+        val onlyUnread = requireNotNull(r.next(frame(trains).copy(choices = RailChoices(trains = listOf(
+            RailTrainCard(missingArrival, true, RailTrainStops(setOf("서울"))),
+        )))))
+        assertTrue(onlyUnread.choices.isEmpty())
+        assertTrue("글자 인식을 기다릴 때도 말풍선이 목록 위에 설 수 있다", onlyUnread.yields.isNotEmpty())
     }
 
     @Test fun doNotRestoreTrainPromptWithoutSameWindowAndCompactHeader() {
