@@ -34,7 +34,12 @@ class BaeminLabActivity : Activity() {
         root.addView(button("다음 가게 · 메뉴 줄 강조") { highlightLater(wideRowsOnly = true) })
         root.addView(button("대기로 바꾸기 (3.4.2.2)") { switchLater(direct = false) })
         root.addView(button("직접 선택(402)으로 바꾸기 (3.4.2.2)") { switchLater(direct = true) })
-        root.addView(button("강조 지우기") { trial()?.hide(); log.text = "지웠어요." })
+        root.addView(button("강조 지우기") {
+            // 예약된 강조 재시도까지 지운다. 대기 시간이 지나도 다시 그리지 않는다.
+            handler.removeCallbacksAndMessages(null)
+            trial()?.hide()
+            log.text = "지웠어요. 예약된 재시도도 취소했어요."
+        })
         setContentView(root)
     }
 
@@ -47,6 +52,7 @@ class BaeminLabActivity : Activity() {
     private fun trial(): BaeminTrial? = (application as? DebugGuideConfig)?.baeminTrial()
 
     private fun highlightLater(wideRowsOnly: Boolean) {
+        handler.removeCallbacksAndMessages(null)
         val trial = trial() ?: run {
             log.text = "접근성 서비스가 꺼져 있어요. 도토리 접근성을 켜고 다시 해 주세요."
             return
@@ -62,6 +68,7 @@ class BaeminLabActivity : Activity() {
 
     /** 지금 강조를 둔 채 배민을 앞으로 불러오고, 2초 뒤 대기 · 402로 바꾼다. */
     private fun switchLater(direct: Boolean) {
+        handler.removeCallbacksAndMessages(null)
         val trial = trial() ?: run {
             log.text = "접근성 서비스가 꺼져 있어요. 도토리 접근성을 켜고 다시 해 주세요."
             return
