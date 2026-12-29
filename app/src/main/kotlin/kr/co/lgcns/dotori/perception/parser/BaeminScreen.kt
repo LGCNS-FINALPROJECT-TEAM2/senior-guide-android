@@ -3,6 +3,7 @@ package kr.co.lgcns.dotori.perception.parser
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
+import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import kr.co.lgcns.dotori.perception.resolver.BaeminCandidate
 import kr.co.lgcns.dotori.perception.resolver.BaeminTargets
 
@@ -22,6 +23,9 @@ internal data class BaeminNode(
     val requiredOptionLabel: Boolean = false,
     val minimumOrderLabel: Boolean = false,
     val addToCartLabel: Boolean = false,
+    /** 세로로 더 스크롤할 수 있는 방향. 세로 목록이 아니면 둘 다 false. */
+    val scrollUp: Boolean = false,
+    val scrollDown: Boolean = false,
 )
 
 internal class BaeminScreen(
@@ -64,8 +68,14 @@ internal fun collectBaeminScreen(
     val owners = arrayOfNulls<Int>(nodes.size)
     val excluded = BooleanArray(nodes.size)
     val candidates = mutableListOf<BaeminCandidate>()
+    // 각 노드를 담은 가장 가까운 세로 목록(자기 자신이 목록이면 그 목록). 자식은 부모의 것을 이어받는다.
+    val lists = arrayOfNulls<ScrollArea>(nodes.size)
     for ((index, node) in nodes.withIndex()) {
         val parent = node.parentIndex
+        val outer = parent?.let { lists[it] }
+        lists[index] = if (node.scrollUp || node.scrollDown) {
+            ScrollArea(outer?.bounds?.intersect(node.bounds) ?: node.bounds, node.scrollUp, node.scrollDown)
+        } else outer
         excluded[index] = node.editable || !node.enabled || (parent != null && excluded[parent])
         if (excluded[index]) continue
 
@@ -76,7 +86,8 @@ internal fun collectBaeminScreen(
             val inPopup = popupMembership(index)
             candidates += BaeminCandidate(index, node.bounds, clickable = true, isPopup = inPopup,
                 coveredOnScreen = (popup != null && inPopup != true) ||
-                    optionFooter?.blocks(index, nodes) == true)
+                    optionFooter?.blocks(index, nodes) == true,
+                list = outer)
             owners[index] = index
             continue
         }

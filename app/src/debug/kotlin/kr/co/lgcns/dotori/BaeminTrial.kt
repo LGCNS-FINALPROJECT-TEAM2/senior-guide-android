@@ -15,6 +15,7 @@ import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.interaction.overlay.HighlightOverlay
 import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
+import kr.co.lgcns.dotori.perception.resolver.BaeminCandidate
 
 /**
  * debug 전용 「배민 강조 시험」(3.4.2.1). 서버 연동 전에 지금 배민 화면에서 시험용 후보 하나를 골라
@@ -24,7 +25,7 @@ import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
  * 부를 때마다 다음 후보로 넘어간다. 화면은 부를 때마다 새로 읽는다(snapshotId도 새로 만든다).
  *
  * 강조한 동안에는 [WATCH_MS]마다 화면을 다시 읽어, 가게에 들어가 화면이 바뀌거나 스크롤로 대상이 움직이거나 가려지면
- * 테두리를 바로 지운다(12/29 석주님 리뷰). 지운 뒤에는 엉뚱한 곳을 강조하지 않도록 스스로 다시 그리지 않는다.
+ * 테두리를 바로 지운다(12/29 석주님 리뷰). 2분 감시가 끝날 때도 지운다. 지운 뒤에는 엉뚱한 곳을 강조하지 않도록 스스로 다시 그리지 않는다.
  */
 internal class BaeminTrial(private val service: DotoriAccessibilityService) {
     private val reader = SafeBaeminReader(service, toriWindowId = { null }) { true }
@@ -38,8 +39,11 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
     private val handler = Handler(Looper.getMainLooper())
     private var watch: Watch? = null
 
-    /** 강조한 대상. 다시 읽은 화면에서 같은 번호가 같은 자리 · 같은 후보 수로 남아 있을 때만 유지한다. */
-    private class Watch(val idx: Int, val target: Box, val candidates: Int, val until: Long)
+    /**
+     * 강조한 대상과 그때의 화면. 다시 읽은 화면의 후보 전체(번호 · 좌표 · 목록 · 가림)가 그대로이고
+     * 같은 번호가 같은 자리에 있을 때만 유지한다. 후보 수 · 번호 · 좌표만 같고 다른 화면이면 지운다(12/29 석주님 2차 리뷰).
+     */
+    private class Watch(val idx: Int, val target: Box, val candidates: List<BaeminCandidate>, val until: Long)
 
     /** 다음 시험 후보를 강조한다. 결과 한 줄을 돌려준다. 메인 스레드에서만 부른다. */
     fun highlightNext(wideRowsOnly: Boolean = false): String {
@@ -74,7 +78,7 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
             is BaeminHighlight.Show -> {
                 val shown = presenter.show(plan.step, plan.target, "여기를 눌러 보세요", plan.neighbors, plan.keepClear)
                 highlighted = shown
-                if (shown) startWatch(Watch(pick.idx, plan.target, screen.candidates.size, SystemClock.uptimeMillis() + WATCH_LIMIT_MS))
+                if (shown) startWatch(Watch(pick.idx, plan.target, screen.candidates, SystemClock.uptimeMillis() + WATCH_LIMIT_MS))
                 if (shown) "후보 ${pick.idx} 강조 ($position/${pool.size})" else "후보 ${pick.idx}: 강조를 그리지 못했어요"
             }
             is BaeminHighlight.Hold -> {
@@ -127,12 +131,12 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
 
     private fun tick() {
         val current = watch ?: return
-        if (SystemClock.uptimeMillis() > current.until) return stopWatch()
+        if (SystemClock.uptimeMillis() > current.until) return clear("감시 시간(2분)이 지나")
         val snapshot = "baemin-lab-watch-" + (++turn)
         val screen = reader.readScreen(snapshot)
         val reason = when {
             screen == null -> "배민 화면이 바뀌어"
-            screen.candidates.size != current.candidates -> "화면 내용이 바뀌어"
+            screen.candidates != current.candidates -> "화면 내용이 바뀌어"
             else -> when (val plan = planBaeminHighlight(screen, C1Target(current.idx), snapshot)) {
                 is BaeminHighlight.Show -> if (plan.target == current.target) null else "대상이 움직여"
                 is BaeminHighlight.Hold -> "대상이 ${plan.reason} 상태라"
@@ -142,6 +146,11 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
             handler.postDelayed(::tick, WATCH_MS)
             return
         }
+        clear(reason)
+    }
+
+    /** 감시를 멈추고 테두리를 지운다. 감시가 끝날 때도 테두리를 남기지 않는다. */
+    private fun clear(reason: String) {
         stopWatch()
         presenter.hide()
         highlighted = false
