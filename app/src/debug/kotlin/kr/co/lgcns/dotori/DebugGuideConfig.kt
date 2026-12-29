@@ -331,6 +331,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             HighlightOverlay(service, service.getSystemService(WindowManager::class.java), service::avoid),
             speech, getString(R.string.start_learning),
         ) { soundOn && menu?.canGuide == true }
+        service.forgetBaeminPlaces()
         val source = object : BaeminSource {
             override fun read(snapshotId: String): MaplessScreen? {
                 val screen = service.readBaeminScreen(snapshotId) ?: return null
@@ -384,6 +385,7 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     private fun closeBaemin() {
+        (guideService as? DotoriAccessibilityService)?.forgetBaeminPlaces()
         baemin?.stop()
         baemin = null
         baeminDisplay?.close()

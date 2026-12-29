@@ -10,7 +10,9 @@ import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.parser.BaeminNode
 import kr.co.lgcns.dotori.perception.parser.collectBaeminScreen
 import kr.co.lgcns.dotori.perception.privacy.BaeminLabel
+import kr.co.lgcns.dotori.perception.privacy.BaeminPlaces
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
+import kr.co.lgcns.dotori.perception.privacy.RawBaeminLabel
 import kr.co.lgcns.dotori.perception.privacy.maskBaeminLabel
 import kotlinx.serialization.json.*
 import okhttp3.Request
@@ -106,6 +108,55 @@ class MaplessGuideTest {
         for ((name, raw) in samples) assertEquals("$name 원문 잔류", 0, labels.count { raw in it && it !in kept })
         assertEquals("메뉴와 가게 이름은 남는다", kept, labels.takeLast(kept.size))
         assertTrue("이미지는 보내지 않는다", "image" !in sent.last().body.toString().lowercase())
+    }
+
+    /** 홈을 읽은 뒤 다른 화면에서, 나뉜 이름과 별명이 실제로 보내는 요청 본문에 남는 건수를 센다. */
+    @Test fun noPieceOfThePlaceIsLeftInTheSentRequest() {
+        class Case(val name: String, val home: String, val pieces: List<String>, val secret: List<String>, val row: Boolean = false)
+        val cases = listOf(
+            Case("한 줄", "우리집", listOf("가상 별빛 아파트"), listOf("가상", "별빛")),
+            Case("한 칸 두 줄", "우리집", listOf("가상\n별빛 아파트"), listOf("가상", "별빛")),
+            Case("위아래 두 칸", "우리집", listOf("가상", "별빛 아파트"), listOf("가상", "별빛")),
+            Case("옆 두 칸", "우리집", listOf("가상", "별빛 아파트"), listOf("가상", "별빛"), row = true),
+            Case("옆 세 칸", "우리집", listOf("가상", "별빛", "아파트"), listOf("가상", "별빛"), row = true),
+            Case("유형 없는 단지명", "가상별빛마을", listOf("가상별빛마을"), listOf("가상", "별빛")),
+            Case("유형 없는 단지명 두 칸", "가상 별빛 3단지", listOf("가상", "별빛 3단지"), listOf("가상", "별빛"), row = true),
+            Case("임의 별명", "나만의 아지트", listOf("나만의 아지트"), listOf("나만의", "아지트")),
+            Case("동·호수 두 칸", "우리집", listOf("101동", "1203호"), listOf("101동", "1203호"), row = true),
+            Case("도로명 두 칸", "우리집", listOf("가상로", "12"), listOf("가상로"), row = true),
+        )
+        learning()
+        val whole = PixelBox(0, 0, 1080, 2400)
+        fun box(top: Int, column: Int = 0, width: Int = 1080) = PixelBox(column * 300, top, column * 300 + width, top + 60)
+        var before = 0
+        var after = 0
+        for (case in cases) for (desc in listOf(false, true)) {
+            fun raw(value: String, box: PixelBox) =
+                if (desc) RawBaeminLabel(box, null, value) else RawBaeminLabel(box, value, null)
+            val places = BaeminPlaces()
+            assertNotNull(places.mask(listOf(raw(case.home + ", 현재 위치를 변경할 수 있습니다.", box(0)))))
+            val raws = listOf(null) + case.pieces.mapIndexed { i, piece ->
+                raw(piece, if (case.row) box(300, i, 280) else box(300 + i * 70))
+            } + raw("커피콩빵 담기", box(1500))
+            fun left(labels: List<BaeminLabel?>): Int {
+                val nodes = listOf(BaeminNode(null, whole)) + raws.drop(1).mapIndexed { i, item ->
+                    BaeminNode(0, item!!.bounds, clickable = true, hasLabel = true, label = labels[i + 1])
+                }
+                val count = sent.size
+                assertTrue(case.name, ask(requireNotNull(collectBaeminScreen("snap-1", whole, nodes)).toMapless(FOOD, 1)))
+                assertEquals(count + 1, sent.size)
+                val body = sent.last().body.toString()
+                assertTrue("메뉴는 남는다", "커피콩빵 담기" in body)
+                sent.last().guide(idx = nodes.lastIndex, text = "커피콩빵 담기")
+                return if (case.secret.any { it in body }) 1 else 0
+            }
+            before += left(raws.map { it?.let { item -> BaeminLabel(maskBaeminLabel(item.text), maskBaeminLabel(item.desc)) } })
+            val now = left(requireNotNull(places.mask(raws)))
+            assertEquals("${case.name} 설명글=$desc", 0, now)
+            after += now
+        }
+        println("배달지 누락: 시험 ${cases.size * 2}건, 글자 하나씩 볼 때 ${before}건, 화면을 함께 볼 때 ${after}건")
+        assertTrue("시험이 누락을 잡아낼 수 있다", before > 0)
     }
 
     @Test fun learningAppAsksServerWithItsOwnPackageAndMaskedScreen() {

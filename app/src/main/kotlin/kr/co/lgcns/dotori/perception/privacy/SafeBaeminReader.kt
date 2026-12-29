@@ -22,7 +22,25 @@ internal class SafeBaeminReader(
 ) {
     private data class Capture(val windowId: Int, val screen: BaeminScreen)
 
+    /** 화면을 읽지 못한 이유. 화면 글자는 담지 않는다. */
+    enum class Miss {
+        NOT_FRONT, TOO_MANY, TOO_DEEP, OTHER_WINDOW, SENSITIVE, PROTECTED_LABEL, ADDRESS_SCREEN, MISSING_CHILD,
+        WINDOW_CHANGED, NO_CANDIDATE, NO_PERMISSION, PLACE_UNKNOWN,
+    }
+
+    /** 마지막 읽기가 실패한 이유. 성공했으면 null이다. */
+    var miss: Miss? = null
+        private set
+
+    /** 마지막 읽기에서 살펴본 칸 수. 보이지 않는 칸도 센다. */
+    var visited = 0
+        private set
+
     private var sentScreen: Capture? = null
+    private val places = BaeminPlaces()
+
+    /** 안내가 시작되거나 끝날 때 배달지 이름을 지운다. */
+    fun forgetPlaces() = places.forget()
 
     /** 마지막으로 읽은 화면의 창 번호. 화면이 바뀌었으면 null이다. */
     val window: Int? get() = sentScreen?.windowId
@@ -63,8 +81,11 @@ internal class SafeBaeminReader(
     }
 
     private fun capture(snapshotId: String): Capture? = try {
+        miss = null
+        visited = 0
         collect(snapshotId)
     } catch (_: SecurityException) {
+        miss = Miss.NO_PERMISSION
         null
     }
 
@@ -81,29 +102,46 @@ internal class SafeBaeminReader(
     }
 
     private fun collect(snapshotId: String): Capture? {
-        val root = activeRoot() ?: return null
-        val window = root.window ?: return null
+        fun fail(reason: Miss): Capture? {
+            miss = reason
+            return null
+        }
+        val root = activeRoot() ?: return fail(Miss.NOT_FRONT)
+        val window = root.window ?: return fail(Miss.NOT_FRONT)
         val viewport = Rect().also(window::getBoundsInScreen).box()
         val nodes = mutableListOf<BaeminNode>()
+        val raws = mutableListOf<RawBaeminLabel?>()
         var remaining = 600
 
         fun visit(node: AccessibilityNodeInfo, parent: Int?, depth: Int, inPlace: Boolean): Boolean {
-            if (--remaining < 0 || depth > 40 || node.windowId != root.windowId ||
-                node.packageName?.toString() != BAEMIN
-            ) return false
-            if (node.isPassword || Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
+            visited++
+            val blocked = when {
+                --remaining < 0 -> Miss.TOO_MANY
+                depth > 40 -> Miss.TOO_DEEP
+                node.windowId != root.windowId || node.packageName?.toString() != BAEMIN -> Miss.OTHER_WINDOW
+                node.isPassword || Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive -> Miss.SENSITIVE
+                else -> null
+            }
+            if (blocked != null) {
+                miss = blocked
                 return false
+            }
             // 입력 노드의 값, 좌표, 자식은 읽지 않는다.
             if (node.isEditable) return true
 
             val visible = node.isVisibleToUser
             val labels = if (visible) listOfNotNull(node.text, node.contentDescription) else emptyList()
-            if (labels.any { protectedLabel(it.toString()) || isBaeminAddressScreen(it) }) return false
+            if (labels.any { protectedLabel(it.toString()) }) miss = Miss.PROTECTED_LABEL
+            else if (labels.any(::isBaeminAddressScreen)) miss = Miss.ADDRESS_SCREEN
+            if (miss != null) return false
             val place = inPlace || labels.any(::isBaeminPlace)
             val index = nodes.size
+            val bounds = Rect().also(node::getBoundsInScreen).box()
+            raws += if (labels.isEmpty()) null
+                else RawBaeminLabel(bounds, node.text?.toString(), node.contentDescription?.toString(), place)
             nodes += BaeminNode(
                 parentIndex = parent,
-                bounds = Rect().also(node::getBoundsInScreen).box(),
+                bounds = bounds,
                 clickable = node.isClickable,
                 hasLabel = labels.any { it.isNotBlank() },
                 enabled = node.isEnabled,
@@ -117,21 +155,28 @@ internal class SafeBaeminReader(
                 requiredOptionLabel = labels.any { it.toString().trim() in listOf("필수", "필수 선택") },
                 minimumOrderLabel = labels.any { "최소주문금액" in it.filterNot(Char::isWhitespace) },
                 addToCartLabel = labels.any { it.toString().trim() == "담기" },
-                label = if (visible) BaeminLabel(maskBaeminLabel(node.text, place), maskBaeminLabel(node.contentDescription, place))
-                    .takeIf { it.text != null || it.desc != null } else null,
             )
             for (i in 0 until node.childCount) {
-                if (!visit(node.getChild(i) ?: return false, index, depth + 1, place)) return false
+                val child = node.getChild(i)
+                if (child == null) {
+                    miss = Miss.MISSING_CHILD
+                    return false
+                }
+                if (!visit(child, index, depth + 1, place)) return false
             }
             return true
         }
 
-        if (!visit(root, null, 0, false)) return null
+        if (!visit(root, null, 0, false)) {
+            if (miss == Miss.ADDRESS_SCREEN) places.recheck()
+            return null
+        }
+        val masked = places.mask(raws) ?: return fail(Miss.PLACE_UNKNOWN)
         val windows = service.windows
-        val active = windows.singleOrNull { it.id == root.windowId } ?: return null
+        val active = windows.singleOrNull { it.id == root.windowId } ?: return fail(Miss.WINDOW_CHANGED)
         if (activeRoot()?.windowId != root.windowId ||
             Rect().also(active::getBoundsInScreen).box() != viewport
-        ) return null
+        ) return fail(Miss.WINDOW_CHANGED)
         val ownButton = toriWindowId()
         val covers = windows.filter {
             coversRailWindow(it.layer, active.layer, it.type, it.id, ownButton)
@@ -143,8 +188,8 @@ internal class SafeBaeminReader(
             parent.root?.packageName?.toString() == BAEMIN && parentBounds != null &&
             parentBounds.contains(viewport) && viewport.top > parentBounds.top &&
             viewport.bottom == parentBounds.bottom
-        return collectBaeminScreen(snapshotId, viewport, nodes, covers, attachedBottomWindow)
-            ?.let { Capture(root.windowId, it) }
+        return collectBaeminScreen(snapshotId, viewport, nodes.mapIndexed { i, node -> node.copy(label = masked[i]) }, covers, attachedBottomWindow)
+            ?.let { Capture(root.windowId, it) } ?: fail(Miss.NO_CANDIDATE)
     }
 
     private fun Rect.box() = PixelBox(left, top, right, bottom)
