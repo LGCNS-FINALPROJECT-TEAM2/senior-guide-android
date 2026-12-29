@@ -176,8 +176,13 @@ class RailChoiceTest {
         assertEquals(listOf(left), current.finish(viewport, emptyList()).seats)
         assertTrue(current.finish(viewport, listOf(left)).seats.isEmpty())
         assertEquals(listOf(nextCar), replacement.finish(viewport, emptyList()).seats)
+        assertEquals(2, replacement.finish(viewport, emptyList()).seatCar)
+        current.seat(nextCar, "창측 순방향 2호차 3A", false)
+        assertTrue(current.finish(viewport, emptyList()).seats.isEmpty())
         replacement.seat(nextCar, "창측 순방향 2호차 3A, 선택됨", false)
-        assertTrue(replacement.finish(viewport, emptyList()).seats.isEmpty())
+        val selected = replacement.finish(viewport, emptyList())
+        assertTrue(selected.seats.isEmpty())
+        assertTrue(selected.seatSelected)
     }
 
     @Test fun scrollClearsAllOutlinesAndRedrawsNewOnesWithoutAnotherAnnouncement() {

@@ -138,7 +138,9 @@ internal class SafeRailReader(
     // Only the general app needs a screen marker. Never export search text or station names.
     fun readScreen(): RailTargets? = try { collect(detectStation = true) } catch (_: SecurityException) { null }
 
-    private data class Owner(val id: Int, val box: PixelBox, val visible: Boolean, val list: ScrollArea?)
+    private data class Owner(
+        val id: Int, val box: PixelBox, val visible: Boolean, val list: ScrollArea?, val selected: Boolean,
+    )
 
     private fun Rect.box() = PixelBox(left, top, right, bottom)
     private fun AccessibilityNodeInfo.box() = Rect().also(::getBoundsInScreen).box()
@@ -221,7 +223,7 @@ internal class SafeRailReader(
             ) choices.trainRow(node.box(), list.bounds) else trainRow
             val owner = when {
                 !node.isEnabled -> null
-                node.isClickable -> Owner(remaining, node.box(), node.isVisibleToUser, list)
+                node.isClickable -> Owner(remaining, node.box(), node.isVisibleToUser, list, node.isSelected)
                 else -> button
             }
             if (node.isVisibleToUser || owner?.list != null) {
@@ -249,7 +251,7 @@ internal class SafeRailReader(
                     if (node.isVisibleToUser && label.length in 1..160 && choices != null) {
                         if (row != null) choices.trainLabel(row, label, node.box())
                         if (owner?.list != null && owner.visible && owner.list.bounds.contains(owner.box)) {
-                            choices.seat(owner.box, label, node.isSelected)
+                            choices.seat(owner.box, label, owner.selected || node.isSelected)
                         }
                     }
                     if (detectStation && node.isVisibleToUser && label.length in 1..160) {
