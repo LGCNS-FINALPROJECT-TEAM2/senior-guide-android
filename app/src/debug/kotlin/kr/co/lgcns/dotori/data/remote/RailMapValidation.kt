@@ -6,7 +6,7 @@ import kotlinx.serialization.json.*
 
 // Match the operations server's numeric prefix and reject control characters in suffixes.
 private val versionFormat = Regex("""([0-9]{1,9}([.][0-9]{1,9}){0,7})([^0-9.\p{Cntrl}]\P{Cntrl}*)?""")
-internal fun numericVersion(value: String) = value.length in 1..120 && versionFormat.matches(value)
+internal fun numericVersion(value: String) = value.length in 1..100 && versionFormat.matches(value)
 private fun parts(version: String) = requireNotNull(versionFormat.matchEntire(version))
     .groupValues[1].split('.')
 
@@ -52,22 +52,22 @@ private fun JsonElement.strings(pattern: Regex? = null) {
     }
 }
 
-private fun JsonObject.supports(version: String, partial: Boolean = false): Boolean {
-    if (!partial) only("from", "to")
-    val lower = if (partial) get("from")?.text() else text("from")
-    val upper = get("to")?.takeUnless { it is JsonNull }?.text()
-    return (lower == null || compareVersions(version, lower) >= 0) &&
-        (upper == null || compareVersions(version, upper) <= 0)
+private fun JsonObject.supports(version: String, published: Boolean = false): Boolean {
+    only("from", "to")
+    val lower = text("from")
+    val upper = if (published) text("to") else get("to")?.takeUnless { it is JsonNull }?.text()
+    if (upper != null) require(compareVersions(lower, upper) <= 0)
+    return compareVersions(version, lower) >= 0 && (upper == null || compareVersions(version, upper) <= 0)
 }
 
-internal data class MapIndex(val revision: Long, val range: JsonObject? = null)
-
-internal fun indexRevision(raw: String, version: String): MapIndex? {
+internal fun validateMapIndex(raw: String) {
     val apps = Json.parseToJsonElement(raw).jsonObject.field("apps").jsonArray
-    val entries = apps.map { it.jsonObject }
-    for (app in entries) {
-        app.text("package")
-        app["name"]?.stringValue()
+    val packages = mutableSetOf<String>()
+    for (element in apps) {
+        val app = element.jsonObject
+        val name = app.text("package")
+        require(name.length <= 200 && packageFormat.matches(name) && packages.add(name))
+        require(app.field("name").stringValue().length in 1..50)
         app.validateCategory()
         if (app.field("map_version") !is JsonNull) app.revision()
         app["app_version_range"]?.takeUnless { it is JsonNull }?.jsonObject?.let { range ->
@@ -75,26 +75,17 @@ internal fun indexRevision(raw: String, version: String): MapIndex? {
             range["to"]?.takeUnless { it is JsonNull }?.stringValue()
         }
     }
-    val rail = entries.singleOrNull { it.text("package") == RAIL_PACKAGE } ?: return null
-    if (rail.field("map_version") is JsonNull) return null
-    val range = rail["app_version_range"]?.takeUnless { it is JsonNull }?.jsonObject
-    if (range != null && !range.supports(version, partial = true)) return null
-    return MapIndex(rail.revision(), range)
 }
 
-internal fun verifyMap(raw: String, version: String, expected: MapIndex): MapResult {
+internal fun verifyMap(raw: String, version: String): MapResult {
     val map = Json.parseToJsonElement(raw).jsonObject
     map.only("schema_version", "package", "category", "map_version", "published_at", "app_version_range",
         "match_defaults", "features", "screens", "edges", "risk_rules")
-    require(map.text("schema_version") == "c3/0.4.0" && map.text("package") == RAIL_PACKAGE)
-    if (map.revision() != expected.revision) return MapResult.Failure.WRONG_REVISION
+    require(map.text("schema_version") == "c3/0.5.0" && map.text("package") == RAIL_PACKAGE)
+    val revision = map.revision()
     map.validateCategory()
     val range = map.field("app_version_range").jsonObject
-    if (!range.supports(version)) return MapResult.Failure.UNSUPPORTED
-    expected.range?.let {
-        if ("from" in it) require(it["from"] == range["from"])
-        if ("to" in it) require(it["to"] == (range["to"] ?: JsonNull))
-    }
+    if (!range.supports(version, published = true)) return MapResult.Failure.UNSUPPORTED
     try {
         OffsetDateTime.parse(map.text("published_at"))
     } catch (e: DateTimeParseException) {
@@ -116,14 +107,15 @@ internal fun verifyMap(raw: String, version: String, expected: MapIndex): MapRes
         terms.strings()
     }
     validateRoutes(map, version)
-    return MapResult.Match(RAIL_PACKAGE, version, expected.revision,
+    return MapResult.Match(RAIL_PACKAGE, version, revision,
         map.field("screens").jsonArray.size, map.field("edges").jsonArray.size)
 }
 
 // Check identifiers and references before reporting a match. No route is executed here.
-private val screenKey = Regex("[A-Z][A-Z0-9_]*")
+private val packageFormat = Regex("[A-Za-z][A-Za-z0-9_.]*")
+private val screenKey = Regex("[A-Z][A-Z0-9_]{0,63}")
 private val featureKey = Regex("[a-z][a-z0-9_]*")
-private val edgeId = Regex("[a-z0-9_-]+")
+private val edgeId = Regex("[a-z0-9_-]{1,64}")
 private val token = Regex("[A-Z]+:.+")
 
 private fun validateMatch(match: JsonObject) {
@@ -169,13 +161,14 @@ private fun validateRoutes(map: JsonObject, version: String) {
     require(keys.isNotEmpty() && keys.size == screens.size)
     val features = map.field("features").jsonArray
     require(features.isNotEmpty())
-    val featureKeys = mutableSetOf<String>()
+    val featureSlots = mutableMapOf<String, Set<String>>()
     for (entry in features) {
         val feature = entry.jsonObject
         feature.only("key", "name", "slots", "route", "done")
         val key = feature.text("key")
-        require(featureKey.matches(key) && featureKeys.add(key))
+        require(featureKey.matches(key) && key !in featureSlots)
         feature["slots"]?.strings(featureKey)
+        featureSlots[key] = feature["slots"]?.jsonArray.orEmpty().map { it.stringValue() }.toSet()
         feature.text("name")
         val route = feature.field("route").jsonArray
         require(route.isNotEmpty() && route.all { it.text() in keys })
@@ -188,12 +181,17 @@ private fun validateRoutes(map: JsonObject, version: String) {
     for (entry in map.field("edges").jsonArray) {
         val edge = entry.jsonObject
         edge.only("id", "feature", "from", "to", "action", "selector", "scroll", "repeat_until",
-            "say", "confirm", "important", "valid", "status", "source")
+            "say", "confirm", "target_slot", "help", "important", "valid", "status", "source")
         val id = edge.text("id")
         require(edgeId.matches(id) && ids.add(id))
         val from = requireNotNull(byKey[edge.text("from")])
         val to = requireNotNull(byKey[edge.text("to")])
-        edge["feature"]?.let { require(it.text() in featureKeys) }
+        val feature = edge["feature"]?.text()
+        if (feature != null) require(feature in featureSlots)
+        edge["target_slot"]?.takeUnless { it is JsonNull }?.text()?.let { slot ->
+            require(if (feature == null) featureSlots.values.any { slot in it } else slot in featureSlots.getValue(feature))
+        }
+        edge["help"]?.stringValue()?.let { require(it.isNotBlank() && it.codePointCount(0, it.length) <= 120) }
         edge["valid"]?.let { require(it.jsonObject.supports(version)) }
         edge["repeat_until"]?.stringValue()
         edge["selector"]?.let { validateSelector(it.jsonObject) }
@@ -204,7 +202,9 @@ private fun validateRoutes(map: JsonObject, version: String) {
         require(edge.text("status") in setOf("ACTIVE", "STALE"))
         require(edge.text("source") in setOf("manual", "crowd", "ai"))
         require(edge.field("say").jsonPrimitive.isString)
-        when (edge.text("action")) {
+        val action = edge.text("action")
+        if (action != "WAIT") require(from.text("risk") !in setOf("WAIT", "STOP"))
+        when (action) {
             "TAP" -> {
                 require("selector" in edge)
                 if (from.text("risk") == "CONFIRM" ||

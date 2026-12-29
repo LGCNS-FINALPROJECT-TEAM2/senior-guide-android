@@ -13,6 +13,7 @@ import kr.co.lgcns.dotori.data.remote.*
 /** Debug launcher. Never accept connection parameters from intents or saved state. */
 internal class MapCheckActivity : Activity() {
     private var running: RailMapCheck? = null
+    private val cache = RailMapCheckCache()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,7 +45,7 @@ internal class MapCheckActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(column) })
         start.setOnClickListener {
             if (running != null) return@setOnClickListener
-            val check = RailMapCheck(origin.text.toString(), auth.text.toString())
+            val check = RailMapCheck(origin.text.toString(), auth.text.toString(), cache = cache)
             auth.text.clear()
             origin.text.clear()
             running = check
@@ -80,14 +81,14 @@ internal class MapCheckActivity : Activity() {
     private fun describe(result: MapResult, file: Boolean): String {
         val stage = if (file) "목록 200 · 파일" else "목록"
         return when (result) {
-            is MapResult.Match -> "목록 200 · 파일 200 · 대조 통과\n" +
+            is MapResult.Match -> (if (result.revalidated) "목록 200 · 파일 304 · 확인한 판 유지\n"
+                else "목록 200 · 파일 200 · 대조 통과\n") +
                 "코레일톡 ${result.installedVersion} · ${result.revision}판\n" +
                 "화면 ${result.screens}개 · 연결 ${result.edges}개"
             is MapResult.HttpError -> "$stage HTTP ${result.code} · 대조 중단"
             MapResult.Failure.NO_APP -> "코레일톡 설치 상태를 확인하세요."
-            MapResult.Failure.NO_MAP -> "목록에서 호환되는 지도 한 건을 찾지 못했습니다."
+            MapResult.Failure.NO_MAP -> "파일 404 · 현재 버전에 쓸 발행본이 없습니다. 구판을 사용하지 않습니다."
             MapResult.Failure.INVALID -> "$stage 검사 실패 · 주소, 인증 형식 또는 응답 규격을 확인하세요."
-            MapResult.Failure.WRONG_REVISION -> "목록과 파일의 판 번호가 다릅니다."
             MapResult.Failure.UNSUPPORTED -> "지원 버전 범위를 확인하세요."
             MapResult.Failure.NETWORK -> "$stage 통신 실패"
             MapResult.Failure.HEADERS -> "$stage 응답의 추적 번호 또는 파일 태그를 확인하세요."
