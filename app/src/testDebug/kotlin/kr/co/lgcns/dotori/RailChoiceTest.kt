@@ -43,6 +43,42 @@ class RailChoiceTest {
         }
     }
 
+    @Test fun availabilityInTheOtherRoomCanOverrideAScopedSoldOutStatus() {
+        fun card(vararg labels: String): RailTrainCard? {
+            val collector = RailChoiceCollector()
+            collector.trainRow(first, list)
+            labels.forEach { collector.trainLabel(first, it) }
+            return collector.finish(viewport, emptyList()).trains.singleOrNull()
+        }
+        assertTrue(requireNotNull(card("일반실 잔여석 4석", "특실 매진")).available)
+        assertTrue(requireNotNull(card("일반실 매진", "특실 예매 가능")).available)
+        assertFalse(requireNotNull(card("특실 매진")).available)
+        assertNull(card("일반실 예약 대기", "특실 매진"))
+        assertNull(card("일반실 매진", "특실 매진"))
+        assertNull(card("일반실 예매 가능", "특실 매진", "매진"))
+        assertNull(card("일반실 예매 가능", "특실 매진", "운행 불가"))
+        assertTrue(requireNotNull(card("예매 가능", "특실 객실 없음")).available)
+    }
+
+    @Test fun visualFareCanConfirmGeneralRoomWhenAccessibilityOnlyReportsPremiumSoldOut() {
+        val collector = RailChoiceCollector()
+        collector.trainRow(first, list)
+        collector.trainLabel(first, "특실 매진")
+        val card = collector.finish(viewport, emptyList()).trains.single()
+        val route = requireNotNull(RailTrainRoute.from("서울", "대전"))
+        val stops = RailTrainStops(setOf("서울"), setOf("대전"))
+        val times = listOf("12:03", "14:15")
+        val general = RailTrainLabel("일반실", PixelBox(265, 140, 301, 157))
+        val price = RailTrainLabel("21,500원", PixelBox(310, 140, 380, 157))
+        val premium = RailTrainLabel("특실 매진", PixelBox(265, 166, 380, 184))
+        val lines = listOf(general, price, premium)
+        val text = lines.joinToString(" ") { it.text }
+        assertTrue(confirmsTrain(card, route, stops, text, times, lines))
+        assertFalse(confirmsTrain(card, route, stops, text, times.take(1), lines))
+        assertFalse(confirmsTrain(card, route, stops, "일반실 예약대기 21,500원, 특실 매진", times))
+        assertFalse(confirmsTrain(card, route, RailTrainStops(setOf("용산"), setOf("서대전")), text, times, lines))
+    }
+
     @Test fun fullyVisibleRowsMayTouchEitherEndButNotExtendBeyondIt() {
         val collector = RailChoiceCollector()
         val top = PixelBox(5, 100, 395, 185)

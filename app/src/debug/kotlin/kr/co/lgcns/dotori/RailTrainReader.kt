@@ -15,6 +15,7 @@ import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.perception.resolver.RailChoiceCollector
+import kr.co.lgcns.dotori.perception.resolver.RailRoomAvailability
 import kr.co.lgcns.dotori.perception.resolver.RailTrainCard
 import kr.co.lgcns.dotori.perception.resolver.RailTrainLabel
 import kr.co.lgcns.dotori.perception.resolver.RailTrainRoute
@@ -110,7 +111,11 @@ internal class RailTrainReader(private val service: DotoriAccessibilityService) 
                                             val descriptions = inside.map { it.text }
                                             val stops = RailTrainStops.read(labels, descriptions)
                                             row.box.takeIf {
-                                                confirmsTrain(row, route, stops, descriptions.joinToString(" "), words.map { it.text })
+                                                confirmsTrain(
+                                                    row, route, stops, descriptions.joinToString(" "),
+                                                    words.map { it.text },
+                                                    inside.mapNotNull { it.boundingBox?.label(it.text) },
+                                                )
                                             }
                                         })
                                     } else failed()
@@ -144,5 +149,15 @@ internal fun availableTrain(text: String, words: List<String>): Boolean =
 
 internal fun confirmsTrain(
     card: RailTrainCard, route: RailTrainRoute, visualStops: RailTrainStops, text: String, words: List<String>,
-): Boolean = (card.stops + visualStops).matches(route) &&
-    if (card.available) !RailChoiceCollector.unavailable.containsMatchIn(text) else availableTrain(text, words)
+    visualLabels: List<RailTrainLabel> = listOf(RailTrainLabel(text, card.box)),
+): Boolean {
+    if (!(card.stops + visualStops).matches(route)) return false
+    val visualBlocked = RailChoiceCollector.unavailable.containsMatchIn(text)
+    if (card.rooms.blocked.isEmpty() && !visualBlocked) {
+        return card.available || availableTrain(text, words)
+    }
+    val visualPrice = fare.takeIf { words.count(RailTrainStops.clock::matches) == 2 }
+    val visualRooms = RailRoomAvailability.read(visualLabels, visualPrice)
+    if (visualBlocked && visualRooms.blocked.isEmpty()) return false
+    return (card.rooms + visualRooms).available
+}
