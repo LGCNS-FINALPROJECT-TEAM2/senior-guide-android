@@ -56,6 +56,10 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     val baeminWindow: Int? get() = baeminReader.window
 
+    fun currentBaeminWindow(): Int? = baeminReader.currentWindow()
+
+    fun baeminUnchanged(snapshotId: String) = baeminReader.unchanged(snapshotId)
+
     fun resolveBaeminTarget(target: C1Target, snapshotId: String) =
         baeminReader.guidePosition(target, snapshotId)
 
@@ -252,6 +256,19 @@ internal class DotoriAccessibilityService : AccessibilityService() {
             refresh.removeCallbacks(afterShade)
             overlays.clear()
             statusBar.clear()
+            return
+        }
+        // The food guide rereads before it keeps or drops a hint, so it only needs the kind of change.
+        if (event != null && app.guidesBaemin) {
+            val food = event.packageName?.toString() == SafeBaeminReader.BAEMIN
+            when (event.eventType) {
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> app.baeminWindowChanged()
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> if (food) app.baeminChanged()
+                AccessibilityEvent.TYPE_VIEW_SCROLLED -> if (food) app.baeminScrolled()
+                AccessibilityEvent.TYPE_VIEW_CLICKED -> if (food) app.baeminClicked()
+                else -> Unit
+            }
             return
         }
         // Check before cancelling a queued rail read or dismissing the current guide.

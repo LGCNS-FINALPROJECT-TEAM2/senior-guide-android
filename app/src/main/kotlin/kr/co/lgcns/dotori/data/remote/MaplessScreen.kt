@@ -25,6 +25,8 @@ internal data class MaplessElement(
     val parentIdx: Int? = null,
     val enabled: Boolean = true,
     val checked: Boolean? = null,
+    /** 화면을 덮은 창 안의 칸인지(C1 0.18.0). 판별하지 못했으면 null이고 보내지 않는다. */
+    val isPopup: Boolean? = null,
 ) {
     enum class Role { BUTTON, TEXT, INPUT, TAB, IMAGE, OTHER }
 
@@ -71,6 +73,7 @@ internal class MaplessScreen(
                     if (!item.enabled) put("enabled", false)
                     item.parentIdx?.let { put("parentIdx", it) }
                     item.checked?.let { put("checked", it) }
+                    item.isPopup?.let { put("isPopup", it) }
                     putJsonArray("bounds") { item.bounds.pixels().forEach { add(it) } }
                 }
             }
@@ -90,13 +93,13 @@ internal class MaplessScreen(
     }
 }
 
-/** 3.3.2.3이 읽은 배민 화면. 번호, 좌표, 부모 번호를 바꾸지 않고 가린 글자만 붙인다. */
+/** 3.3.2.3이 읽은 배민 화면. 번호, 좌표, 부모 번호, 창 소속을 바꾸지 않고 가린 글자만 붙인다. */
 internal fun BaeminScreen.toMapless(packageName: String, window: Int) = MaplessScreen(
     packageName, snapshotId, window, candidates.map {
         MaplessElement(
             it.idx, if (it.clickable) MaplessElement.Role.BUTTON else MaplessElement.Role.TEXT, it.bounds,
             text = labels[it.idx]?.text, desc = labels[it.idx]?.desc,
-            clickable = it.clickable, parentIdx = it.parentIdx, enabled = it.enabled,
+            clickable = it.clickable, parentIdx = it.parentIdx, enabled = it.enabled, isPopup = it.isPopup,
         )
     },
 )

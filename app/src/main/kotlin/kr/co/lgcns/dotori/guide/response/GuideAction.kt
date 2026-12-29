@@ -49,7 +49,9 @@ sealed interface GuideAction {
     data class Wait(val retryAfterMs: Long, val reason: String, val say: String?) : GuideAction
 
     /** 강조를 멈춘다. [blocked]는 `SCREEN_BLOCKED`일 때 읽어 줄 이유다. */
-    data class Stop(val reason: String, val say: String?, val blocked: C1Blocked?) : GuideAction
+    data class Stop(
+        val reason: String, val say: String?, val blocked: C1Blocked?, val sensitiveKind: String? = null,
+    ) : GuideAction
 
     /** intent GUIDE. 목표를 먼저 반영한 뒤 알림과 say 중 한 쪽만 읽고 현재 화면을 다시 확인한다. */
     data class Notify(
