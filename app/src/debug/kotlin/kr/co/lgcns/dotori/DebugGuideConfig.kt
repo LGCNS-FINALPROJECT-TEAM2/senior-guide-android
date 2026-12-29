@@ -4,6 +4,7 @@ import android.content.pm.PackageManager
 import kr.co.lgcns.dotori.guide.start.*
 import kr.co.lgcns.dotori.guide.engine.GuideTurn
 import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 import kr.co.lgcns.dotori.interaction.overlay.Box
 import android.os.Handler
@@ -393,7 +394,11 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     override val receivesGuideTaps = true
-    override fun tap(bounds: android.graphics.Rect) { display?.tap(bounds) }
+    override fun tap(bounds: android.graphics.Rect) {
+        val window = trackedRailWindow ?: return
+        val hit = PixelBox(bounds.left, bounds.top, bounds.right, bounds.bottom)
+        if (display?.tap(hit) == true) screenChanged(PrivacyGuard.RAIL, window)?.let(::scheduleRefresh)
+    }
 
     override fun stable(targets: RailTargets?) {
         if (railReader?.localGuide != true || menu?.canGuide == false) return

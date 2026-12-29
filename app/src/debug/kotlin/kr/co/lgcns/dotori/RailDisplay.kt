@@ -1,6 +1,5 @@
 package kr.co.lgcns.dotori
 
-import android.graphics.Rect
 import android.view.WindowManager
 import java.time.LocalDate
 import java.util.UUID
@@ -19,6 +18,8 @@ import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 
 internal fun PixelBox.area() = Box(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
+
+private const val PICK_SEAT = "e10a-pick-seat"
 
 internal class RailDisplay(
     overlay: HighlightDisplay,
@@ -53,6 +54,9 @@ internal class RailDisplay(
     private var highlightedTarget: PixelBox? = null
     private var homeWindow: Int? = null
     private var arrivalWindow: Int? = null
+    private data class SeatFrame(val window: Int, val car: Int?, val choices: List<PixelBox>)
+    private var shownSeats: SeatFrame? = null
+    private var tappedSeats: SeatFrame? = null
     private data class TrainFrame(
         val window: Int, val viewport: PixelBox, val covers: List<PixelBox>,
         val labelsHash: Int, val signature: String?, val keys: List<Long>?,
@@ -69,18 +73,25 @@ internal class RailDisplay(
 
     fun start(goal: JsonObject?): Boolean {
         hide()
+        tappedSeats = null
         presenter.restart()
         trial = KorailTrial.create(map, goal)
         return trial != null
     }
 
-    fun tap(bounds: Rect) {
-        val target = highlightedTarget ?: return
-        val hit = PixelBox(bounds.left, bounds.top, bounds.right, bounds.bottom)
-        if (!hit.valid) return
-        if (target.overlaps(hit)) {
+    fun tap(hit: PixelBox): Boolean {
+        if (!hit.valid) return false
+        val seats = shownSeats
+        if (seats != null && seats.choices.count { it.contains(hit) } == 1) {
+            // The click can arrive before the seat node reflects the new selection.
+            tappedSeats = seats
+            hide()
+            return true
+        }
+        if (highlightedTarget?.overlaps(hit) == true) {
             tapTarget?.second?.let { trial?.clicked(it) }
         }
+        return false
     }
 
     fun clearTap() {
@@ -88,6 +99,7 @@ internal class RailDisplay(
         highlightedTarget = null
         homeWindow = null
         arrivalWindow = null
+        shownSeats = null
     }
 
     fun continueFromHere() = trial?.continueFromHere()
@@ -109,6 +121,7 @@ internal class RailDisplay(
         }
         val display = current.next(screen)
         if (display == null || display.unreadTrains.isEmpty()) discardChoices()
+        if (!current.onSeats || tappedSeats?.window != screen.window) tappedSeats = null
         if (current.offTrack) {
             hide()
             menu()?.offTrack()
@@ -124,8 +137,29 @@ internal class RailDisplay(
                 presenter.hide()
                 activeMenu.scroll(display.id, display.say, display.direction, display.keep)
             } else {
+                val seats = if (display.id == PICK_SEAT) {
+                    SeatFrame(screen.window, screen.choices.seatCar, display.choices)
+                } else null
+                if (seats != null) {
+                    // An enabled reserve button also signals a selection, even if the seat node does not.
+                    val reserve = screen.uniqueButton(screen.labels.filter { it.text.trim().removeSuffix(", 버튼") == "예매" })
+                    val picked = screen.choices.seatSelected || reserve != null
+                    val pending = tappedSeats
+                    val awaitingChoice = pending != null && when {
+                        seats.choices.isEmpty() -> true
+                        seats.car != null && pending.car != null -> seats.car == pending.car
+                        else -> seats.choices == pending.choices
+                    }
+                    if (picked || awaitingChoice) {
+                        if (picked) tappedSeats = null
+                        hide()
+                        return current.event
+                    }
+                    tappedSeats = null
+                }
                 fun showChoices(choices: List<PixelBox>) {
                     if (presenter.showBubble(display.id, display.say, display.keep, choices.map { it.area() })) {
+                        shownSeats = seats
                         menu()?.stepChanged(display.id, display.say)
                     }
                 }
@@ -198,6 +232,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
     private val engine = ContinuousGuide { map }.apply { start("book_ticket", slots) }
     private val stationDirection = StationDirection()
     val onHome get() = engine.screen == "K1_MAIN"
+    val onSeats get() = engine.screen == "K6_RESERVE"
     private var last: GuideTurn? = null
     private var lastWindow: Int? = null
     private var displayedEdge: Connectome.Edge? = null
@@ -292,9 +327,10 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
             listOfNotNull(screen.stationSearchBounds?.takeIf { edge.id == "e03d-scroll-station" }?.area())
         val currentChoiceScreen = compactTrain || (turn as? GuideTurn.Show)?.step?.edge?.id == edge.id ||
             (turn == null && lastWindow == screen.window && engine.screen == edge.from)
+        if (edge.id == PICK_SEAT && !currentChoiceScreen) return null
         val choices = when (edge.id.takeIf { currentChoiceScreen }) {
             "e09-pick-train" -> screen.choices.trains
-            "e10a-pick-seat" -> screen.choices.seats
+            PICK_SEAT -> screen.choices.seats
             else -> emptyList()
         }
         val unread = if (currentChoiceScreen && edge.id == "e09-pick-train") screen.choices.unreadTrains else emptyList()

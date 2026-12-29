@@ -6,6 +6,8 @@ internal data class RailChoices(
     val trains: List<PixelBox> = emptyList(),
     val unreadTrains: List<PixelBox> = emptyList(),
     val seats: List<PixelBox> = emptyList(),
+    val seatSelected: Boolean = false,
+    val seatCar: Int? = null,
 )
 
 /** Only coordinates and availability evidence leave the guarded traversal. */
@@ -13,6 +15,7 @@ internal class RailChoiceCollector {
     private class Evidence(var available: Boolean = false, var blocked: Boolean = false)
     private val trains = linkedMapOf<PixelBox, Evidence>()
     private val seats = linkedMapOf<PixelBox, Evidence>()
+    private val seatCars = linkedMapOf<PixelBox, Int>()
     private var seatSelected = false
 
     fun trainRow(box: PixelBox, list: PixelBox): PixelBox? {
@@ -37,17 +40,22 @@ internal class RailChoiceCollector {
         known.available = known.available || isSeat
         known.blocked = known.blocked || selected || suffix || unavailable.containsMatchIn(value)
         seatSelected = seatSelected || isSeat && (selected || suffix)
+        if (isSeat) carNumber.find(value)?.groupValues?.get(1)?.toIntOrNull()?.let { seatCars[box] = it }
     }
 
     fun finish(viewport: PixelBox, covers: List<PixelBox>): RailChoices {
         fun valid(box: PixelBox) = box.valid && viewport.contains(box) && covers.none { it.overlaps(box) }
         val rows = trains.keys.filter(::valid).withoutOverlap()
+        val available = if (seatSelected) emptyList() else seats.keys
+            .filter { valid(it) && seats.getValue(it).let { seat -> seat.available && !seat.blocked } }
+            .withoutOverlap()
+        val cars = available.mapNotNull(seatCars::get).distinct()
         return RailChoices(
             trains = rows.filter { trains.getValue(it).let { row -> row.available && !row.blocked } },
             unreadTrains = rows.filter { trains.getValue(it).let { row -> !row.available && !row.blocked } },
-            seats = if (seatSelected) emptyList() else seats.keys
-                .filter { valid(it) && seats.getValue(it).let { seat -> seat.available && !seat.blocked } }
-                .withoutOverlap(),
+            seats = if (cars.size > 1) emptyList() else available,
+            seatSelected = seatSelected,
+            seatCar = cars.singleOrNull(),
         )
     }
 
@@ -57,5 +65,6 @@ internal class RailChoiceCollector {
         internal val unavailable = Regex("""매\s*진|예약\s*대기|대기\s*신청|(?:예매|선택|예약|운행)\s*불가|(?:잔여\s*석|잔여\s*좌석)\s*[: ]*\s*0(?:\s*석|\b)|마감""")
         private val trainAvailability = Regex("""(?:예매|예약|선택)\s*가능|잔여\s*(?:석|좌석)\s*[: ]*\s*[1-9]\d*(?:\s*석|\b)""")
         private val seatName = Regex("""(?:(?:창측|내측|복도|통로|순방향|역방향|선택 가능)[ ,]+)+(?:\d{1,2}호차[ ,]*)?\d{1,3}[A-F]""")
+        private val carNumber = Regex("""(\d{1,2})호차""")
     }
 }
