@@ -85,6 +85,29 @@ class MaplessGuideTest {
     private fun learning() { open(); assertTrue(check()); sent.last().support("LEARNING") }
     private fun nextCount() = sent.count { it.path == "/v1/guide/next" }
 
+    /** 3.3.2.1 가림표(12/29)의 다섯 항목. 화면 해석부터 실제로 보내는 요청 본문까지 거친 뒤 원문을 센다. */
+    @Test fun noVirtualPersonalValueIsLeftInTheSentRequest() {
+        val guide = ", 현재 위치를 변경할 수 있습니다."
+        val samples = listOf("도로명 주소" to "가상로 12", "동·호수" to "101동 1203호", "전화번호" to "010-0000-0000",
+            "아파트명 단독" to "가상아파트", "배달지 별명" to "우리집")
+        val kept = listOf("우리집 떡볶이", "가상아파트상가점", "담기")
+        val raws = samples.map { it.second } + samples.map { it.second + guide } + kept
+        val nodes = listOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400), clickable = false, hasLabel = false, enabled = true, visible = true)) +
+            raws.mapIndexed { i, raw ->
+                BaeminNode(0, PixelBox(0, 100 + i * 150, 1080, 200 + i * 150), clickable = true, hasLabel = true, enabled = true,
+                    visible = true, label = if (i % 2 == 0) BaeminLabel(maskBaeminLabel(raw), null) else BaeminLabel(null, maskBaeminLabel(raw)))
+            }
+        val read = requireNotNull(collectBaeminScreen("snap-1", PixelBox(0, 0, 1080, 2400), nodes))
+        learning()
+        assertTrue(ask(read.toMapless(FOOD, 1)))
+        val elements = sent.last().body.getValue("screen").jsonObject.getValue("elements").jsonArray.map { it.jsonObject }
+        val labels = elements.mapNotNull { (it["text"] ?: it["desc"])?.jsonPrimitive?.content }
+        assertEquals("모든 칸이 요청에 들어 있다", raws.size, labels.size)
+        for ((name, raw) in samples) assertEquals("$name 원문 잔류", 0, labels.count { raw in it && it !in kept })
+        assertEquals("메뉴와 가게 이름은 남는다", kept, labels.takeLast(kept.size))
+        assertTrue("이미지는 보내지 않는다", "image" !in sent.last().body.toString().lowercase())
+    }
+
     @Test fun learningAppAsksServerWithItsOwnPackageAndMaskedScreen() {
         open()
         assertFalse("지원 상태를 묻기 전", ask())

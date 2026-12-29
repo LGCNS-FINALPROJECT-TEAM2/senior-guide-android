@@ -87,7 +87,7 @@ internal class SafeBaeminReader(
         val nodes = mutableListOf<BaeminNode>()
         var remaining = 600
 
-        fun visit(node: AccessibilityNodeInfo, parent: Int?, depth: Int): Boolean {
+        fun visit(node: AccessibilityNodeInfo, parent: Int?, depth: Int, inPlace: Boolean): Boolean {
             if (--remaining < 0 || depth > 40 || node.windowId != root.windowId ||
                 node.packageName?.toString() != BAEMIN
             ) return false
@@ -98,7 +98,8 @@ internal class SafeBaeminReader(
 
             val visible = node.isVisibleToUser
             val labels = if (visible) listOfNotNull(node.text, node.contentDescription) else emptyList()
-            if (labels.any { protectedLabel(it.toString()) }) return false
+            if (labels.any { protectedLabel(it.toString()) || isBaeminAddressScreen(it) }) return false
+            val place = inPlace || labels.any(::isBaeminPlace)
             val index = nodes.size
             nodes += BaeminNode(
                 parentIndex = parent,
@@ -116,16 +117,16 @@ internal class SafeBaeminReader(
                 requiredOptionLabel = labels.any { it.toString().trim() in listOf("필수", "필수 선택") },
                 minimumOrderLabel = labels.any { "최소주문금액" in it.filterNot(Char::isWhitespace) },
                 addToCartLabel = labels.any { it.toString().trim() == "담기" },
-                label = if (visible) BaeminLabel(maskBaeminLabel(node.text), maskBaeminLabel(node.contentDescription))
+                label = if (visible) BaeminLabel(maskBaeminLabel(node.text, place), maskBaeminLabel(node.contentDescription, place))
                     .takeIf { it.text != null || it.desc != null } else null,
             )
             for (i in 0 until node.childCount) {
-                if (!visit(node.getChild(i) ?: return false, index, depth + 1)) return false
+                if (!visit(node.getChild(i) ?: return false, index, depth + 1, place)) return false
             }
             return true
         }
 
-        if (!visit(root, null, 0)) return null
+        if (!visit(root, null, 0, false)) return null
         val windows = service.windows
         val active = windows.singleOrNull { it.id == root.windowId } ?: return null
         if (activeRoot()?.windowId != root.windowId ||
