@@ -140,9 +140,17 @@ class BaeminCartTest {
         assertNull(requireNotNull(send(*cart, Row("주문하기"), Row("12,000원", button = false, inside = true))).orderNotice)
     }
 
-    @Test fun cartIsConfirmedOnlyWithEvidence() {
-        assertTrue(requireNotNull(send(*cart, Row("주문하기"))).cart)
-        assertFalse(requireNotNull(send(Row("12,000원"), Row("주문하기"))).cart)
+    @Test fun cartTitleIsReadOnlyOutsideButtons() {
+        assertTrue(requireNotNull(send(*cart, Row("주문하기"))).cartTitle)
+        assertFalse(requireNotNull(send(Row("12,000원"), Row("주문하기"))).cartTitle)
+        // 수량 버튼은 결제 화면에도 있을 수 있어 제목을 대신하지 못한다. 전송과 가림은 그대로다.
+        val quantity = requireNotNull(send(Row("수량 늘리기"), Row("장바구니"), Row("가상 콩빵"), Row("주문하기")))
+        assertFalse(quantity.cartTitle)
+        for (title in listOf("장바구니 1", "장바구니(2)", "장바구니 3개"))
+            assertTrue(title, requireNotNull(send(outside(title), Row("12,000원"), Row("주문하기"))).cartTitle)
+        for (other in listOf("장바구니로 돌아가기", "장바구니 보기", "장바구니 담기", "장바구니 쿠폰 1"))
+            assertFalse(other, requireNotNull(send(outside(other), Row("수량 늘리기"), Row("주문하기"))).cartTitle)
+        assertFalse("콩빵" in quantity.json())
     }
 
     @Test fun ordinaryTextOutsideButtonsIsNotCollected() {

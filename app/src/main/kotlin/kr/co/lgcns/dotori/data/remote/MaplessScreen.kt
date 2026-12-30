@@ -43,8 +43,8 @@ internal class MaplessScreen(
     val localAvoid: List<PixelBox>? = null,
     /** 앱 안에서만 쓰는 주문 상태. 서버로 보내지 않는다. */
     val orderNotice: BaeminOrderNotice? = null,
-    /** 가리기 전 글자로 장바구니임을 확인했는지. 이것도 보내지 않는다. */
-    val cart: Boolean = false,
+    /** 가리기 전 글자에서 「장바구니」 제목을 확인했는지. 이것도 보내지 않는다. */
+    val cartTitle: Boolean = false,
     /** 고르는 칸의 번호와 골랐는지. 사용자가 직접 고른 뒤 바뀌었는지만 보고 보내지 않는다. */
     val picks: Map<Int, Boolean> = emptyMap(),
 ) {
@@ -118,7 +118,7 @@ internal fun BaeminScreen.toMapless(packageName: String, window: Int) = MaplessS
             text = labels[it.idx]?.text, desc = labels[it.idx]?.desc,
             clickable = it.clickable, parentIdx = it.parentIdx, enabled = it.enabled, isPopup = it.isPopup,
         )
-    }, localAvoid, orderNotice, cart, picks,
+    }, localAvoid, orderNotice, cartTitle, picks,
 )
 
 /** [screen]을 보고 받은 답. [firstLearning]은 이 안내에서 「익히는 중」을 알릴 첫 답에만 true다. */

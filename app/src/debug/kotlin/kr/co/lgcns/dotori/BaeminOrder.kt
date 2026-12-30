@@ -24,19 +24,18 @@ internal object BaeminOrder {
 
     /** 「주문하기」가 보이면 주문 전이다. 이때 온 완료(DONE)는 사용자가 취소한 것이 아니면 오판이다. */
     fun misjudge(action: GuideAction, screen: MaplessScreen): BaeminMisjudge? = when {
-        action is GuideAction.Done && !action.userCancelled && (screen.cart || screen.elements.any { it.isOrder() }) ->
+        action is GuideAction.Done && !action.userCancelled && screen.elements.any { it.isOrder() } ->
             BaeminMisjudge.DONE_BEFORE_ORDER
         pointsAtOrder(action, screen) && blocked(screen) != null -> BaeminMisjudge.ORDER_WHEN_BLOCKED
         else -> null
     }
 
     /**
-     * 아직 장바구니인지. 결제 화면에도 「주문하기」가 있을 수 있어 버튼만으로는 정하지 않는다.
-     * 가리기 전에 장바구니로 확인했거나 수량 버튼이 함께 보여야 한다.
+     * 「주문하기」를 짚은 뒤에도 아직 장바구니인지. 결제 화면에도 「주문하기」와 수량 버튼이 있을 수 있어
+     * 버튼으로는 정하지 않고, 「장바구니」 제목이 보여야 한다. 제목이 안 보이면 묻지 않고 기다린다.
      */
     fun inCart(screen: MaplessScreen): Boolean =
-        screen.elements.any { it.isOrder() && (it.canTap || it.parentIdx != null) } &&
-            (screen.cart || screen.elements.any { item -> item.labels().any { it == "수량늘리기" || it == "수량줄이기" } })
+        screen.cartTitle && screen.elements.any { it.isOrder() && (it.canTap || it.parentIdx != null) }
 
     /** 가리기 전 판정([MaplessScreen.orderNotice])과 화면 글자로 알 수 있는 주문할 수 없는 이유. 「최소주문금액 12,000원」만으로는 모자란지 알 수 없어 넣지 않는다. */
     fun blocked(screen: MaplessScreen): C1Blocked? {

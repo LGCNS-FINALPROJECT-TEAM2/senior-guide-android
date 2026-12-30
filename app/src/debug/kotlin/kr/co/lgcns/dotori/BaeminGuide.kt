@@ -381,7 +381,7 @@ internal class BaeminGuide(
         if (!source.unchanged(before.snapshotId)) return true
         val now = source.read(before.snapshotId) ?: return true
         return now.elements != before.elements || now.picks != before.picks ||
-            now.orderNotice != before.orderNotice || now.cart != before.cart
+            now.orderNotice != before.orderNotice || now.cartTitle != before.cartTitle
     }
 
     private fun render() {
