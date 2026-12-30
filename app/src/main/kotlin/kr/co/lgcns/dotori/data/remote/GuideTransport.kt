@@ -47,9 +47,19 @@ internal class GuideTransport(private val connection: () -> Connection?) {
                 .header("Cache-Control", "no-store").header("Accept", "application/json")
                 .post(body).build()
         }
+
+        /** C3 `getAppSupport`. 패키지 이름 모양이 아니면 묻지 않는다. */
+        fun appSupport(packageName: String): Request? {
+            if (packageName.length > 255 || !packageShape.matches(packageName)) return null
+            val url = endpoint(base, "/v1/apps/$packageName") ?: return null
+            return Request.Builder().url(url).header("Authorization", "Bearer $token")
+                .header("Cache-Control", "no-store").header("Accept", "application/json")
+                .get().build()
+        }
     }
 
     companion object {
+        private val packageShape = Regex("[A-Za-z][A-Za-z0-9_]*([.][A-Za-z][A-Za-z0-9_]*)*")
         val client: Call.Factory by lazy {
             OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).callTimeout(13, TimeUnit.SECONDS)

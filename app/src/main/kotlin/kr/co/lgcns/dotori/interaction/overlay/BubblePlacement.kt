@@ -129,7 +129,7 @@ object BubblePlacement {
         // 말풍선이 표시 가능한 높이(상태 표시줄 아래 ~ 내비게이션 바 위)보다 크면 보류한다.
         val fits = bubbleHeight <= bottom - top
         val centered = options.firstOrNull { covered(it) == 0f }
-        // Only the scroll direction overlay opts in. Keep every control in the avoidance list.
+        // Keep every control in the avoidance list while looking for a horizontal gap.
         val shifted = if (fits && centered == null && allowInteriorGap) {
             options.firstNotNullOfOrNull { band ->
                 val blockers = keepClear.filter { it.top < band.bottom && band.top < it.bottom }
@@ -145,6 +145,13 @@ object BubblePlacement {
         val box = centered ?: shifted ?: options.minBy { covered(it) }
         return BubbleSpot(box, TailDirection.NONE, (box.left + box.right) / 2, fits && covered(box) == 0f)
     }
+
+    /**
+     * 창 안에서 아래쪽 시스템 바를 피하려면 비워야 할 높이. 오버레이 창은 내비게이션 바보다 위에 있어 창으로 오는
+     * 높이([windowInset])가 0일 수 있다. 그래서 화면 기준 바의 위쪽 끝([barTop])과도 견준다.
+     */
+    internal fun safeBottom(windowInset: Float, windowBottom: Float, barTop: Float): Float =
+        maxOf(windowInset, windowBottom - barTop, 0f)
 
     /** Balance a centered station hint inside its current safe gap at the default font scale. */
     internal fun balanceStationHint(

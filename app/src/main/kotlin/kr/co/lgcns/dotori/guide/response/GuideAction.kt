@@ -52,7 +52,9 @@ sealed interface GuideAction {
     data class Wait(val retryAfterMs: Long, val reason: String, val say: String?) : GuideAction
 
     /** 강조를 멈춘다. [blocked]는 `SCREEN_BLOCKED`일 때 읽어 줄 이유다. */
-    data class Stop(val reason: String, val say: String?, val blocked: C1Blocked?) : GuideAction {
+    data class Stop(
+        val reason: String, val say: String?, val blocked: C1Blocked?, val sensitiveKind: String? = null,
+    ) : GuideAction {
         /** 되묻기 한도에 닿았고 고를 후보도 없다. 서버는 이 답을 보내며 세션을 이미 끝냈다. */
         val limitReached: Boolean get() = reason == CLARIFY_LIMIT
     }

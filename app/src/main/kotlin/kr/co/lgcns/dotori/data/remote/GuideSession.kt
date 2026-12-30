@@ -8,6 +8,7 @@ import java.io.IOException
 import java.util.UUID
 import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.BuildConfig
+import kr.co.lgcns.dotori.data.route.AppSupport
 import kr.co.lgcns.dotori.guide.engine.ConfirmCommand
 import kr.co.lgcns.dotori.guide.engine.ConfirmRequest
 import kr.co.lgcns.dotori.guide.engine.ContinuousGuide
@@ -50,11 +51,19 @@ internal fun Response.guideBody(): String {
     return bytes.decodeToString(throwOnInvalidSequence = true)
 }
 
-internal fun httpSender(dispatch: (() -> Unit) -> Unit) = GuideSender { request, receive ->
+/** [observe]는 응답마다 경로, HTTP 상태(응답이 없으면 null), 추적번호만 받는다. 본문과 인증값은 넘기지 않는다. */
+internal fun httpSender(
+    observe: (path: String, status: Int?, trace: String?) -> Unit = { _, _, _ -> },
+    dispatch: (() -> Unit) -> Unit,
+) = GuideSender { request, receive ->
     val call = GuideTransport.client.newCall(request)
     call.enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) = dispatch { receive(Result.failure(e)) }
+        override fun onFailure(call: Call, e: IOException) {
+            if (!call.isCanceled()) observe(request.url.encodedPath, null, null)
+            dispatch { receive(Result.failure(e)) }
+        }
         override fun onResponse(call: Call, response: Response) {
+            observe(request.url.encodedPath, response.code, response.header("X-Trace-Id"))
             val result = runCatching { response.use { it.guideBody() } }
             dispatch { receive(result) }
         }
@@ -82,8 +91,18 @@ internal class GuideSession(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
         val requestId: String, val scrollStuck: String? = null, val booking: BookingFlow? = null,
         val noticeWindow: Int? = null,
+        val mapless: MaplessRequest? = null,
         val onAmbiguous: ((GuideAction) -> Unit)? = null,
     )
+    private class MaplessRequest(val screen: MaplessScreen, val answer: (MaplessAnswer) -> Unit)
+
+    /** 한 앱에 지원 상태를 한 번 물은 기록. 답이 오면 이 안내 동안 다시 묻지 않는다. */
+    private class SupportCheck(val packageName: String) {
+        var call: Cancelable? = null
+        var decision: AppSupport? = null
+        var announced = false
+    }
+    private var support: SupportCheck? = null
     private val serverScroll = ServerScroll(::id)
     var scrollTurn: ScrollTurn? = null
         private set
@@ -145,6 +164,7 @@ internal class GuideSession(
             picked = true
         }
         detachBooking()
+        cancelSupportCheck()
         val fields = buildJsonObject {
             putJsonArray("installedApps") { supportedPackages.filter { it in installed }.forEach { add(it) } }
             putJsonObject("input") {
@@ -217,6 +237,68 @@ internal class GuideSession(
         scrollTurn = null
         send(Pending(RetryKind.NEXT, snapshotId, fields, frame, requestId, scrollStuck))
         return true
+    }
+
+    /** 커넥톰이 폰에 없는 앱의 지원 상태를 묻는다. 답을 받지 못해도 [AppSupport.Hold]로 알린다. */
+    fun checkSupport(decided: (AppSupport) -> Unit): Boolean {
+        val packageName = maplessPackage() ?: return false
+        if (!canAskWithoutMap()) return false
+        val known = support?.takeIf { it.packageName == packageName }
+        known?.decision?.let { decided(it); return true }
+        if (known != null) return false
+        cancelSupportCheck()
+        val request = connection.appSupport(packageName)?.newBuilder()
+            ?.header("X-App-Version", BuildConfig.VERSION_CODE.toString())?.build() ?: return false
+        val check = SupportCheck(packageName)
+        support = check
+        val started = sender.send(request) receive@{ response ->
+            // 취소했거나 목표 앱이 바뀐 뒤 늦게 온 답은 쓰지 않는다.
+            if (support !== check || check.decision != null || closed || maplessPackage() != packageName)
+                return@receive
+            check.call = null
+            val decision = response.getOrNull()?.let { AppSupport.read(packageName, it) } ?: AppSupport.Hold
+            if (decision == AppSupport.Hold) support = null else check.decision = decision
+            decided(decision)
+        }
+        if (support === check && check.decision == null) check.call = started
+        return true
+    }
+
+    /** 지원 상태가 LEARNING인 앱에서만 지금 화면의 다음 행동을 묻는다. 보낼 수 없으면 요청 없이 false다. */
+    fun guideNextWithoutMap(
+        screen: MaplessScreen, env: RailEnvironment, answer: (MaplessAnswer) -> Unit,
+    ): Boolean {
+        val packageName = maplessPackage() ?: return false
+        if (!canAskWithoutMap() || screen.packageName != packageName ||
+            env.versionName.isBlank() || env.versionCode <= 0) return false
+        val check = support?.takeIf { it.packageName == packageName } ?: return false
+        if (check.decision != AppSupport.Learning) return false
+        val device = DeviceInfo.of(env.fontScale, env.screenW, env.screenH) ?: return false
+        val payload = screen.payload(device.screenW, device.screenH) ?: return false
+        val fields = buildJsonObject {
+            putJsonObject("app") {
+                put("package", packageName)
+                put("versionName", env.versionName)
+                put("versionCode", env.versionCode)
+            }
+            put("device", device.toJson())
+            put("screen", payload)
+        }
+        scrollTurn = null
+        send(Pending(RetryKind.NEXT, screen.snapshotId, fields, null, id(), mapless = MaplessRequest(screen, answer)))
+        return true
+    }
+
+    private fun canAskWithoutMap() = !closed && !interrupted && !isProtected && !held && flow == null &&
+        pendingQuestion == null && session != null && pending == null && pausedRetry == null
+
+    private fun maplessPackage(): String? =
+        (currentGoal?.get("package") as? JsonPrimitive)?.contentOrNull?.takeIf { it != PrivacyGuard.RAIL }
+
+    private fun cancelSupportCheck() {
+        val check = support?.takeIf { it.decision == null } ?: return
+        support = null
+        check.call?.cancel()
     }
 
     fun bindBooking(
@@ -357,7 +439,9 @@ internal class GuideSession(
                     highlight?.tapPolicy == TapPolicy.CONFIRM_THEN_GUIDE || highlight?.confirmedId != null))
                 return@receive fail(null)
             val target = highlight?.target
-            if (target != null && item.booking == null) {
+            if (target != null && item.mapless != null) {
+                if (!item.mapless.screen.accepts(target)) return@receive fail(null)
+            } else if (target != null && item.booking == null) {
                 val control = item.frame?.buttons?.keys?.singleOrNull { it.idx == target.idx }
                 if (control == null || !target.text.isNullOrBlank() && target.text != control.label)
                     return@receive fail(null)
@@ -367,7 +451,7 @@ internal class GuideSession(
                 if (returned != null && returned != session) return@receive fail(null)
                 val stop = reply.action as? GuideAction.Stop
                 if (stop?.reason == "SENSITIVE_SCREEN") {
-                    protectScreen(item.frame?.window ?: item.noticeWindow)
+                    protectScreen(item.frame?.window ?: item.mapless?.screen?.window ?: item.noticeWindow)
                     result(stop, item.frame)
                     return@receive
                 }
@@ -484,7 +568,17 @@ internal class GuideSession(
             result(action, null)
             return
         }
+        if (item.mapless != null) return answerWithoutMap(item.mapless, action)
         result(action, frame)
+    }
+
+    private fun answerWithoutMap(request: MaplessRequest, action: GuideAction) {
+        // 「익히는 중」은 support가 정한다. 응답의 source가 LEARN이어도 여기서 보지 않는다.
+        val guides = action is GuideAction.Highlight || action is GuideAction.Scroll || action is GuideAction.PickByUser
+        val check = support
+        val first = guides && check?.decision == AppSupport.Learning && !check.announced
+        if (first) check?.announced = true
+        request.answer(MaplessAnswer(action, request.screen, first))
     }
 
     private fun fail(error: GuideHttpError?) {
@@ -545,6 +639,7 @@ internal class GuideSession(
     private fun discardCurrentWork() {
         scrollTurn = null
         detachBooking()
+        cancelSupportCheck()
         pending = null
         clearBusyRetry()
         retry.cancel()

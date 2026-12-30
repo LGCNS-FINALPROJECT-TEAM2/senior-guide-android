@@ -35,12 +35,14 @@ import kr.co.lgcns.dotori.ui.design.DotoriTokens
  * @param context 접근성 서비스(TYPE_ACCESSIBILITY_OVERLAY를 쓰려면 서비스 Context여야 한다).
  * @param onArea 강조가 차지한 곳(테두리 바깥 끝, 말풍선. 화면 기준 px)이 바뀔 때마다 부른다. 지우면 빈 목록.
  *   토리 버튼 창의 [ToriButtonOverlay.avoid]에 이으면 겹칠 때 토리 버튼이 비켜 준다.
+ * @param measureNavigationBar 창의 여백에 내비게이션 바 높이가 빠져 있으면 화면 기준 위치로도 확인한다.
  */
 class HighlightOverlay(
     private val context: Context,
     private val windowManager: WindowManager,
     private val onArea: (List<Box>) -> Unit = {},
     private val allowInteriorGap: Boolean = false,
+    private val measureNavigationBar: Boolean = false,
 ) : HighlightDisplay {
     private val overlay = SingleOverlay<HighlightView>(
         add = { windowManager.addView(it, params()) },
@@ -70,7 +72,8 @@ class HighlightOverlay(
             } else {
                 overlay.hide()
                 val view = HighlightView(context, command.target, command.message, neighbors, keepClear, onArea,
-                    allowInteriorGap, command.choices, balanceStationHint = command.step == "e03d-scroll-station")
+                    allowInteriorGap, command.choices, balanceStationHint = command.step == "e03d-scroll-station",
+                    measureNavigationBar = measureNavigationBar, trainChoices = command.step == "e09-pick-train")
                 // 말풍선만 그릴 때는 가리지 않고 배치할 자리가 있어야 한다.
                 view.aloneFits(windowManager) && overlay.show { view }
             }
@@ -121,6 +124,8 @@ internal class HighlightView(
     private val allowInteriorGap: Boolean = false,
     private val choices: List<Box> = emptyList(),
     private val balanceStationHint: Boolean = false,
+    private val measureNavigationBar: Boolean = false,
+    private val trainChoices: Boolean = false,
 ) : View(context) {
     private var lastArea: List<Box>? = null
     private data class ScrollBubble(val layout: StaticLayout, val screenBox: Box, val textOffsetY: Float)
@@ -269,7 +274,16 @@ internal class HighlightView(
             outline(if (side == HighlightSide.INSIDE) HighlightFit.inside(local, dp)
                 else HighlightGeometry.shape(local, dp, width.toFloat(), height.toFloat()))
         }
-        for (choice in choices) outline(HighlightFit.inside(choice.local(), dp))
+        if (trainChoices) {
+            val saved = canvas.save()
+            for (card in neighbors + choices) canvas.clipOutRect(card.local().toRectF())
+            for (choice in choices) {
+                outline(HighlightGeometry.shape(choice.local(), dp, width.toFloat(), height.toFloat(), insetDp = 0f))
+            }
+            canvas.restoreToCount(saved)
+        } else {
+            for (choice in choices) outline(HighlightFit.inside(choice.local(), dp))
+        }
 
         val drawn = aim?.let { if (side == HighlightSide.INSIDE) it else HighlightFit.outsideReach(it, dp) }
         val outlines = listOfNotNull(drawn) + choices
@@ -282,6 +296,10 @@ internal class HighlightView(
         val layout = bubbleLayout(textWidth)
         // 시스템 바 높이. 창이 시스템 바 위까지 덮으므로 말풍선이 시계 · 배터리 · 내비게이션 바를 가리지 않게 뺀다.
         val bars = rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())
+        val safeBottom = (bars?.bottom?.toFloat() ?: 0f).let { inset ->
+            if (!measureNavigationBar) inset
+            else BubblePlacement.safeBottom(inset, (origin[1] + height).toFloat(), navigationBarTop())
+        }
         // 같은 화면의 다른 선택지도 덮지 않는다(305 역 목록, 303 열차 목록).
         val avoid = (keepClear + choices + neighbors.filter { it != aim }).map { it.local() }
         val spot = if (aim == null) BubblePlacement.alone(
@@ -292,7 +310,7 @@ internal class HighlightView(
             margin = margin,
             keepClear = avoid,
             safeTop = bars?.top?.toFloat() ?: 0f,
-            safeBottom = bars?.bottom?.toFloat() ?: 0f,
+            safeBottom = safeBottom,
             allowInteriorGap = allowInteriorGap,
         ) else BubblePlacement.place(
             highlight = drawn!!.local(),
@@ -307,7 +325,7 @@ internal class HighlightView(
             corner = BUBBLE_CORNER_DP * dp,
             keepClear = avoid,
             safeTop = bars?.top?.toFloat() ?: 0f,
-            safeBottom = bars?.bottom?.toFloat() ?: 0f,
+            safeBottom = safeBottom,
         )
         // 놓을 자리가 없으면(가는날 · 역 교환 아이콘 등을 덮게 되면) 말풍선은 보류하고 강조만 남긴다. 안내는 음성으로 간다.
         if (!spot.clear) return report(outlines)
@@ -337,6 +355,12 @@ internal class HighlightView(
         drawBubbleText(canvas, box, layout)
         val tailArea = spot.tailArea?.let { Box(it.left - dx, it.top - dy, it.right - dx, it.bottom - dy) }
         report(outlines + listOfNotNull(Box(box.left - dx, box.top - dy, box.right - dx, box.bottom - dy), tailArea))
+    }
+
+    private fun navigationBarTop(): Float {
+        val metrics = context.getSystemService(WindowManager::class.java).currentWindowMetrics
+        val bar = metrics.windowInsets.getInsets(WindowInsets.Type.systemBars()).bottom
+        return (metrics.bounds.bottom - bar).toFloat()
     }
 
     private fun Box.toRectF() = RectF(left, top, right, bottom)

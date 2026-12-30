@@ -59,6 +59,8 @@ data class C1NextResponse(
     val ask: C1Ask? = null,
     val reason: String? = null,
     val blocked: C1Blocked? = null,
+    /** `SENSITIVE_SCREEN`일 때만: PAYMENT · TRANSFER · AUTH · LOGIN · SIGNUP. 앱은 문구만 가른다. */
+    val sensitiveKind: String? = null,
     val retryAfterMs: Long? = null,
     val source: String? = null,
     val confidence: Double? = null,
