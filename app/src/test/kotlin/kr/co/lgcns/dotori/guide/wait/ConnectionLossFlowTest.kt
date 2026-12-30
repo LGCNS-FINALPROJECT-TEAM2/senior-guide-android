@@ -94,4 +94,30 @@ class ConnectionLossFlowTest {
         assertEquals(emptyList<ConnectionEffect>(), flow.choose(card.key, ConnectionChoice.TRY_AGAIN))
         assertEquals(emptyList<ConnectionEffect>(), flow.restored())
     }
+
+    // 12/30 석주님 #105 리뷰(a77254f 기준)
+    @Test fun guidingCardTurnsIntoBannerWhenTheGuideCanContinue() {
+        val fresh = ConnectionLossFlow { false }
+        val old = card(fresh.lost(ConnectionPhase.GUIDING, canContinue = false))
+        assertEquals(listOf(Hide, Banner(ConnectionLossFlow.BANNER)), fresh.lost(ConnectionPhase.GUIDING, canContinue = true))
+        // 닫힌 카드의 버튼은 받지 않는다.
+        assertEquals(emptyList<ConnectionEffect>(), fresh.choose(old.key, ConnectionChoice.TRY_AGAIN))
+    }
+
+    @Test fun oldCardKeyIsIgnoredAfterSwitchingToBanner() {
+        val fresh = ConnectionLossFlow { false }
+        val old = card(fresh.lost(ConnectionPhase.REQUESTING, canContinue = false))
+        assertTrue(fresh.lost(ConnectionPhase.GUIDING, canContinue = true).contains(Banner(ConnectionLossFlow.BANNER)))
+        assertEquals(emptyList<ConnectionEffect>(), fresh.choose(old.key, ConnectionChoice.SPEAK_AGAIN))
+    }
+
+    @Test fun bannerTurnsIntoCardWhenTheGuideCannotContinue() {
+        val fresh = ConnectionLossFlow { false }
+        fresh.lost(ConnectionPhase.GUIDING, canContinue = true)
+        val effects = fresh.lost(ConnectionPhase.GUIDING, canContinue = false)
+        assertEquals(Hide, effects.first())
+        assertEquals(ConnectionLossFlow.GUIDE_LOST, card(effects).title)
+        // 배너가 내려갔으니 복구 알림은 카드를 건드리지 않는다.
+        assertEquals(emptyList<ConnectionEffect>(), fresh.restored())
+    }
 }

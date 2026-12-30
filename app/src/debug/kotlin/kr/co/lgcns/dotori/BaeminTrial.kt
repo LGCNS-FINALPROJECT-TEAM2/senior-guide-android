@@ -132,7 +132,10 @@ internal class BaeminTrial(
     /** 3.4.2.3 406 시험. 이전 강조는 끊길 때 지우고 복구 뒤에도 다시 쓰지 않는다(읽기는 하지 않는다). */
 
     /** 결과 한 줄과, 카드가 떴으면 그 카드. */
-    class ConnectionResult(val note: String, val card: ConnectionEffect.Card?, val reread: Boolean = false)
+    /** [card]는 새로 띄울 카드, [closed]는 떠 있던 카드 · 배너를 닫았는지. 둘 다 아니면 시험 화면의 카드를 그대로 둔다. */
+    class ConnectionResult(
+        val note: String, val card: ConnectionEffect.Card?, val reread: Boolean = false, val closed: Boolean = false,
+    )
 
     fun loseConnection(phase: ConnectionPhase, canContinue: Boolean): ConnectionResult =
         applyConnection(connection.lost(phase, canContinue))
@@ -146,6 +149,7 @@ internal class BaeminTrial(
         val notes = mutableListOf<String>()
         var card: ConnectionEffect.Card? = null
         var reread = false
+        var closed = false
         for (effect in effects) when (effect) {
             ConnectionEffect.ForgetHighlight -> { hide(); notes += "이전 강조 지움 · 좌표 버림" }
             is ConnectionEffect.Card -> { card = effect; notes += "406 카드 「${effect.title}」" }
@@ -153,14 +157,14 @@ internal class BaeminTrial(
                 val drawn = presenter.showBubble("baemin-banner", effect.line)
                 notes += "배너 「${effect.line}」" + if (drawn) " 그림" else " 못 그림"
             }
-            ConnectionEffect.Hide -> { presenter.hide(); notes += "카드 · 배너 지움" }
+            ConnectionEffect.Hide -> { presenter.hide(); closed = true; notes += "카드 · 배너 지움" }
             ConnectionEffect.StopRequest -> notes += "요청 그만하기"
             ConnectionEffect.SpeakAgain -> notes += "다시 말하기"
             ConnectionEffect.EndGuide -> notes += "안내 끝내기"
             ConnectionEffect.RereadAndAsk -> { reread = true; notes += "지금 화면 새로 읽기" }
             is ConnectionEffect.Speak -> Unit
         }
-        return ConnectionResult(notes.joinToString(" → "), card, reread)
+        return ConnectionResult(notes.joinToString(" → "), card, reread, closed)
     }
 
     /** 테두리를 지우고 화면 감시도 멈춘다. 이 뒤에는 저절로 다시 그리지 않는다. */

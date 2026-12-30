@@ -66,21 +66,34 @@ class ConnectionLossFlow(private val soundOn: () -> Boolean) {
         highlightShown = true
     }
 
-    /** 연결이 끊겼다. */
+    /**
+     * 연결이 끊겼다.
+     * - 같은 끊김(같은 카드, 이미 배너)이면 아무것도 바꾸지 않는다(카드 · 소리를 되풀이하지 않음).
+     * - 안내를 계속할 수 있게 되면 떠 있던 카드를 닫고 배너 한 줄만 보인다. 닫힌 카드의 버튼은 이후 받지 않는다.
+     * - 배너 중에 계속할 수 없는 끊김이 오면 배너를 지우고 카드를 보인다.
+     */
     fun lost(phase: ConnectionPhase, canContinue: Boolean): List<ConnectionEffect> {
-        if (open?.phase == phase || banner && canContinue) return emptyList()
+        val bannerCase = canContinue && phase == ConnectionPhase.GUIDING
+        if (bannerCase && banner || !bannerCase && open?.phase == phase) return emptyList()
         val effects = mutableListOf<ConnectionEffect>()
         if (highlightShown) {
             highlightShown = false
             effects += ConnectionEffect.ForgetHighlight
         }
-        if (canContinue && phase == ConnectionPhase.GUIDING) {
+        if (bannerCase) {
+            if (open != null) {
+                open = null
+                effects += ConnectionEffect.Hide
+            }
             banner = true
             effects += ConnectionEffect.Banner(BANNER)
             if (soundOn()) effects += ConnectionEffect.Speak(BANNER)
             return effects
         }
-        banner = false
+        if (banner) {
+            banner = false
+            effects += ConnectionEffect.Hide
+        }
         val card = when (phase) {
             ConnectionPhase.REQUESTING -> ConnectionEffect.Card(
                 ++key, phase, REQUEST_LOST, null, ConnectionChoice.STOP_REQUEST, ConnectionChoice.SPEAK_AGAIN,

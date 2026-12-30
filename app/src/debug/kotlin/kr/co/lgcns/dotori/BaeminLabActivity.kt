@@ -108,7 +108,7 @@ class BaeminLabActivity : Activity() {
     }
 
     private fun applyRemote(result: BaeminTrial.ConnectionResult) {
-        showCard(result.card)
+        updateCard(result)
         note(result.note)
         if (result.reread) note(requireNotNull(trial()).highlightNext(wideRowsOnly = true))
     }
@@ -188,8 +188,19 @@ class BaeminLabActivity : Activity() {
     private fun show(result: BaeminTrial.ConnectionResult) {
         log.text = stamp(result.note)
         Toast.makeText(applicationContext, result.note, Toast.LENGTH_SHORT).show()
-        showCard(result.card)
+        updateCard(result)
         if (result.reread) attempt(requireNotNull(trial()), wideRowsOnly = true, RETRIES)
+    }
+
+    /**
+     * 바뀐 것이 있을 때만 카드를 바꾼다. 같은 끊김 · 지난 카드 누름처럼 아무것도 바뀌지 않았으면
+     * 떠 있던 카드와 버튼을 그대로 둔다(12/30 석주님 #105 리뷰).
+     */
+    private fun updateCard(result: BaeminTrial.ConnectionResult) {
+        when {
+            result.card != null -> showCard(result.card)
+            result.closed -> showCard(null)
+        }
     }
 
     private fun showCard(card: ConnectionEffect.Card?) {
@@ -209,7 +220,7 @@ class BaeminLabActivity : Activity() {
     private fun chooseLater(key: Int, choice: ConnectionChoice) {
         handler.removeCallbacksAndMessages(null)
         val trial = trial() ?: return
-        showCard(null)
+        // 카드는 결과를 보고 닫는다. 지난 카드 누름이 무시되면 지금 카드는 남는다.
         if (choice == ConnectionChoice.TRY_AGAIN && !bringBaemin()) return
         handler.postDelayed({ show(trial.chooseConnection(key, choice)) }, if (choice == ConnectionChoice.TRY_AGAIN) DELAY_MS else 0L)
     }
