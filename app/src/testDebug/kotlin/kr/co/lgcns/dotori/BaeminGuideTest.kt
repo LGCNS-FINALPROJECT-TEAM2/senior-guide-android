@@ -873,6 +873,30 @@ class BaeminGuideTest {
         assertNull(visible)
     }
 
+    @Test fun resumeAfterEndingStaysStoppedOnPaymentAndContinuesInCart() {
+        begin()
+        advance(1_000)
+        next.last().tap(2, "주문하기")
+        window = 9
+        change("가상 결제 화면" to 500, kind = BaeminGuide.Event.CLICK)
+        // 「안내 끝내기」 뒤 「이어서 하기」
+        session.interrupt()
+        guide.stop()
+        assertTrue(session.resume())
+        guide.start()
+        advance(5_000)
+        event(BaeminGuide.Event.CLICK)
+        advance(5_000)
+        assertEquals("결제 화면은 묻지 않는다", 1, next.size)
+        assertNull(visible)
+        assertEquals(BaeminStatus.ORDER_GUIDED, statuses.last())
+        window = 7
+        change("수량 늘리기" to 900, "주문하기" to 2000, kind = BaeminGuide.Event.WINDOW)
+        assertEquals("장바구니로 돌아오면 이어 간다", 2, next.size)
+        next.last().tap(3, "주문하기")
+        assertNotNull(visible?.target)
+    }
+
     @Test fun changedRequestGuidesAgainAfterOrderHint() {
         begin()
         advance(1_000)

@@ -526,7 +526,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             val food = baemin
             if (food != null) {
                 message = "배민 화면을 다시 확인합니다."
-                food.start(fresh = true)
+                food.start()
             } else if (railReader?.localGuide == true) {
                 // Rebind after the 503 overlay is gone so its removal cannot invalidate the restored hint.
                 railReader?.currentWindow()?.let { window ->

@@ -106,7 +106,7 @@ internal class BaeminGuide(
     private var noticeShown = false
     private var noticeTask: Cancelable? = null
 
-    /** [fresh]는 요청이 바뀌었거나 사용자가 이어 가겠다고 했을 때다. 「주문하기」까지 안내한 것을 잊는다. */
+    /** [fresh]는 요청이 바뀌었을 때다. 「주문하기」까지 안내한 것을 잊는다. 「이어서 하기」로는 잊지 않는다. */
     fun start(fresh: Boolean = false) {
         if (fresh) ordered = null
         automatic = 0
