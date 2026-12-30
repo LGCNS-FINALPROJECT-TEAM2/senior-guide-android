@@ -80,4 +80,48 @@ class BaeminGuideFlowTest {
         assertEquals(emptyList<BaeminEffect>(), flow.directPick(null, false))
         assertFalse(flow.confirm())
     }
+
+    // 12/30 석주님 #104 리뷰(2d1d985 기준). 각 경우는 새 BaeminGuideFlow { true }에서 시작한다.
+    @Test fun changedCandidateIsHighlightedWithoutReadingAgain() {
+        val fresh = BaeminGuideFlow { true }
+        fresh.begin(inTargetApp = true, learning = false)
+        fresh.confirm()
+        fresh.highlight("menu", 30, "메뉴를 눌러 주세요")
+        assertEquals(listOf(Highlight("menu", 31, "메뉴를 눌러 주세요")), fresh.highlight("menu", 31, "메뉴를 눌러 주세요"))
+        assertEquals(emptyList<BaeminEffect>(), fresh.highlight("menu", 31, "메뉴를 눌러 주세요"))
+    }
+
+    @Test fun retryButtonChangeRedrawsDirectPickWithoutReadingAgain() {
+        val fresh = BaeminGuideFlow { true }
+        fresh.begin(inTargetApp = true, learning = false)
+        fresh.confirm()
+        fresh.directPick(null, canRetry = true)
+        assertEquals(listOf(DirectPick(BaeminGuideFlow.DIRECT, false)), fresh.directPick(null, canRetry = false))
+    }
+
+    @Test fun waitingAndDirectPickBefore204ChangeNothing() {
+        for (response in listOf<(BaeminGuideFlow) -> List<BaeminEffect>>(
+            { it.waiting(null) }, { it.directPick(null, canRetry = true) },
+        )) {
+            val fresh = BaeminGuideFlow { true }
+            fresh.begin(inTargetApp = true, learning = false)
+            assertEquals(emptyList<BaeminEffect>(), response(fresh))
+            assertTrue(fresh.confirm())
+        }
+    }
+
+    @Test fun stoppingDuringWaitingOrDirectPickClearsTheBubbleOnce() {
+        for (response in listOf<(BaeminGuideFlow) -> List<BaeminEffect>>(
+            { it.waiting(null) }, { it.directPick(null, canRetry = false) },
+        )) {
+            val fresh = BaeminGuideFlow { true }
+            fresh.begin(inTargetApp = true, learning = false)
+            fresh.confirm()
+            response(fresh)
+            assertEquals(listOf(ClearHighlight), fresh.stop())
+            assertEquals(emptyList<BaeminEffect>(), fresh.stop())
+            // 종료 뒤 늦게 들어온 응답은 화면 · 음성을 다시 띄우지 않는다.
+            assertEquals(emptyList<BaeminEffect>(), response(fresh) + fresh.highlight("menu", 30, "메뉴"))
+        }
+    }
 }
