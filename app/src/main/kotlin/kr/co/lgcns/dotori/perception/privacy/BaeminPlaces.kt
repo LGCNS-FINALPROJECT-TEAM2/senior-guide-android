@@ -62,7 +62,9 @@ internal class BaeminPlaces {
             if (values.none(::isBaeminPlace)) return@mapNotNull null
             buttons[candidate.parentIdx ?: candidate.idx]
         }.distinctBy { it.idx }
-        if (placeButtons.isNotEmpty() && evidence.listCards.isEmpty() && evidence.detailTitle == null) {
+        if (placeButtons.isNotEmpty() && evidence.listCards.isEmpty() &&
+            evidence.rankedTitles.isEmpty() && evidence.detailTitle == null
+        ) {
             learn(raw.filterNotNull())
             val hasExplicit = screen.candidates.any { candidate ->
                 raw[candidate.idx]?.takeUnless { it.place }?.values.orEmpty().any { SEARCH_BUTTON.containsMatchIn(it.trim()) }
@@ -198,6 +200,11 @@ internal class BaeminPlaces {
     ): Map<Int, String> = buildMap {
         fun name(index: Int): String? = raw[index]?.values.orEmpty().map(String::trim).distinct().singleOrNull()
             ?.takeIf(::isMenuName)
+        for ((card, title) in evidence.rankedTitles) {
+            if (card !in address && title !in address &&
+                screen.candidates.any { it.idx == title && it.parentIdx == card }
+            ) name(title)?.let { put(title, it) }
+        }
         val rows = screen.candidates.filter { it.parentIdx in evidence.listCards && it.parentIdx !in address }
             .groupBy { it.parentIdx }
         val children = nodes.indices.groupBy { nodes[it].parentIndex }
