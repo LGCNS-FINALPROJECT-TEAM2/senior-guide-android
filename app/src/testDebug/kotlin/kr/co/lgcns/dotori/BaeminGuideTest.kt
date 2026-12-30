@@ -2,6 +2,7 @@ package kr.co.lgcns.dotori
 
 import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.data.remote.*
+import kr.co.lgcns.dotori.data.route.AppSupport
 import kr.co.lgcns.dotori.guide.highlight.HighlightCommand
 import kr.co.lgcns.dotori.guide.highlight.HighlightDisplay
 import kr.co.lgcns.dotori.guide.response.C1Target
@@ -1289,6 +1290,79 @@ class BaeminGuideTest {
         assertNull(visible)
         assertTrue(shown.isEmpty())
         assertEquals(1, next.size)
+    }
+
+    @Test fun cancelledGuideNeverSpeaksOrShowsALateAnswer() {
+        val answers = mapOf<String, Sent.() -> Unit>(
+            "강조" to { tap(2, "주문하기") },
+            "직접 고르기" to { pick() },
+            "멈춤" to { reply("STOP") { put("reason", "AI_LIMIT"); put("say", "멈춤") } },
+        )
+        for ((name, answer) in answers) BaeminGuideTest().run {
+            begin()
+            advance(1_000)
+            val late = next.single()
+            closeLikeApp()
+            assertTrue(name, late.cancelled)
+            late.answer()
+            advance(60_000)
+            assertTrue("$name: 음성 0건", spoken.isEmpty())
+            assertTrue("$name: 표시 0건", shown.isEmpty())
+            assertTrue(name, others.isEmpty())
+            assertTrue(name, results.none { it is GuideAction.Highlight })
+            assertEquals(name, 1, next.size)
+        }
+    }
+
+    @Test fun unsupportedStartKeepsNothingFromTheClosedGuide() {
+        for (support in listOf("SUPPORTED", "EXCLUDED", "BLOCKED", "NOT_YET")) BaeminGuideTest().run {
+            begin()
+            advance(1_000)
+            val old = next.single()
+            old.tap(2, "주문하기")
+            assertNotNull(support, visible?.target)
+            val said = spoken.toList()
+            closeLikeApp()
+            assertNull("$support: 끝내면 옛 테두리가 없다", visible)
+
+            val fresh = GuideSession(
+                GuideTransport.Connection.create("https://example.test", "a.b.c")!!,
+                { request, callback ->
+                    Sent(request, callback).also { sent += it }.let { item -> Cancelable { item.cancelled = true } }
+                },
+                timer, { _, _ -> }, {}, {}, {},
+            )
+            assertTrue(fresh.guideIntent("다른 가상 요청", GuideInput.TEXT, supportedPackages))
+            sent.last().reply("OPEN_APP") {
+                putJsonObject("app") { put("package", FOOD) }
+                putJsonObject("goal") { put("package", FOOD); put("task", "order_food") }
+            }
+            val decisions = mutableListOf<AppSupport>()
+            assertTrue(fresh.checkSupport { decisions += it })
+            sent.last().callback(Result.success(buildJsonObject {
+                put("package", FOOD); put("category", JsonNull); put("support", support); put("reason", "이유")
+            }.toString()))
+            assertNotEquals(support, AppSupport.Learning, decisions.single())
+
+            // 새 요청이 거절된 뒤에 옛 안내의 답과 화면 신호가 늦게 와도 되살아나지 않는다.
+            nodes = page("담기" to 1500)
+            old.tap(2, "주문하기")
+            for (kind in BaeminGuide.Event.entries) event(kind)
+            advance(60_000)
+            val screen = requireNotNull(source.read("새 화면"))
+            assertFalse(support, fresh.guideNextWithoutMap(screen, env) { fail("답을 받을 요청이 없어야 한다") })
+            assertNull("$support: 옛 테두리", visible)
+            assertEquals("$support: 옛 음성", said, spoken)
+            assertEquals("$support: 다음 안내 요청", 1, next.size)
+        }
+    }
+
+    /** 앱의 closeGuide와 같은 순서로 배민 안내를 끝낸다. */
+    private fun closeLikeApp() {
+        guide.stop()
+        display.close()
+        speech.cancel()
+        session.guideEnd()
     }
 
     private companion object {
