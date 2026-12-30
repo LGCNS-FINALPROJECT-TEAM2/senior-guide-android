@@ -1,7 +1,13 @@
 package kr.co.lgcns.dotori
 
 import android.annotation.SuppressLint
-import android.app.Activity
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import kr.co.lgcns.dotori.ui.connection.ConnectionLossCardView
+import kr.co.lgcns.dotori.ui.theme.DotoriTheme
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -24,13 +30,15 @@ import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
  * debug 전용 「배민 시험」 화면(3.4.2.1). 버튼을 누르면 배민을 앞으로 불러오고,
  * [BaeminTrial]이 시험 후보 하나를 강조한다. 결과는 짧은 알림으로 보인다. 접근성 서비스가 켜져 있어야 한다.
  */
-class BaeminLabActivity : Activity() {
+class BaeminLabActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var log: TextView
     private lateinit var cardTitle: TextView
     private lateinit var cardButtons: LinearLayout
     private lateinit var remoteLog: TextView
     private var openCard: ConnectionEffect.Card? = null
+    /** 실제 406 카드 화면(ConnectionLossCardView)으로 그릴 카드. 글자 크기별 캡처용(3.9.1.5). */
+    private var composeCard by mutableStateOf<ConnectionEffect.Card?>(null)
     private var remoteCount = 0
     private var lastNote = ""
 
@@ -45,6 +53,9 @@ class BaeminLabActivity : Activity() {
             when (val action = intent.getStringExtra("do")) {
                 "highlight" -> note(trial.highlightNext(wideRowsOnly = true))
                 "lose_guiding" -> applyRemote(trial.loseConnection(ConnectionPhase.GUIDING, canContinue = false))
+                "lose_requesting" -> applyRemote(trial.loseConnection(ConnectionPhase.REQUESTING, canContinue = false))
+                "lose_continue" -> applyRemote(trial.loseConnection(ConnectionPhase.GUIDING, canContinue = true))
+                "restore" -> applyRemote(trial.restoreConnection())
                 "try_again" -> {
                     val card = openCard ?: return note("열린 406 카드가 없어요.")
                     applyRemote(trial.chooseConnection(card.key, ConnectionChoice.TRY_AGAIN))
@@ -91,6 +102,14 @@ class BaeminLabActivity : Activity() {
         cardButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(cardTitle)
         root.addView(cardButtons)
+        // 실제 406 카드 화면. 시험 화면의 단순 버튼과 같은 카드를 그린다.
+        root.addView(ComposeView(this).apply {
+            setContent {
+                DotoriTheme {
+                    composeCard?.let { card -> ConnectionLossCardView(card, onChoice = { key, choice -> chooseLater(key, choice) }) }
+                }
+            }
+        })
         remoteLog = TextView(this).apply { textSize = 14f; setPadding(0, 32, 0, 0) }
         root.addView(remoteLog)
         setContentView(ScrollView(this).apply { addView(root) })
@@ -205,6 +224,7 @@ class BaeminLabActivity : Activity() {
 
     private fun showCard(card: ConnectionEffect.Card?) {
         openCard = card
+        composeCard = card
         cardButtons.removeAllViews()
         if (card == null) {
             cardTitle.text = ""
