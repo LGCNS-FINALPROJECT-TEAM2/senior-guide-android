@@ -853,6 +853,26 @@ class BaeminGuideTest {
         assertEquals("장바구니로 돌아오면 이어 간다", asks + 1, next.size)
     }
 
+    @Test fun menuWithoutOptionsGoesStraightToOrderHint() {
+        begin(page("수량 1개" to 900, "담기" to 2000))
+        advance(1_000)
+        next.last().tap(3, "담기")
+        assertEquals("고를 것이 없으면 바로 짚는다", 2000f, visible?.target?.top)
+        change("장바구니 보기" to 2000, kind = BaeminGuide.Event.CLICK)
+        next.last().tap(2, "장바구니 보기")
+        window = 8
+        change("주문하기" to 2000, kind = BaeminGuide.Event.CLICK)
+        next.last().tap(2, "주문하기")
+        assertEquals(2000f, visible?.target?.top)
+        assertTrue("직접 고르라고 하지 않는다", spoken.none { "직접 골라" in it })
+        assertEquals("화면마다 한 번씩만 묻는다", 3, next.size)
+        assertTrue(wrong.isEmpty())
+        window = 9
+        change("가상 결제 화면" to 500, kind = BaeminGuide.Event.CLICK)
+        assertEquals(3, next.size)
+        assertNull(visible)
+    }
+
     @Test fun changedRequestGuidesAgainAfterOrderHint() {
         begin()
         advance(1_000)
@@ -943,13 +963,20 @@ class BaeminGuideTest {
     /** 지금 가림 규칙에서 장바구니 글자가 서버까지 가는지. 실제 화면을 연결하기 전에 풀어야 할 것을 남긴다. */
     @Test fun currentPrivacyGateHoldsCartsWithUnknownWording() {
         val place = RawBaeminLabel(PixelBox(20, 50, 400, 120), null, "우리집, 현재 위치를 변경할 수 있습니다.", true)
-        for ((order, sends) in listOf("주문하기" to true, "한집배달 주문하기" to false)) {
+        for ((rows, sends) in listOf(
+            listOf("주문하기") to true,
+            listOf("수량 늘리기", "12,000원", "품절", "주문하기") to true,
+            listOf("한집배달 주문하기") to false,
+            listOf("가상 콩빵", "12,000원", "주문하기") to false,
+            listOf("7,800원 더 담으면 주문 가능", "주문하기") to false,
+        )) {
             val places = BaeminPlaces().also { it.mask(listOf(place)) }
-            val box = PixelBox(0, 2000, 1080, 2120)
-            val tree = listOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400)),
-                BaeminNode(0, box, clickable = true, hasLabel = true))
+            val boxes = rows.indices.map { PixelBox(0, 800 + it * 300, 1080, 920 + it * 300) }
+            val tree = listOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400))) +
+                boxes.map { BaeminNode(0, it, clickable = true, hasLabel = true) }
+            val raw = listOf(null) + rows.indices.map { RawBaeminLabel(boxes[it], rows[it], null) }
             val read = collectBaeminScreen("cart", PixelBox(0, 0, 1080, 2400), tree)!!
-            assertEquals(order, sends, places.forRequest(read, tree, listOf(null, RawBaeminLabel(box, order, null))) != null)
+            assertEquals(rows.toString(), sends, places.forRequest(read, tree, raw) != null)
         }
     }
 
