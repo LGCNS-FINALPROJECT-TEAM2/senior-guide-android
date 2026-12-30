@@ -61,6 +61,18 @@ internal fun httpSender(dispatch: (() -> Unit) -> Unit) = GuideSender { request,
     Cancelable { call.cancel() }
 }
 
+/**
+ * 인터넷 단절로 볼 수 있는 실패인지(406, 3.4.2.3). 서버가 답한 HTTP 오류([HttpFailure])와 연결된 채 응답이 늦은
+ * 시간 초과([java.io.InterruptedIOException])는 단절이 아니다. 주소를 못 찾거나(DNS) 망에 닿지 못한 경우만 단절로 본다.
+ * 서버가 연결을 거부한 경우(ConnectException)는 서버 문제일 수 있어 넣지 않는다.
+ */
+internal fun isConnectionLoss(error: Throwable): Boolean = when (error) {
+    is HttpFailure, is java.io.InterruptedIOException -> false
+    is java.net.UnknownHostException, is java.net.NoRouteToHostException -> true
+    is java.net.SocketException -> error.message.orEmpty().let { "ENETUNREACH" in it || "Network is unreachable" in it }
+    else -> false
+}
+
 /** One server instruction. Identity also distinguishes an old callback from a later instruction. */
 internal class ScrollTurn(val snapshotId: String, val requestId: String, val window: Int)
 
@@ -76,6 +88,12 @@ internal class GuideSession(
     // Explicit Debug opt-in for servers supporting the scroll result contract.
     private val scrollReportsEnabled: Boolean = false,
     private val onWait: () -> Unit = {},
+    /**
+     * 406(3.4.2.3): 지금 요청이 인터넷 단절로 실패했을 때만 부른다. [requesting]이면 요청 중(intent), 아니면 안내 중(next).
+     * true를 돌려주면 받는 쪽이 406을 띄운 것으로 보고 기존 오류 경로([failed])로 보내지 않는다.
+     * 서버 오류(HttpFailure) · 응답 번호 불일치 · 연결된 채 응답 지연(시간 초과) · 지난 요청의 콜백은 부르지 않는다.
+     */
+    private val connectionLost: ((requesting: Boolean) -> Boolean)? = null,
 ) {
     private data class Pending(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
@@ -316,6 +334,15 @@ internal class GuideSession(
                 val error = (it as? HttpFailure)?.error
                 if (error?.serverBusy == true && item.booking == null) {
                     return@receive offerRetry(item, waiting, error)
+                }
+                // 406: 인터넷 단절이면 기존 오류 대신 연결 복구 화면으로 넘긴다. 스크롤 보고의 응답 유실은 아래의 재전송 경로를 그대로 쓴다.
+                if (item.scrollStuck == null && isConnectionLoss(it) &&
+                    connectionLost?.invoke(item.kind == RetryKind.INTENT) == true
+                ) {
+                    pending = null
+                    flow?.invalidate()
+                    retry.cancel()
+                    return@receive
                 }
                 // Lost response: retry only on explicit request, with the original IDs and frozen body.
                 if (item.scrollStuck != null && it is IOException && it !is HttpFailure) {

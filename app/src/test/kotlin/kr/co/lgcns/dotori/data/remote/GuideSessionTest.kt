@@ -2388,4 +2388,70 @@ class GuideSessionTest {
         assertEquals(401, errors.single()?.status)
         assertEquals(1, results.size)
     }
+
+    // 3.4.2.3 406: 인터넷 단절만 연결 복구로 넘긴다(12/30 석주님 #105 리뷰).
+    private val losses = mutableListOf<Boolean>()
+    private fun lossSession() = GuideSession(
+        GuideTransport.Connection.create("https://example.test", "a.b.c")!!,
+        GuideSender { request, callback ->
+            val item = Sent(request, callback)
+            sent.add(item)
+            Cancelable { item.cancelled = true }
+        },
+        RetryTimer { ms, task -> delayMs = ms; tick = task; Cancelable { tick = null } },
+        { a, f -> results.add(a to f) }, { errors.add(it) }, { ended.add(it) },
+        retryAvailable = { canRetry = it },
+        connectionLost = { requesting -> losses.add(requesting); true },
+    )
+
+    @Test fun offlineIntentGoesTo406AsRequestingWithoutTheErrorPath() {
+        val guide = lossSession()
+        assertTrue(guide.guideIntent("기차표 예매", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
+        sent.last().callback(Result.failure(java.net.UnknownHostException("example.test")))
+        assertEquals(listOf(true), losses)
+        assertEquals(emptyList<GuideHttpError?>(), errors)
+    }
+
+    @Test fun offlineNextGoesTo406AsGuiding() {
+        val guide = lossSession()
+        assertTrue(guide.guideIntent("기차표 예매", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
+        sent.last().reply("OPEN_APP") { putJsonObject("app") { put("package", PrivacyGuard.RAIL) } }
+        assertTrue(guide.guideNext(frame, env))
+        sent.last().callback(Result.failure(java.net.UnknownHostException("example.test")))
+        assertEquals(listOf(false), losses)
+        assertEquals(emptyList<GuideHttpError?>(), errors)
+    }
+
+    @Test fun serverErrorTimeoutAndRefusedConnectionKeepTheExistingErrorPath() {
+        for (failure in listOf(
+            HttpFailure(GuideHttpError(500, null, null)),
+            java.net.SocketTimeoutException(),
+            java.io.InterruptedIOException("timeout"),
+            java.net.ConnectException("refused"),
+            java.io.IOException("unexpected end of stream"),
+        )) {
+            assertFalse(isConnectionLoss(failure))
+        }
+        for (failure in listOf(
+            java.net.UnknownHostException("example.test"),
+            java.net.NoRouteToHostException(),
+            java.net.SocketException("connect failed: ENETUNREACH (Network is unreachable)"),
+        )) {
+            assertTrue(isConnectionLoss(failure))
+        }
+        val guide = lossSession()
+        assertTrue(guide.guideIntent("기차표 예매", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
+        sent.last().callback(Result.failure(java.net.SocketTimeoutException()))
+        assertEquals(emptyList<Boolean>(), losses)
+        assertEquals(1, errors.size)
+    }
+
+    @Test fun lateCallbackOfAFinishedRequestIsIgnored() {
+        val guide = lossSession()
+        assertTrue(guide.guideIntent("기차표 예매", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
+        val old = sent.last()
+        guide.guideEnd()
+        old.callback(Result.failure(java.net.UnknownHostException("example.test")))
+        assertEquals(emptyList<Boolean>(), losses)
+    }
 }

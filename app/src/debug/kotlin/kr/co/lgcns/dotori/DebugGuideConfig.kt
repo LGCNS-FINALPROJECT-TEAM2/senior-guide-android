@@ -142,6 +142,10 @@ internal class DebugGuideConfig : DotoriApplication() {
     private var cardValues by mutableStateOf<String?>(null)
     private var canRetry by mutableStateOf(false)
 
+    /** 서버 시험 경로의 406(3.4.2.3). 실제 인터넷 단절로 요청이 실패했을 때만 연다. */
+    private val serverLoss = kr.co.lgcns.dotori.guide.wait.ConnectionLossFlow { soundOn }
+    private var lossCard by mutableStateOf<kr.co.lgcns.dotori.guide.wait.ConnectionEffect.Card?>(null)
+
     @Suppress("DEPRECATION")
     private fun installed(name: String) = try {
         packageManager.getPackageInfo(name, 0).takeIf { it.applicationInfo?.enabled == true }
@@ -175,6 +179,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             ended = { ok -> if (!ok && activeSource == null) {
                 android.widget.Toast.makeText(this, "서버 종료 미확인", android.widget.Toast.LENGTH_SHORT).show()
             } },
+            connectionLost = ::onConnectionLost,
             retryAvailable = { ready ->
                 canRetry = ready
                 if (ready) message = if (session?.needsFreshHome == true)
@@ -557,6 +562,53 @@ internal class DebugGuideConfig : DotoriApplication() {
             service.resources.configuration.fontScale, bounds.width(), bounds.height())
     }
 
+    /** [GuideSession]이 인터넷 단절을 알렸다. 요청 중 · 안내 중을 나눠 406으로 넘긴다. */
+    private fun onConnectionLost(requesting: Boolean): Boolean {
+        setGuideWaiting(false)
+        resetHome()
+        // 안내 중이면 떠 있던 강조의 좌표를 버린다. 복구 뒤에도 다시 쓰지 않는다.
+        if (!requesting) serverLoss.highlightShown()
+        val phase = if (requesting) kr.co.lgcns.dotori.guide.wait.ConnectionPhase.REQUESTING
+        else kr.co.lgcns.dotori.guide.wait.ConnectionPhase.GUIDING
+        applyLoss(serverLoss.lost(phase, canContinue = false))
+        return true
+    }
+
+    private fun chooseLoss(key: Int, choice: kr.co.lgcns.dotori.guide.wait.ConnectionChoice) =
+        applyLoss(serverLoss.choose(key, choice))
+
+    private fun applyLoss(effects: List<kr.co.lgcns.dotori.guide.wait.ConnectionEffect>) {
+        for (effect in effects) when (effect) {
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.ForgetHighlight -> {
+                display?.hide()
+                menu?.invalidateHighlight()
+            }
+            is kr.co.lgcns.dotori.guide.wait.ConnectionEffect.Card -> {
+                lossCard = effect
+                message = listOfNotNull(effect.title, effect.body).joinToString("\n")
+            }
+            is kr.co.lgcns.dotori.guide.wait.ConnectionEffect.Banner -> message = effect.line
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.Hide -> lossCard = null
+            is kr.co.lgcns.dotori.guide.wait.ConnectionEffect.Speak -> speech.read(effect.line) {}
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.StopRequest -> {
+                accepting = true
+                message = "요청을 그만했어요."
+            }
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.SpeakAgain -> {
+                accepting = true
+                message = "다시 말해 주세요."
+            }
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.EndGuide -> closeGuide()
+            // 「다시 해 보기」: 세션은 이어 가고, 지금 화면을 새로 읽어 새 snapshotId · requestId로 묻는다.
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.RereadAndAsk -> {
+                session?.screenChanged()
+                resetHome()
+                message = "지금 화면으로 다시 물어볼게요."
+                firstHome.start()
+            }
+        }
+    }
+
     private fun retryGuide() {
         val owner = session ?: return
         // The controls can become visible before the accessibility window event.
@@ -572,6 +624,12 @@ internal class DebugGuideConfig : DotoriApplication() {
     @Composable
     override fun GuideControls() {
         val request = goal ?: return
+        lossCard?.let { card ->
+            androidx.compose.ui.window.Dialog(onDismissRequest = {}) {
+                kr.co.lgcns.dotori.ui.connection.ConnectionLossCardView(card, onChoice = ::chooseLoss)
+            }
+            return
+        }
         GuidePanel(useMap, { useMap = it; reportScroll = false }, reportScroll, { reportScroll = it },
             message, accepting, options, cards.card.takeIf { openRail }, cardValues, request, session == null,
             edit = {
@@ -624,6 +682,8 @@ internal class DebugGuideConfig : DotoriApplication() {
         speech.cancel()
         resetHome()
         canRetry = false
+        serverLoss.close()
+        lossCard = null
         session?.guideEnd()
         session = null
         clear()
