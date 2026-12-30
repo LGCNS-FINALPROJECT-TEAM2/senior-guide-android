@@ -124,4 +124,24 @@ class BaeminGuideFlowTest {
             assertEquals(emptyList<BaeminEffect>(), response(fresh) + fresh.highlight("menu", 30, "메뉴"))
         }
     }
+
+    @Test fun clearingAllowsTheSameWaitingToBeDrawnAgainWithoutSpeakingTwice() {
+        started()
+        assertEquals(listOf(Waiting(BaeminGuideFlow.WAITING), Speak(BaeminGuideFlow.WAITING)), flow.waiting(null))
+        // 「강조 지우기」: 화면 표시 기록만 비운다.
+        flow.cleared()
+        assertEquals("다시 누르면 다시 그리고 읽지는 않는다", listOf(Waiting(BaeminGuideFlow.WAITING)), flow.waiting(null))
+        assertEquals("지우지 않았으면 같은 대기는 그대로 둔다", emptyList<BaeminEffect>(), flow.waiting(null))
+    }
+
+    @Test fun clearingAfterHighlightNeedsNoSecondClearBeforeDirectPick() {
+        started()
+        flow.highlight("menu", 30, "메뉴를 눌러 주세요")
+        flow.cleared()
+        // 이미 지운 테두리는 다시 지우라고 하지 않는다.
+        assertEquals(listOf(DirectPick(BaeminGuideFlow.DIRECT, false), Speak(BaeminGuideFlow.DIRECT)),
+            flow.directPick(null, canRetry = false))
+        flow.cleared()
+        assertEquals(listOf(DirectPick(BaeminGuideFlow.DIRECT, false)), flow.directPick(null, canRetry = false))
+    }
 }

@@ -1,0 +1,814 @@
+package kr.co.lgcns.dotori
+
+import kotlinx.serialization.json.*
+import kr.co.lgcns.dotori.data.remote.*
+import kr.co.lgcns.dotori.guide.highlight.HighlightCommand
+import kr.co.lgcns.dotori.guide.highlight.HighlightDisplay
+import kr.co.lgcns.dotori.guide.baemin.BaeminGuideFlow
+import kr.co.lgcns.dotori.guide.response.C1Target
+import kr.co.lgcns.dotori.guide.response.GuideAction
+import kr.co.lgcns.dotori.guide.wait.Cancelable
+import kr.co.lgcns.dotori.guide.wait.RetryTimer
+import kr.co.lgcns.dotori.interaction.overlay.Box
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.bounds.Position
+import kr.co.lgcns.dotori.perception.parser.BaeminNode
+import kr.co.lgcns.dotori.perception.parser.BaeminScreen
+import kr.co.lgcns.dotori.perception.parser.collectBaeminScreen
+import kr.co.lgcns.dotori.perception.privacy.BaeminLabel
+import kr.co.lgcns.dotori.perception.privacy.BaeminPlaces
+import kr.co.lgcns.dotori.perception.privacy.RawBaeminLabel
+import okhttp3.Request
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.IOException
+
+/** 배민 화면 읽기부터 강조까지. 화면, 메뉴 이름, 서버 응답은 모두 가상 값이다. */
+class BaeminGuideTest {
+    private class Sent(val request: Request, val callback: (Result<String>) -> Unit) {
+        var cancelled = false
+        val body: JsonObject by lazy {
+            Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+        }
+        fun reply(status: String, extra: JsonObjectBuilder.() -> Unit = {}) = callback(Result.success(buildJsonObject {
+            put("sessionId", "s")
+            put("status", status)
+            for (k in listOf("requestId", "utteranceId", "snapshotId")) body[k]?.let { put(k, it) }
+            extra()
+        }.toString()))
+        fun tap(idx: Int, text: String, say: String = "$text 버튼을 눌러 주세요") = reply("GUIDE") {
+            put("source", "AI")
+            put("confidence", 0.95)
+            put("say", say)
+            putJsonObject("target") { put("idx", idx); put("text", text) }
+        }
+        fun pick() = reply("PICK_BY_USER") { put("reason", "AI_UNSURE"); put("say", "직접 골라 주세요") }
+    }
+
+    // 가상 시계
+    private var now = 0L
+    private class Timed(val at: Long, val run: () -> Unit)
+    private val timers = mutableListOf<Timed>()
+    private val timer = RetryTimer { delay, run ->
+        val item = Timed(now + delay, run)
+        timers += item
+        Cancelable { timers -= item }
+    }
+    private fun advance(ms: Long) {
+        val end = now + ms
+        while (true) {
+            val next = timers.filter { it.at <= end }.minByOrNull { it.at } ?: break
+            timers -= next
+            now = next.at
+            next.run()
+        }
+        now = end
+    }
+
+    // 가상 배민 화면
+    private var nodes: List<BaeminNode>? = null
+    private var covers = emptyList<PixelBox>()
+    private var window = 7
+    private var last: Pair<Int, BaeminScreen>? = null
+    private val replayPlaces = BaeminPlaces()
+    private var replayRaw: List<RawBaeminLabel?>? = null
+    private fun capture(id: String) = nodes?.let {
+        collectBaeminScreen(id, PixelBox(0, 0, 1080, 2400), it, covers)
+    }?.let { screen ->
+        val raw = replayRaw
+        if (raw == null) screen else replayPlaces.forRequest(screen, requireNotNull(nodes), raw)
+    }?.let { window to it }
+    private val source = object : BaeminSource {
+        override fun window() = window.takeIf { front }
+        override fun read(snapshotId: String): MaplessScreen? {
+            last = capture(snapshotId)
+            return last?.let { (window, screen) -> screen.toMapless(FOOD, window) }
+        }
+        override fun unchanged(snapshotId: String): Boolean {
+            val before = last?.takeIf { it.second.snapshotId == snapshotId } ?: return false
+            val current = capture(snapshotId) ?: return false
+            return before.first == current.first && before.second.matches(current.second)
+        }
+        override fun locate(target: C1Target, snapshotId: String): Position {
+            if (!unchanged(snapshotId)) return Position.Hold.STALE
+            val current = capture(snapshotId)!!.second
+            if (!last!!.second.sameLabel(target.idx, current)) return Position.Hold.STALE
+            return current.guidePosition(target, snapshotId)
+        }
+    }
+    private fun page(vararg rows: Pair<String, Int>, ad: String = "광고 가") =
+        listOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400))) +
+            BaeminNode(0, PixelBox(0, 100, 1080, 300), clickable = true, hasLabel = true, label = BaeminLabel(ad, null)) +
+            rows.map { (name, top) ->
+                BaeminNode(0, PixelBox(0, top, 1080, top + 120), clickable = true, hasLabel = true,
+                    label = BaeminLabel(name, null))
+            }
+
+    // 연결
+    private val sent = mutableListOf<Sent>()
+    private val results = mutableListOf<GuideAction>()
+    private val session = GuideSession(
+        GuideTransport.Connection.create("https://example.test", "a.b.c")!!,
+        { request, callback ->
+            Sent(request, callback).also { sent += it }.let { item -> Cancelable { item.cancelled = true } }
+        },
+        timer, { action, _ -> results += action }, { guide.halt() }, {}, {},
+        onWait = { guide.waiting() },
+    )
+    private val shown = mutableListOf<HighlightCommand.Show>()
+    private var visible: HighlightCommand.Show? = null
+    private var bubbleFits = true
+    private var avoided = emptyList<Box>()
+    private val spoken = mutableListOf<String>()
+    private val speech = GuideSpeech({ line, started, _ -> spoken += line; started() }, {})
+    private var soundOn = true
+    private val display = BaeminDisplay(object : HighlightDisplay {
+        override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
+            if (command.target == null && !bubbleFits) return false
+            shown += command
+            avoided = keepClear
+            visible = command
+            return true
+        }
+        override fun hide() { visible = null }
+    }, speech, "익히는 중") { soundOn }
+    private var menuClosed = true
+    private var confirmed = true
+    private val others = mutableListOf<GuideAction>()
+    private val statuses = mutableListOf<BaeminStatus>()
+    private var front = true
+    private val notices = mutableListOf<BaeminNotice>()
+    private val env = RailEnvironment("16.33.1", 26001179, 1.3f, 1080, 2400)
+    private val guide: BaeminGuide = BaeminGuide(source, object : BaeminOutput {
+        override val ready get() = menuClosed
+        override fun ask(screen: MaplessScreen, answer: (MaplessAnswer) -> Unit) =
+            confirmed && session.guideNextWithoutMap(screen, env, answer)
+        override fun cancelRequest() = session.screenChanged()
+        override fun show(step: String, line: String, target: PixelBox?, avoid: List<PixelBox>) {
+            display.show(step, line, target, avoid)
+        }
+        override fun firstLearning() = display.announceLearning()
+        override fun hide() = display.hide()
+        override fun other(action: GuideAction) { others += action }
+        override fun status(value: BaeminStatus) { statuses += value }
+        override val canNotify get() = confirmed && front
+        override fun notice(value: BaeminNotice) {
+            notices += value
+            display.show("notice-${notices.size}", value.name, null, emptyList())
+        }
+    }, timer, flow = BaeminGuideFlow { soundOn }.apply { begin(inTargetApp = true, learning = false); confirm() })
+
+    private val next get() = sent.filter { it.request.url.encodedPath == "/v1/guide/next" }
+    private fun event(kind: BaeminGuide.Event) = guide.event(kind)
+
+    /** 목표를 확인하고 지원 상태까지 받은 뒤 안내를 시작한다. */
+    private fun begin(first: List<BaeminNode>? = page("주문하기" to 2000)) {
+        assertTrue(session.guideIntent("가상 주문", GuideInput.TEXT, supportedPackages))
+        sent.last().reply("OPEN_APP") {
+            putJsonObject("app") { put("package", FOOD) }
+            putJsonObject("goal") { put("package", FOOD); put("task", "order_food") }
+        }
+        assertTrue(session.checkSupport {})
+        sent.last().callback(Result.success(buildJsonObject {
+            put("package", FOOD); put("category", JsonNull); put("support", "LEARNING"); put("reason", JsonNull)
+        }.toString()))
+        nodes = first
+        guide.start()
+    }
+
+    private enum class ReplayMenu(val sends: Boolean) {
+        PRICED(true), NAME_ONLY(false), SAME_CARD_ACTION(true), OTHER_CARD_ACTION(false),
+        UNCERTAIN_PLACE(false), UNCERTAIN_CARD_LABEL(false),
+    }
+
+    private fun replayHome() {
+        val home = PixelBox(20, 50, 400, 120)
+        val search = PixelBox(20, 600, 420, 680)
+        replayRaw = listOf(null, RawBaeminLabel(home, null, "우리집, 현재 위치를 변경할 수 있습니다.", true),
+            RawBaeminLabel(search, "검색", null))
+        begin(listOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400)),
+            BaeminNode(0, home, clickable = true, hasLabel = true), BaeminNode(0, search, clickable = true, hasLabel = true)))
+        advance(1_000)
+        next.single().tap(2, "검색 버튼")
+        assertNotNull(visible?.target)
+    }
+
+    private fun replayShop(menu: ReplayMenu, top: Int) {
+        val row = PixelBox(10, top, 600, top + 150)
+        val heading = PixelBox(20, top - 65, 400, top - 10)
+        val title = PixelBox(20, top + 10, 400, top + 60)
+        val price = PixelBox(20, top + 70, 240, top + 120)
+        val action = PixelBox(410, top + 70, 550, top + 130)
+        val place = PixelBox(600, 1600, 900, 1670)
+        val tree = mutableListOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400)),
+            BaeminNode(0, PixelBox(10, top - 65, 600, top + 150)),
+            BaeminNode(1, heading, hasLabel = true, heading = true),
+            BaeminNode(1, row, clickable = true), BaeminNode(REPLAY_MENU_BUTTON, title, hasLabel = true))
+        val raw = mutableListOf(null, null, RawBaeminLabel(heading, "메뉴", null), null,
+            RawBaeminLabel(title, "커피콩빵", "커피콩빵"))
+        if (menu == ReplayMenu.PRICED) {
+            tree += BaeminNode(REPLAY_MENU_BUTTON, price, hasLabel = true)
+            raw += RawBaeminLabel(price, "2,500원", null)
+        }
+        if (menu != ReplayMenu.PRICED && menu != ReplayMenu.NAME_ONLY) {
+            val owner = if (menu == ReplayMenu.OTHER_CARD_ACTION) 0 else REPLAY_MENU_BUTTON
+            val bounds = if (owner == 0) PixelBox(640, top + 70, 780, top + 130) else action
+            tree += BaeminNode(owner, bounds, clickable = true, hasLabel = true)
+            raw += RawBaeminLabel(bounds, null, "옵션 선택")
+        }
+        if (menu == ReplayMenu.UNCERTAIN_PLACE) {
+            tree += BaeminNode(0, place, clickable = true, hasLabel = true)
+            raw += RawBaeminLabel(place, "가상노을쉼터", "가상노을쉼터")
+        }
+        if (menu == ReplayMenu.UNCERTAIN_CARD_LABEL) {
+            val secondLabel = PixelBox(20, top + 70, 240, top + 120)
+            tree += BaeminNode(REPLAY_MENU_BUTTON, secondLabel, hasLabel = true)
+            raw += RawBaeminLabel(secondLabel, "가상노을쉼터", "가상노을쉼터")
+        }
+        nodes = tree
+        replayRaw = raw
+    }
+
+    private fun replayResult(stage: String, menu: ReplayMenu, before: Int) {
+        val delta = next.size - before
+        println("replay stage=$stage menu=$menu next=$delta notice=${notices.lastOrNull()}")
+        if (menu.sends) {
+            assertEquals(1, delta)
+            val items = next.last().body.getValue("screen").jsonObject.getValue("elements").jsonArray
+            val title = items.single { it.jsonObject["idx"]?.jsonPrimitive?.int == REPLAY_MENU_BUTTON + 1 }.jsonObject
+            assertEquals(JsonPrimitive("커피콩빵"), title["text"])
+            assertEquals(JsonPrimitive("커피콩빵"), title["desc"])
+            if (menu == ReplayMenu.SAME_CARD_ACTION) {
+                assertFalse(next.last().body.toString().contains("2,500원"))
+            }
+            next.last().tap(REPLAY_MENU_BUTTON, "커피콩빵")
+            assertNotNull(visible?.target)
+        } else {
+            assertEquals(0, delta)
+            assertEquals(BaeminNotice.UNREADABLE, notices.lastOrNull())
+            assertNull(visible?.target)
+        }
+    }
+
+    @Test fun replayPrivacyAtStoreEntryAndAfterScrolling() {
+        for (menu in ReplayMenu.entries) {
+            BaeminGuideTest().run {
+                replayHome()
+                replayShop(menu, 300)
+                val before = next.size
+                event(BaeminGuide.Event.CLICK)
+                advance(5_000)
+                replayResult("entry", menu, before)
+            }
+            BaeminGuideTest().run {
+                replayHome()
+                replayShop(ReplayMenu.PRICED, 300)
+                event(BaeminGuide.Event.CLICK)
+                advance(1_000)
+                assertEquals(2, next.size)
+                next.last().tap(REPLAY_MENU_BUTTON, "커피콩빵")
+                assertNotNull(visible?.target)
+                val before = next.size
+                replayShop(menu, 800)
+                event(BaeminGuide.Event.SCROLL)
+                advance(5_000)
+                replayResult("scroll", menu, before)
+                if (!menu.sends) {
+                    replayShop(ReplayMenu.SAME_CARD_ACTION, 1100)
+                    event(BaeminGuide.Event.SCROLL)
+                    advance(5_000)
+                    replayResult("recovery", ReplayMenu.SAME_CARD_ACTION, before)
+                }
+            }
+        }
+    }
+
+    @Test fun stableScreenIsSentOnceAndAnswerIsHighlighted() {
+        begin()
+        assertTrue("읽기 전에는 보내지 않는다", next.isEmpty())
+        advance(5_000)
+        val request = next.single()
+        assertEquals(FOOD, request.body.getValue("app").jsonObject.getValue("package").jsonPrimitive.content)
+        assertNull("답 전에는 강조하지 않는다", visible)
+        request.tap(2, "주문하기")
+        assertEquals(Box(0f, 2000f, 1080f, 2120f), visible?.target)
+        assertEquals("주문하기 버튼을 눌러 주세요", visible?.message)
+        assertEquals(listOf("익히는 중. 주문하기 버튼을 눌러 주세요"), spoken)
+        advance(60_000)
+        assertEquals("가만히 있으면 다시 묻지 않는다", 1, next.size)
+    }
+
+    @Test fun nothingIsSentOrShownBeforeConfirmation() {
+        confirmed = false
+        begin()
+        repeat(20) { event(BaeminGuide.Event.CONTENT); advance(1_000) }
+        assertTrue(next.isEmpty())
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test fun movingScreenIsNotSentUntilItSettles() {
+        begin()
+        advance(BaeminGuide.SETTLE_MS)
+        nodes = page("주문하기" to 1800)
+        advance(BaeminGuide.STABLE_MS)
+        assertTrue(next.isEmpty())
+        advance(5_000)
+        assertEquals(1, next.size)
+        next.single().tap(2, "주문하기")
+        assertEquals(1800f, visible?.target?.top)
+    }
+
+    @Test fun changingAdKeepsHighlightWithoutNewRequestOrSpeech() {
+        begin()
+        advance(1_000)
+        next.single().tap(2, "주문하기")
+        repeat(20) {
+            nodes = page("주문하기" to 2000, ad = "광고 $it")
+            event(BaeminGuide.Event.CONTENT)
+            event(BaeminGuide.Event.SCROLL)
+            event(BaeminGuide.Event.WINDOW)
+            advance(500)
+            assertNotNull(visible)
+        }
+        assertEquals(1, next.size)
+        assertEquals(1, spoken.size)
+        assertEquals("같은 자리는 다시 그리지 않는다", 1, shown.size)
+    }
+
+    @Test fun changeCancelsPendingRequestAndLateAnswerIsDropped() {
+        begin()
+        advance(1_000)
+        val old = next.single()
+        nodes = page("담기" to 1500)
+        event(BaeminGuide.Event.CONTENT)
+        advance(BaeminGuide.CONTENT_MS)
+        assertTrue(old.cancelled)
+        old.tap(2, "주문하기")
+        assertNull(visible)
+        advance(2_000)
+        assertEquals(2, next.size)
+        next.last().tap(2, "담기")
+        assertEquals(1500f, visible?.target?.top)
+        assertEquals("버린 답은 읽지 않는다", listOf("익히는 중. 담기 버튼을 눌러 주세요"), spoken)
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        next.last().tap(2, "담기", say = "다음 안내")
+        assertEquals("익히는 중은 한 번만", "다음 안내", spoken.last())
+    }
+
+    @Test fun answerForScreenChangedWithoutEventIsNotShown() {
+        begin()
+        advance(1_000)
+        nodes = page("다른 메뉴" to 2000)
+        next.single().tap(2, "주문하기")
+        assertNull("자리는 같아도 글자가 바뀌었다", visible)
+        advance(2_000)
+        assertEquals(2, next.size)
+    }
+
+    @Test fun highlightLeavesWithScreenAndReturnsAfterNewRead() {
+        begin()
+        advance(1_000)
+        next.single().tap(2, "주문하기")
+        nodes = null
+        front = false
+        event(BaeminGuide.Event.WINDOW)
+        advance(BaeminGuide.CONTENT_MS)
+        assertNull(visible)
+        advance(60_000)
+        assertEquals("다른 앱에서는 묻지 않는다", 1, next.size)
+        assertEquals(BaeminStatus.WAITING_SCREEN, statuses.last())
+        assertTrue("기다리는 동안 타이머를 돌리지 않는다", timers.isEmpty())
+        assertTrue("다른 앱 위에는 멈춤 알림을 띄우지 않는다", notices.isEmpty())
+        front = true
+        nodes = page("주문하기" to 2000)
+        event(BaeminGuide.Event.WINDOW)
+        advance(1_000)
+        assertEquals(2, next.size)
+    }
+
+    @Test fun tapAlwaysAsksAgainEvenWhenLayoutLooksTheSame() {
+        begin()
+        advance(1_000)
+        next.single().tap(2, "주문하기", say = "눌러 주세요")
+        event(BaeminGuide.Event.CLICK)
+        assertNull(visible)
+        advance(1_000)
+        assertEquals(2, next.size)
+        assertNotEquals(next[0].body["snapshotId"], next[1].body["snapshotId"])
+        next.last().tap(2, "주문하기", say = "눌러 주세요")
+        assertEquals("누른 뒤에는 같은 말도 새 단계다", 2, spoken.size)
+    }
+
+    @Test fun selfChangingLayoutStopsAskingUntilUserTaps() {
+        begin()
+        repeat(30) {
+            nodes = page("주문하기" to 1000 + it * 10)
+            event(BaeminGuide.Event.CONTENT)
+            advance(3_000)
+        }
+        assertEquals(BaeminGuide.MAX_AUTOMATIC, next.size)
+        assertEquals(BaeminStatus.UNSTABLE, statuses.last())
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        assertEquals(BaeminGuide.MAX_AUTOMATIC + 1, next.size)
+    }
+
+    @Test fun repeatedScrollGuidanceIsNotLimited() {
+        begin()
+        repeat(12) {
+            advance(1_000)
+            assertEquals(it + 1, next.size)
+            next.last().reply("GUIDE") {
+                put("source", "AI"); put("say", "아래로 밀어 주세요")
+                putJsonObject("scroll") { put("dir", "NEXT"); put("mode", "AUTO") }
+            }
+            assertNull("강조 없이 말풍선만", visible!!.target)
+            nodes = page("메뉴 $it" to 1000 + it * 10)
+            event(BaeminGuide.Event.SCROLL)
+            advance(BaeminGuide.SCROLL_MS)
+        }
+    }
+
+    @Test fun menuHidesHintAndRestoresItWithoutAskingOrReadingAgain() {
+        begin()
+        advance(1_000)
+        next.single().tap(2, "주문하기")
+        menuClosed = false
+        guide.menuOpened()
+        assertNull(visible)
+        advance(10_000)
+        assertNull(visible)
+        menuClosed = true
+        advance(BaeminGuide.MENU_MS)
+        assertNotNull(visible)
+        assertEquals(1, next.size)
+        assertEquals(1, spoken.size)
+    }
+
+    @Test fun answerDuringMenuWaitsForMenuToClose() {
+        begin()
+        advance(1_000)
+        menuClosed = false
+        guide.menuOpened()
+        next.single().tap(2, "주문하기")
+        assertNull(visible)
+        assertTrue(spoken.isEmpty())
+        menuClosed = true
+        advance(BaeminGuide.MENU_MS)
+        assertNotNull(visible)
+    }
+
+    @Test fun coveredTargetIsNotHighlightedUntilCoverLeaves() {
+        covers = listOf(PixelBox(0, 1900, 1080, 2400))
+        begin()
+        advance(1_000)
+        next.single().tap(2, "주문하기")
+        assertNull(visible)
+        covers = emptyList()
+        event(BaeminGuide.Event.WINDOW)
+        advance(2_000)
+        next.last().tap(2, "주문하기")
+        assertNotNull(visible)
+    }
+
+    @Test fun pickShowsBubbleAndFallsBackToVoiceOnce() {
+        begin()
+        advance(1_000)
+        bubbleFits = false
+        next.single().pick()
+        repeat(5) { event(BaeminGuide.Event.CONTENT); advance(1_000) }
+        assertNull(visible)
+        assertEquals(listOf("익히는 중. 직접 골라 주세요"), spoken)
+        bubbleFits = true
+        event(BaeminGuide.Event.CONTENT)
+        advance(1_000)
+        assertNotNull(visible)
+        assertNull(visible!!.target)
+    }
+
+    /** 강조를 받은 뒤 다음 화면에서 서버가 WAIT를 주면 테두리 없이 대기 말풍선만 남는다(3.4.2.2). */
+    private fun guideThenWait() {
+        begin()
+        advance(1_000)
+        next.single().tap(2, "주문하기")
+        assertNotNull(visible?.target)
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        assertEquals(2, next.size)
+        next.last().reply("WAIT") { put("reason", "AI_PENDING"); put("retryAfterMs", 300) }
+    }
+
+    @Test fun waitAfterGuideClearsBorderAndShowsWaitingOnce() {
+        guideThenWait()
+        assertNull("이전 테두리 0건", visible?.target)
+        assertEquals(BaeminGuideFlow.WAITING, visible?.message)
+        assertEquals(2, spoken.size)
+        // 재조회도 WAIT면 같은 대기로 보아 더 읽지 않는다.
+        advance(5_000)
+        assertEquals(3, next.size)
+        next.last().reply("WAIT") { put("reason", "AI_PENDING"); put("retryAfterMs", 300) }
+        assertNull(visible?.target)
+        assertEquals("같은 응답을 다시 받아도 추가 발화 0회", 2, spoken.size)
+    }
+
+    @Test fun waitAfterGuideIsSilentWhenSoundIsOff() {
+        soundOn = false
+        guideThenWait()
+        assertNull(visible?.target)
+        assertEquals(BaeminGuideFlow.WAITING, visible?.message)
+        assertTrue("무음에서 발화 0회", spoken.isEmpty())
+    }
+
+    @Test fun pickAfterGuideClearsBorderAndShowsNoCandidate() {
+        begin()
+        advance(1_000)
+        next.single().tap(2, "주문하기")
+        assertNotNull(visible?.target)
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        next.last().pick()
+        assertNull("402에는 후보 위치를 넘기지 않는다", visible?.target)
+        assertEquals("직접 골라 주세요", visible?.message)
+        assertEquals(2, spoken.size)
+        // 같은 화면을 다시 확인해도 다시 읽지 않는다.
+        event(BaeminGuide.Event.CONTENT)
+        advance(1_000)
+        assertNull(visible?.target)
+        assertEquals("같은 응답 재확인에 추가 발화 0회", 2, spoken.size)
+        // 다시 GUIDE를 받으면 지금 화면에서 확인한 대상만 강조한다.
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        next.last().tap(2, "주문하기")
+        assertEquals(Box(0f, 2000f, 1080f, 2120f), visible?.target)
+    }
+
+    @Test fun soundOffShowsWithoutSpeech() {
+        soundOn = false
+        begin()
+        advance(1_000)
+        next.single().tap(2, "주문하기")
+        assertNotNull(visible)
+        assertTrue(spoken.isEmpty())
+    }
+
+    @Test fun highlightProtectsTheContainingButtonAndKeepsSpeech() {
+        val target = PixelBox(100, 550, 400, 650)
+        val containingButton = PixelBox(0, 500, 1080, 700)
+        val nextMenu = PixelBox(0, 710, 1080, 900)
+        assertTrue(display.show("menu", "커피콩빵을 눌러 주세요", target, listOf(containingButton, nextMenu)))
+        assertEquals(Box(100f, 550f, 400f, 650f), visible?.target)
+        assertEquals(setOf(Box(0f, 500f, 1080f, 700f), Box(0f, 710f, 1080f, 900f),
+            Box(100f, 550f, 400f, 650f)), avoided.toSet())
+        assertEquals(listOf("커피콩빵을 눌러 주세요"), spoken)
+    }
+
+    @Test fun blockedShopTellsReasonAndContinuesOnNextScreen() {
+        for (reason in listOf("SOLD_OUT", "CLOSED", "CONDITION_UNMET")) BaeminGuideTest().run {
+            begin()
+            advance(1_000)
+            next.single().reply("STOP") {
+                put("reason", "SCREEN_BLOCKED")
+                putJsonObject("blocked") { put("reason", reason); put("message", "지금은 주문할 수 없어요") }
+            }
+            assertNull("짚지 않는다", visible!!.target)
+            assertEquals("지금은 주문할 수 없어요", visible!!.message)
+            assertEquals(1, spoken.size)
+            assertTrue(others.isEmpty())
+            advance(60_000)
+            assertEquals("같은 화면에서는 다시 묻지 않는다", 1, next.size)
+            nodes = page("다른 가게" to 900)
+            event(BaeminGuide.Event.CONTENT)
+            advance(2_000)
+            assertEquals(2, next.size)
+            next.last().tap(2, "다른 가게")
+            assertNotNull(visible!!.target)
+        }
+    }
+
+    @Test fun stopAndDoneClearScreenAndNeverAskAgain() {
+        for (status in listOf("STOP", "DONE")) BaeminGuideTest().run {
+            begin()
+            advance(1_000)
+            next.single().reply(status) { if (status == "STOP") put("reason", "AI_LIMIT") }
+            assertEquals(1, others.size)
+            assertNull(visible)
+            event(BaeminGuide.Event.CLICK)
+            advance(60_000)
+            assertEquals(1, next.size)
+        }
+    }
+
+    @Test fun sensitiveStopProtectsAndResumesOnlyInAnotherWindow() {
+        begin()
+        advance(1_000)
+        next.single().reply("STOP") { put("reason", "SENSITIVE_SCREEN"); put("sensitiveKind", "PAYMENT") }
+        assertTrue(session.isProtected)
+        assertEquals("SENSITIVE_SCREEN", (results.last() as GuideAction.Stop).reason)
+        assertEquals("PAYMENT", (results.last() as GuideAction.Stop).sensitiveKind)
+        guide.stop()
+        advance(60_000)
+        assertEquals(1, next.size)
+        assertFalse(session.recoverBookingProtection(window))
+        window = 8
+        assertTrue(session.recoverBookingProtection(window))
+        guide.start()
+        advance(1_000)
+        assertEquals(2, next.size)
+    }
+
+    @Test fun failureHaltsUntilUserTaps() {
+        begin()
+        advance(1_000)
+        next.single().callback(Result.failure(IOException()))
+        repeat(20) { event(BaeminGuide.Event.CONTENT); advance(1_000) }
+        assertEquals("실패를 되풀이해 보내지 않는다", 1, next.size)
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        assertEquals(2, next.size)
+    }
+
+    @Test fun movingToAnotherPageWithoutTapEventKeepsGuiding() {
+        // 15:36 실기기 재현: 홈 2번, 검색 1번, 검색 결과 2번 뒤 가게 화면. 누름 알림은 한 번도 오지 않았다.
+        begin()
+        var top = 1000
+        for ((page, asks) in listOf(1 to 2, 2 to 1, 3 to 2, 4 to 1)) {
+            window = 10 + page
+            repeat(asks) {
+                top += 10
+                nodes = page("주문하기" to top)
+                event(BaeminGuide.Event.WINDOW)
+                advance(3_000)
+                next.last().pick()
+            }
+        }
+        assertEquals("가게 화면에서도 묻는다", 6, next.size)
+        assertEquals("직접 골라 주세요", visible?.message)
+        assertTrue("멈춤 알림이 없다", notices.isEmpty())
+    }
+
+    @Test fun haltedGuideContinuesOnAnotherPageButNotOnTheSameOne() {
+        begin()
+        repeat(30) {
+            nodes = page("주문하기" to 1000 + it * 10)
+            event(BaeminGuide.Event.CONTENT)
+            advance(3_000)
+        }
+        assertEquals(listOf(BaeminNotice.UNSTABLE), notices)
+        repeat(5) { event(BaeminGuide.Event.WINDOW); advance(3_000) }
+        assertEquals("같은 화면은 계속 멈춰 있다", BaeminGuide.MAX_AUTOMATIC, next.size)
+        window = 8
+        event(BaeminGuide.Event.WINDOW)
+        assertNull("다음 화면에서는 알림을 지운다", visible)
+        advance(1_000)
+        assertEquals(BaeminGuide.MAX_AUTOMATIC + 1, next.size)
+    }
+
+    @Test fun bubbleAloneAvoidsButtonsAndTexts() {
+        begin(page("담기" to 2000) + BaeminNode(2, PixelBox(40, 2010, 400, 2060), hasLabel = true, label = BaeminLabel("가상 가격", null)))
+        advance(1_000)
+        next.last().pick()
+        assertTrue("버튼", avoided.contains(Box(0f, 2000f, 1080f, 2120f)))
+        assertTrue("글자", avoided.contains(Box(40f, 2010f, 400f, 2060f)))
+    }
+
+    private fun list(first: Int) = page(*(0..9).map { "가상 메뉴 ${first + it}" to 700 + first % 13 * 5 + it * 130 }.toTypedArray())
+
+    @Test fun scrollingTheMenuDoesNotUseUpAutomaticAsks() {
+        begin(list(0))
+        advance(1_000)
+        next.last().pick()
+        repeat(12) {
+            nodes = list((it + 1) * 4)
+            event(BaeminGuide.Event.SCROLL)
+            advance(3_000)
+            next.last().pick()
+        }
+        assertEquals(13, next.size)
+        assertTrue(notices.isEmpty())
+        repeat(60) {
+            nodes = list(100 + it * 4)
+            event(BaeminGuide.Event.SCROLL)
+            advance(3_000)
+        }
+        assertEquals("끝없이 묻지는 않는다", listOf(BaeminNotice.UNSTABLE), notices)
+        assertTrue("${next.size}", next.size <= 1 + BaeminGuide.MAX_SCROLLED + BaeminGuide.MAX_AUTOMATIC)
+    }
+
+    @Test fun slidingAdStillStopsEvenWithScrollEvents() {
+        begin(list(0))
+        repeat(20) {
+            nodes = list(0).dropLast(1) + list(0).last().copy(bounds = PixelBox(0, 2000 + it, 1080, 2120 + it))
+            event(BaeminGuide.Event.SCROLL)
+            advance(3_000)
+        }
+        assertEquals(BaeminGuide.MAX_AUTOMATIC, next.size)
+        assertEquals(listOf(BaeminNotice.UNSTABLE), notices)
+        nodes = list(4)
+        event(BaeminGuide.Event.SCROLL)
+        advance(3_000)
+        assertEquals("멈춘 뒤 직접 밀면 이어 간다", BaeminGuide.MAX_AUTOMATIC + 1, next.size)
+    }
+
+    @Test fun unreadableScreenTellsOnceAndClearsWhenGuideContinues() {
+        begin(first = null)
+        advance(60_000)
+        assertEquals("같은 이유는 한 번만 띄운다", listOf(BaeminNotice.UNREADABLE), notices)
+        assertNotNull(visible)
+        assertTrue(next.isEmpty())
+        repeat(5) { event(BaeminGuide.Event.CONTENT); advance(10_000) }
+        assertEquals(1, notices.size)
+        nodes = page("주문하기" to 2000)
+        event(BaeminGuide.Event.CONTENT)
+        advance(1_000)
+        assertEquals(1, next.size)
+        assertNull("다시 물으면 멈춤 알림을 지운다", visible)
+        next.single().tap(2, "주문하기")
+        assertEquals("주문하기 버튼을 눌러 주세요", visible?.message)
+        advance(60_000)
+        assertEquals("주문하기 버튼을 눌러 주세요", visible?.message)
+        assertTrue(timers.isEmpty())
+    }
+
+    @Test fun failureNoticeLeavesWithBaeminAndReturns() {
+        begin()
+        advance(1_000)
+        next.single().callback(Result.failure(IOException()))
+        assertEquals(listOf(BaeminNotice.FAILED), notices)
+        assertNotNull(visible)
+        front = false
+        event(BaeminGuide.Event.WINDOW)
+        advance(BaeminGuide.NOTICE_MS)
+        assertNull("다른 앱 위에 남기지 않는다", visible)
+        assertTrue(timers.isEmpty())
+        front = true
+        event(BaeminGuide.Event.WINDOW)
+        assertNotNull(visible)
+        event(BaeminGuide.Event.CLICK)
+        assertNull(visible)
+        advance(1_000)
+        assertEquals(2, next.size)
+        guide.stop()
+        assertTrue(timers.isEmpty())
+    }
+
+    @Test fun noticeHidesUnderMenuAndUnstableScreenTellsReason() {
+        begin()
+        repeat(30) {
+            nodes = page("주문하기" to 1000 + it * 10)
+            event(BaeminGuide.Event.CONTENT)
+            advance(3_000)
+        }
+        assertEquals(listOf(BaeminNotice.UNSTABLE), notices)
+        menuClosed = false
+        advance(BaeminGuide.NOTICE_MS)
+        assertNull(visible)
+        menuClosed = true
+        advance(BaeminGuide.NOTICE_MS)
+        assertNotNull(visible)
+        guide.stop()
+        assertNull(visible)
+        assertTrue(timers.isEmpty())
+    }
+
+    @Test fun trialLogHasCountsButNoScreenText() {
+        fun item(idx: Int, box: PixelBox, desc: String?, parent: Int? = null) = MaplessElement(
+            idx, MaplessElement.Role.BUTTON, box, desc = desc, clickable = parent == null, parentIdx = parent)
+        // 배민 홈 실측 배치: 글자 없는 바깥 칸과 설명이 있는 안쪽 칸이 겹친다.
+        fun home(hint: String) = MaplessScreen(FOOD, "s", 7, listOf(
+            item(1, PixelBox(0, 0, 1080, 2300), null),
+            item(2, PixelBox(0, 286, 1080, 468), null),
+            item(3, PixelBox(51, 280, 1029, 442), "검색 버튼, $hint"),
+            item(4, PixelBox(54, 480, 400, 700), "가상별빛아파트"),
+        ))
+        assertEquals("보냄 후보=4 버튼=4 가린칸=0 검색칸번호=[2, 3] 요청메뉴명=있음", BaeminTrialLog.screen(home("가상 콩빵? 회?"), listOf("가상콩빵", "1")))
+        val line = BaeminTrialLog.screen(home("돈가스 1개?"), listOf("가상콩빵", "1"))
+        assertEquals("보냄 후보=4 버튼=4 가린칸=0 검색칸번호=[2, 3] 요청메뉴명=없음", line)
+        assertEquals("답 PickByUser 이유=AI_UNSURE", BaeminTrialLog.answer(GuideAction.PickByUser("AI_UNSURE", false, "가상 문장")))
+        assertEquals("답 Stop 이유=형식다름", BaeminTrialLog.answer(GuideAction.Stop("가상로 12", null, null)))
+        assertEquals("통신 next HTTP=200 추적번호=4c1477f9a60948c0", BaeminTrialLog.response("/v1/guide/next", 200, "4c1477f9a60948c0"))
+        assertEquals("통신 next HTTP=응답없음 추적번호=없음", BaeminTrialLog.response("/v1/guide/next", null, null))
+        assertEquals("통신 next HTTP=200 추적번호=형식다름", BaeminTrialLog.response("/v1/guide/next", 200, "a b"))
+    }
+
+    @Test fun stoppedGuideIgnoresEverything() {
+        begin()
+        advance(1_000)
+        guide.stop()
+        next.single().tap(2, "주문하기")
+        for (kind in BaeminGuide.Event.entries) event(kind)
+        guide.leave()
+        guide.menuOpened()
+        guide.halt()
+        advance(60_000)
+        assertNull(visible)
+        assertTrue(shown.isEmpty())
+        assertEquals(1, next.size)
+    }
+
+    private companion object {
+        const val FOOD = "com.sampleapp"
+        const val REPLAY_MENU_BUTTON = 3
+    }
+}

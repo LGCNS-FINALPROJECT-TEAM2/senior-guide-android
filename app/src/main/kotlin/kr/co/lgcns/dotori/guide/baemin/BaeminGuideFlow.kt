@@ -34,6 +34,7 @@ sealed interface BaeminEffect {
  * - 204 확인 전에는 대기 · 직접 선택 응답도 받지 않는다(204를 그대로 두고 표시 · 발화 · 강조 0건).
  * - 같은 안내를 다시 받으면(같은 종류 · 같은 문장) 다시 읽지 않는다. 같은 문장이라도 화면에 보일 것이 바뀌면
  *   (후보 번호, 「다시 해 볼게요」 버튼 유무) 화면은 새로 그리고 읽지는 않는다. 무음이면 어떤 안내도 읽지 않는다.
+ * - 화면에서 지웠다고 알리면([cleared]) 보인 기록만 비운다. 같은 안내를 다시 받으면 다시 그리되, 같은 문장은 다시 읽지 않는다.
  * - 끝내면([stop]) 테두리뿐 아니라 대기 · 직접 선택 말풍선도 지운다. 끝난 뒤에는 아무것도 보이거나 읽지 않는다.
  */
 class BaeminGuideFlow(private val soundOn: () -> Boolean) {
@@ -92,6 +93,16 @@ class BaeminGuideFlow(private val soundOn: () -> Boolean) {
         if (!confirmed) return emptyList()
         val text = line?.takeIf { it.isNotBlank() } ?: WAITING
         return clear().also { bubbleShown = true } + show("waiting", "waiting", text, BaeminEffect.Waiting(text))
+    }
+
+    /**
+     * 테두리 · 말풍선을 화면에서 지웠다(「강조 지우기」, 화면이 바뀜 등). 보인 기록만 비운다.
+     * 그래서 같은 대기 · 직접 선택을 다시 받으면 다시 그린다. 읽은 기록은 남겨 같은 문장을 또 읽지 않는다.
+     */
+    fun cleared() {
+        lastShown = null
+        highlighting = false
+        bubbleShown = false
     }
 
     /** 안내를 끝냈다. 이 뒤의 응답은 모두 무시한다. */
