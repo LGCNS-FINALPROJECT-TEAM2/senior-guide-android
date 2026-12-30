@@ -792,6 +792,8 @@ internal class DebugGuideConfig : DotoriApplication() {
         for (effect in effects) when (effect) {
             kr.co.lgcns.dotori.guide.wait.ConnectionEffect.ForgetHighlight -> {
                 display?.hide()
+                // 배민 안내 중이면 읽어 둔 화면 · 좌표 · 보낸 요청을 버리고 「다시 해 보기」까지 묻지 않는다.
+                baemin?.pause()
                 menu?.invalidateHighlight()
             }
             is kr.co.lgcns.dotori.guide.wait.ConnectionEffect.Card -> {
@@ -815,7 +817,9 @@ internal class DebugGuideConfig : DotoriApplication() {
                 session?.screenChanged()
                 resetHome()
                 message = "지금 화면으로 다시 물어볼게요."
-                firstHome.start()
+                // 배민 안내 중이면 #86의 배민 화면 읽기 · 요청 경로로 잇는다. 아니면 코레일톡 홈을 다시 읽는다.
+                val food = baemin
+                if (food != null) food.start() else firstHome.start()
             }
         }
     }

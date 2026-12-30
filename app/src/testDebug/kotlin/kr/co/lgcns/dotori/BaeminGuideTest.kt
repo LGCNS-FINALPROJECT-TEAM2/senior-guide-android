@@ -544,6 +544,37 @@ class BaeminGuideTest {
         assertEquals(Box(0f, 2000f, 1080f, 2120f), visible?.target)
     }
 
+    @Test fun connectionLossDropsHighlightAndRetryAsksOnceWithNewScreen() {
+        begin()
+        advance(1_000)
+        next.single().tap(2, "주문하기")
+        assertNotNull(visible?.target)
+        // 사용자가 다른 화면으로 옮긴 뒤 요청이 나간 사이 인터넷이 끊겼다(406).
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        val lost = next.last()
+        guide.pause()
+        assertNull("이전 대상의 강조 0건", visible)
+        assertTrue("406이 알리므로 멈춤 알림은 띄우지 않는다", notices.isEmpty())
+        val before = next.size
+        nodes = page("다른메뉴" to 1500)
+        repeat(3) { event(BaeminGuide.Event.CONTENT); advance(1_000) }
+        assertEquals("끊긴 동안에는 묻지 않는다", before, next.size)
+        // 늦게 온 이전 응답은 보이지 않는다.
+        lost.tap(2, "주문하기")
+        assertNull(visible)
+        // 「다시 해 보기」: 바뀐 화면을 새로 읽어 한 번 묻는다.
+        guide.start()
+        advance(1_000)
+        assertEquals("새 요청 1건", before + 1, next.size)
+        val retry = next.last()
+        assertNotEquals(lost.body["snapshotId"], retry.body["snapshotId"])
+        assertNotEquals(lost.body["requestId"], retry.body["requestId"])
+        assertFalse("이전 화면을 보내지 않는다", retry.body.toString().contains("주문하기"))
+        retry.tap(2, "다른메뉴")
+        assertEquals(Box(0f, 1500f, 1080f, 1620f), visible?.target)
+    }
+
     @Test fun soundOffShowsWithoutSpeech() {
         soundOn = false
         begin()
