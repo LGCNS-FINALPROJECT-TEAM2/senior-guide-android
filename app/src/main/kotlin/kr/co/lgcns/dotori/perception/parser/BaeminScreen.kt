@@ -24,6 +24,8 @@ internal data class BaeminNode(
     val minimumOrderLabel: Boolean = false,
     val addToCartLabel: Boolean = false,
     val label: BaeminLabel? = null,
+    val scrollingCollection: Boolean = false,
+    val textView: Boolean = false,
 )
 
 internal class BaeminScreen(
@@ -67,6 +69,7 @@ internal fun collectBaeminScreen(
     nodes: List<BaeminNode>,
     covers: List<PixelBox> = emptyList(),
     attachedBottomWindow: Boolean = false,
+    menuTitle: Int? = null,
 ): BaeminScreen? {
     if (snapshotId.isBlank() || !viewport.valid) return null
     if (nodes.withIndex().any { (index, node) ->
@@ -106,6 +109,8 @@ internal fun collectBaeminScreen(
             val inPopup = popupMembership(owner)
             candidates += BaeminCandidate(index, node.bounds, clickable = false, parentIdx = owner,
                 isPopup = inPopup)
+        } else if (owner == null && index == menuTitle) {
+            candidates += BaeminCandidate(index, node.bounds, clickable = false, isPopup = popupMembership(index))
         } else if (owner == null && (node.heading || node.timeSaleLabel || node.optionSheetTitle) &&
             popupMembership(index) == true
         ) {
