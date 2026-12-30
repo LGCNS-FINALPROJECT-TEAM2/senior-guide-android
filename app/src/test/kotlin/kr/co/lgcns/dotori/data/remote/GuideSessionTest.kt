@@ -1120,6 +1120,48 @@ class GuideSessionTest {
         assertEquals(3, sent.size)
     }
 
+    private fun Sent.notice() = reply("GUIDE") {
+        putJsonArray("notices") { addJsonObject { put("reason", "DEVICE_SETTING"); put("text", "설정 안내") } }
+    }
+
+    @Test fun noticeAfterAChoiceNeverReopensTheSameButtons() {
+        reachClarifyLimit()
+        assertTrue(pick("코레일톡"))
+        sent.last().notice()
+        assertEquals("알림은 보여 준다", listOf("설정 안내"), (results.last().first as GuideAction.Notify).messages)
+        assertEquals(emptyList<String>(), session.pickOptions)
+        for (type in GuideInput.entries) assertFalse("같은 후보", pick("코레일톡", type))
+        assertFalse("다른 후보", pick("배달의민족"))
+        session.interrupt()
+        assertTrue(session.resume())
+        assertFalse("메뉴에서 돌아온 뒤", pick("코레일톡"))
+        assertEquals("알림 뒤 추가 요청 0건", 2, sent.size)
+
+        session.guideEnd()
+        assertEquals("안내는 끝낼 수 있다", 3, sent.size)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun newQuestionWithANoticeTakesOneChoice() {
+        reachClarifyLimit()
+        assertTrue(pick("코레일톡"))
+        sent.last().reply("ASK") {
+            put("reason", "CLARIFY_LIMIT")
+            putJsonArray("notices") { addJsonObject { put("reason", "DEVICE_SETTING"); put("text", "설정 안내") } }
+            putJsonObject("ask") {
+                put("type", "QUESTION"); put("text", "어디로 가세요?")
+                putJsonArray("options") { add("부산"); add("대전") }
+            }
+        }
+        assertEquals(listOf("부산", "대전"), session.pickOptions)
+        val before = sent.size
+        assertTrue(pick("부산"))
+        assertFalse(pick("부산"))
+        assertFalse(pick("대전"))
+        assertEquals("새 질문의 답 1건", before + 1, sent.size)
+        assertEquals(JsonPrimitive("부산"), sent.last().body.getValue("input").jsonObject["value"])
+    }
+
     @Test fun clarifyLimitWithoutCandidatesEndsWithoutAnotherRequest() {
         reachClarifyLimit()
         assertTrue(pick("코레일톡"))

@@ -283,6 +283,23 @@ class GoalConversationTest {
     }
 
     @Test
+    fun noticeAfterALimitChoiceKeepsItAnsweredUntilANewQuestion() {
+        fun limit(first: String, second: String) =
+            ""","reason":"CLARIFY_LIMIT","ask":{"type":"QUESTION","text":"골라 주세요","options":["$first","$second"]}"""
+        val chat = GoalConversation()
+        chat.receive(intent("utt-1", extra = limit("코레일톡", "배달의민족")))
+        assertNotNull(chat.answer("코레일톡"))
+        notified(chat.receive(intent("utt-2", status = "GUIDE", extra = notices)))
+        assertNull("이미 고른 후보", chat.answer("코레일톡"))
+        assertNull("같은 질문의 다른 후보", chat.answer("배달의민족"))
+
+        chat.receive(intent("utt-3", extra = limit("부산", "대전")))
+        assertNotNull("새 질문", chat.answer("부산"))
+        assertNull(chat.answer("부산"))
+        assertEquals(2, chat.answersSent)
+    }
+
+    @Test
     fun decliningAnEditWhileGuidingRestoresTheRunningGoal() {
         val chat = guidingToBusan()
         val running = chat.goal

@@ -182,6 +182,8 @@ internal class DebugGuideConfig : DotoriApplication() {
             message = action.messages.joinToString("\n")
             speech.read(message) {
                 if (owner !== session || activeSource == null) return@read
+                // 이미 고른 한도 질문은 버튼을 다시 열지 않는다. 알림과 「안내 종료」만 남는다.
+                if (owner.pickOptions?.isEmpty() == true) return@read
                 // Never launch the app again or send the frame from before the user's answer.
                 val question = owner.pendingQuestion
                 if (question != null) {

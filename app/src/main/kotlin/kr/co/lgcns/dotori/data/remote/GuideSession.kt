@@ -106,7 +106,7 @@ internal class GuideSession(
     private var held = false
     var pendingQuestion: GuideAction.Ask? = null
         private set
-    // 답을 보낸 뒤 서버 응답을 확인하지 못했으면 같은 질문에 다시 보내지 않는다.
+    // 한도 질문에 답을 보냈으면 알림이 오거나 응답을 확인하지 못해도 같은 질문에 다시 보내지 않는다.
     private var picked = false
 
     /** 되묻기 한도에 닿은 질문에서 지금 누를 수 있는 후보. 한도 질문이 아니면 null, 이미 골랐으면 빈 목록이다. */
@@ -410,8 +410,9 @@ internal class GuideSession(
         session = intent.sessionId
         val action = if (step is GoalStep.PassOn) step.action else GuideResponseInterpreter.intent(intent)
         if (action is GuideAction.Wait) return action
-        picked = false
         if (action is GuideAction.Ask) {
+            // 알림만 온 때는 풀지 않는다. 새 질문이 와야 다시 고를 수 있다.
+            picked = false
             pendingQuestion = action
             val prefix = intent.notices.joinToString("\n") { it.text }
             return if (prefix.isBlank()) action else action.copy(ask = action.ask.copy(text = prefix + "\n" + action.ask.text))

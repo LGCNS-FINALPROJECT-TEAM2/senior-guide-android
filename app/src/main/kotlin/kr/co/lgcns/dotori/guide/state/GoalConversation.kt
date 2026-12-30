@@ -92,7 +92,8 @@ class GoalConversation {
             shown = step
         } else if (step is GoalStep.PassOn && keeper.keepsQuestion(r, step.action, judgement.verdict)) {
             // 알림은 하던 것을 그대로 둔다. 기다리던 질문이 있으면 방금 한 말은 답이 아니었으므로 다시 답할 수 있다.
-            answeredKey = null
+            // 한도 질문은 말이 아니라 후보를 고른 것이라 답한 상태를 지킨다.
+            if ((shown as? GoalStep.Question)?.limitReached != true) answeredKey = null
         } else if (step is GoalStep.OpenApp || step is GoalStep.PassOn) {
             // 앱을 열거나 취소 · 중단 · 수정 결과로 넘긴 뒤에는 이전 질문에 답하지 않는다.
             shown = null
