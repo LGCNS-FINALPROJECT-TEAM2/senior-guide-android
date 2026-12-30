@@ -33,16 +33,18 @@ internal class BaeminPlaces {
     }
 
     /** [labels]와 같은 순서로 가린 글자를 준다. 보이지 않거나 글자가 없는 칸은 null이다. */
-    fun mask(labels: List<RawBaeminLabel?>, menuLabels: Set<Int> = emptySet()): List<BaeminLabel?>? {
+    fun mask(labels: List<RawBaeminLabel?>): List<BaeminLabel?>? = mask(labels, emptySet(), emptySet())
+
+    private fun mask(labels: List<RawBaeminLabel?>, menuLabels: Set<Int>, addressLabels: Set<Int>): List<BaeminLabel?>? {
         learn(labels.filterNotNull())
         if (!known) return null
-        val hidden = addressArea(labels, menuLabels)
+        val hidden = addressArea(labels, menuLabels) + addressLabels
         return labels.mapIndexed { i, label ->
             if (label == null) return@mapIndexed null
             fun clean(raw: String?) = when {
                 raw.isNullOrBlank() -> null
-                i in hidden -> HIDDEN
                 label.place || isBaeminPlace(raw) -> maskBaeminLabel(raw, label.place)
+                i in hidden -> HIDDEN
                 else -> maskBaeminLabel(hideNames(raw))
             }
             BaeminLabel(clean(label.text), clean(label.desc)).takeIf { it.text != null || it.desc != null }
@@ -51,12 +53,28 @@ internal class BaeminPlaces {
 
     /** 주소인지 메뉴인지 판단할 근거가 없는 글자가 후보에 남으면 화면 전체를 보류한다. */
     fun forRequest(screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>): BaeminScreen? {
-        val menu = pricedMenuLabels(screen, raw) + menuLabelsWithAction(screen, nodes, raw)
+        val address = addressArea(raw, emptySet(), expand = false) + raw.indices.filter { index ->
+            raw[index]?.let { it.place || it.values.any(::isBaeminPlace) } == true
+        }
+        // 주소 표시가 다른 칸에 있어도 그 카드나 작은 배달지 묶음을 메뉴 예외에서 제외한다.
+        val addressContainers = address.mapNotNull { index ->
+            generateSequence(index) { nodes[it].parentIndex }.firstOrNull { nodes[it].clickable }
+                ?: nodes[index].parentIndex?.takeIf { parent ->
+                    val container = nodes[parent]
+                    container.parentIndex != null && container.bounds != nodes.first().bounds &&
+                        container.bounds.contains(nodes[index].bounds)
+                }
+        }.toSet()
+        val addressLabels = raw.indices.filterTo(address.toMutableSet()) { index ->
+            generateSequence(index) { nodes[it].parentIndex }.any { it in addressContainers }
+        }
+        val menuCards = menuCards(screen, nodes, raw, addressLabels)
+        val menu = pricedMenuLabels(screen, raw, menuCards) + menuLabelsWithAction(screen, nodes, raw, menuCards)
         val public = screen.candidates.mapNotNull { candidate ->
             val values = raw[candidate.idx]?.values.orEmpty()
             candidate.idx.takeIf { values.isNotEmpty() && values.all { isPublicLabel(it.trim()) } }
         }
-        val masked = mask(raw, menu.keys + public) ?: return null
+        val masked = mask(raw, menu.keys + public, addressLabels) ?: return null
         val labels = mutableMapOf<Int, BaeminLabel>()
         for (candidate in screen.candidates) {
             val label = masked[candidate.idx] ?: continue
@@ -68,10 +86,34 @@ internal class BaeminPlaces {
         return screen.withLabels(labels)
     }
 
+    /** 가격이나 담기만으로는 배달지 별명과 메뉴 이름을 구분할 수 없다. */
+    private fun menuCards(
+        screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>, address: Set<Int>,
+    ): Set<Int> {
+        val menuSections = nodes.indices.mapNotNull { index ->
+            val heading = nodes[index]
+            val parent = heading.parentIndex ?: return@mapNotNull null
+            val section = nodes[parent]
+            val labels = raw[index]?.values.orEmpty()
+            parent.takeIf {
+                index !in address && heading.visible && heading.heading && !heading.clickable &&
+                    labels.isNotEmpty() && labels.all { it.trim() == "메뉴" } &&
+                    !section.clickable && section.parentIndex != null && section.bounds != nodes.first().bounds &&
+                    section.bounds.contains(heading.bounds)
+            }
+        }.toSet()
+        return screen.candidates.filter { card ->
+            card.clickable && card.idx !in address &&
+                generateSequence(nodes[card.idx].parentIndex) { nodes[it].parentIndex }.any { section ->
+                    section in menuSections && nodes[section].bounds.contains(card.bounds)
+                }
+        }.mapTo(mutableSetOf()) { it.idx }
+    }
+
     /** 같은 버튼 아래에 이름과 가격이 별도 요소로 확인된 행만 메뉴로 본다. */
-    private fun pricedMenuLabels(screen: BaeminScreen, raw: List<RawBaeminLabel?>): Map<Int, String> = buildMap {
+    private fun pricedMenuLabels(screen: BaeminScreen, raw: List<RawBaeminLabel?>, menuCards: Set<Int>): Map<Int, String> = buildMap {
         val byButton = screen.candidates.filter { it.parentIdx != null }.groupBy { it.parentIdx }
-        for (button in screen.candidates.filter { it.clickable }) {
+        for (button in screen.candidates.filter { it.idx in menuCards }) {
             if (raw[button.idx]?.values.orEmpty().any { it.isNotBlank() }) continue
             val children = byButton[button.idx].orEmpty()
             if (children.size != 2) continue
@@ -92,7 +134,7 @@ internal class BaeminPlaces {
 
     /** 가격이 없을 때는 메뉴 동작 버튼과 이름이 같은 카드 안에 있어야 한다. */
     private fun menuLabelsWithAction(
-        screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>,
+        screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>, menuCards: Set<Int>,
     ): Map<Int, String> = buildMap {
         val buttons = screen.candidates.filter { it.clickable && it.isPopup != true }.associateBy { it.idx }
         val textsByButton = screen.candidates.filter { !it.clickable }.groupBy { it.parentIdx }
@@ -101,7 +143,7 @@ internal class BaeminPlaces {
             if (values.isEmpty() || values.any { it.trim() !in MENU_ACTIONS }) continue
             val owner = generateSequence(nodes[action.idx].parentIndex) { nodes[it].parentIndex }
                 .firstOrNull { nodes[it].clickable }?.let(buttons::get) ?: continue
-            if (!owner.bounds.contains(action.bounds) ||
+            if (owner.idx !in menuCards || !owner.bounds.contains(action.bounds) ||
                 raw[owner.idx]?.values.orEmpty().any { it.isNotBlank() }
             ) continue
             val fields = textsByButton[owner.idx].orEmpty().filter { item ->
@@ -156,7 +198,7 @@ internal class BaeminPlaces {
      * 주소가 든 칸과, 그 칸에서 [REACH]칸까지 붙어 있는 칸의 순번.
      * 메뉴 목록도 줄줄이 붙어 있어 끝없이 따라가면 화면 전체가 가려진다.
      */
-    private fun addressArea(labels: List<RawBaeminLabel?>, menuLabels: Set<Int>): Set<Int> {
+    private fun addressArea(labels: List<RawBaeminLabel?>, menuLabels: Set<Int>, expand: Boolean = true): Set<Int> {
         val items = labels.indices.filter { i ->
             i !in menuLabels && labels[i]?.let { !it.place && it.values.none(::isBaeminPlace) } == true
         }
@@ -176,6 +218,7 @@ internal class BaeminPlaces {
             // 「빼빼로」와 「2」도 도로명처럼 보인다. 두 칸만 가리고 더 번지지 않게 한다.
             else if (joined.any(::hasBaeminAddress)) roads += listOf(a, b)
         }
+        if (!expand) return hits + roads
         val area = hits.toMutableSet()
         var edge: Set<Int> = hits
         repeat(REACH) { edge = edge.flatMap { near.getValue(it) }.filter(area::add).toSet() }

@@ -204,15 +204,19 @@ class MaplessGuideTest {
             val address = case.labels.map { (top, value) -> raw(top, value) }
             val menu = raw(menuTop, "커피콩빵")
             val price = raw(menuTop + 70, "2,500원")
-            val button = address.size + 1
+            val section = address.size + 1
+            val button = section + 2
+            val heading = raw(menuTop - 60, "메뉴")
             val nodes = listOf(BaeminNode(null, viewport)) +
                 address.map { BaeminNode(0, it.bounds, clickable = true, hasLabel = true) } +
                 listOf(
-                    BaeminNode(0, PixelBox(0, menuTop, 270, menuTop + 140), clickable = true),
+                    BaeminNode(0, PixelBox(0, menuTop - 60, 270, menuTop + 140)),
+                    BaeminNode(section, heading.bounds, hasLabel = true, heading = true),
+                    BaeminNode(section, PixelBox(0, menuTop, 270, menuTop + 140), clickable = true),
                     BaeminNode(button, menu.bounds, hasLabel = true),
                     BaeminNode(button, price.bounds, hasLabel = true),
                 )
-            val raws = listOf(null) + address + listOf(null, menu, price)
+            val raws = listOf(null) + address + listOf(null, heading, null, menu, price)
             val screen = requireNotNull(collectBaeminScreen("snap-1", viewport, nodes))
             val safe = places.forRequest(screen, nodes, raws)
             val count = nextCount()
@@ -238,6 +242,57 @@ class MaplessGuideTest {
                 val mixed = raws.toMutableList()
                 mixed[button + 1] = RawBaeminLabel(menu.bounds, "커피콩빵", "가상노을쉼터")
                 assertNull("메뉴 글자와 다른 설명을 메뉴로 승인하지 않는다", places.forRequest(screen, nodes, mixed))
+            }
+        }
+    }
+
+    @Test fun priceAndActionRequireAMenuSectionAndNeverOverrideAPlace() {
+        val viewport = PixelBox(0, 0, 1080, 2400)
+        val group = PixelBox(20, 330, 900, 760)
+        val heading = PixelBox(40, 350, 250, 410)
+        val card = PixelBox(20, 420, 900, 760)
+        val name = PixelBox(40, 450, 400, 510)
+        val proof = PixelBox(40, 540, 350, 610)
+        val address = PixelBox(500, 350, 820, 410)
+        for (price in listOf(true, false)) for (description in listOf(false, true)) {
+            for (case in listOf("미확인 카드", "메뉴 영역의 배달지", "메뉴 영역의 주소 형제", "정상 메뉴")) MaplessGuideTest().run {
+                fun label(bounds: PixelBox, value: String, place: Boolean = false) = if (description) {
+                    RawBaeminLabel(bounds, null, value, place)
+                } else {
+                    RawBaeminLabel(bounds, value, null, place)
+                }
+                val trusted = case != "미확인 카드"
+                val normal = case == "정상 메뉴"
+                val addressSibling = case == "메뉴 영역의 주소 형제"
+                val value = if (normal) "커피콩빵" else "가상노을쉼터"
+                val context = "$case 가격=$price 접근성 설명=$description"
+                learning()
+                val places = BaeminPlaces()
+                assertNotNull(places.mask(listOf(label(heading, "우리집, 현재 위치를 변경할 수 있습니다."))))
+                val nodes = listOf(
+                    BaeminNode(null, viewport),
+                    BaeminNode(0, group),
+                    BaeminNode(1, heading, hasLabel = trusted, heading = trusted),
+                    BaeminNode(1, card, clickable = true),
+                    BaeminNode(3, name, hasLabel = true),
+                    BaeminNode(3, proof, clickable = !price, hasLabel = true),
+                    BaeminNode(1, address, hasLabel = addressSibling),
+                )
+                val raws = listOf(null, null, if (trusted) label(heading, "메뉴") else null, null,
+                    label(name, value, place = case == "메뉴 영역의 배달지"), label(proof, if (price) "2,500원" else "담기"),
+                    if (addressSibling) label(address, "가상 별빛 아파트") else null)
+                val screen = requireNotNull(collectBaeminScreen("snap-1", viewport, nodes))
+                val before = nextCount()
+                val requested = places.forRequest(screen, nodes, raws)?.let { ask(it.toMapless(FOOD, 1)) } ?: false
+                assertEquals(context, trusted, requested)
+                assertEquals(context, before + if (trusted) 1 else 0, nextCount())
+                if (requested) {
+                    val fields = sent.last().body.getValue("screen").jsonObject.getValue("elements").jsonArray
+                        .map { it.jsonObject }.flatMap { listOfNotNull(it["text"], it["desc"]) }
+                        .map { it.jsonPrimitive.content }
+                    assertEquals(context, normal, fields.any { value in it })
+                    if (!normal) assertTrue(context, "[가림]" in fields)
+                }
             }
         }
     }

@@ -194,19 +194,23 @@ class BaeminGuideTest {
 
     private fun replayShop(menu: ReplayMenu, top: Int) {
         val row = PixelBox(10, top, 600, top + 150)
+        val heading = PixelBox(20, top - 65, 400, top - 10)
         val title = PixelBox(20, top + 10, 400, top + 60)
         val price = PixelBox(20, top + 70, 240, top + 120)
         val action = PixelBox(410, top + 70, 550, top + 130)
         val place = PixelBox(600, 1600, 900, 1670)
         val tree = mutableListOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400)),
-            BaeminNode(0, row, clickable = true), BaeminNode(1, title, hasLabel = true))
-        val raw = mutableListOf<RawBaeminLabel?>(null, null, RawBaeminLabel(title, "커피콩빵", "커피콩빵"))
+            BaeminNode(0, PixelBox(10, top - 65, 600, top + 150)),
+            BaeminNode(1, heading, hasLabel = true, heading = true),
+            BaeminNode(1, row, clickable = true), BaeminNode(REPLAY_MENU_BUTTON, title, hasLabel = true))
+        val raw = mutableListOf(null, null, RawBaeminLabel(heading, "메뉴", null), null,
+            RawBaeminLabel(title, "커피콩빵", "커피콩빵"))
         if (menu == ReplayMenu.PRICED) {
-            tree += BaeminNode(1, price, hasLabel = true)
+            tree += BaeminNode(REPLAY_MENU_BUTTON, price, hasLabel = true)
             raw += RawBaeminLabel(price, "2,500원", null)
         }
         if (menu != ReplayMenu.PRICED && menu != ReplayMenu.NAME_ONLY) {
-            val owner = if (menu == ReplayMenu.OTHER_CARD_ACTION) 0 else 1
+            val owner = if (menu == ReplayMenu.OTHER_CARD_ACTION) 0 else REPLAY_MENU_BUTTON
             val bounds = if (owner == 0) PixelBox(640, top + 70, 780, top + 130) else action
             tree += BaeminNode(owner, bounds, clickable = true, hasLabel = true)
             raw += RawBaeminLabel(bounds, null, "옵션 선택")
@@ -217,7 +221,7 @@ class BaeminGuideTest {
         }
         if (menu == ReplayMenu.UNCERTAIN_CARD_LABEL) {
             val secondLabel = PixelBox(20, top + 70, 240, top + 120)
-            tree += BaeminNode(1, secondLabel, hasLabel = true)
+            tree += BaeminNode(REPLAY_MENU_BUTTON, secondLabel, hasLabel = true)
             raw += RawBaeminLabel(secondLabel, "가상노을쉼터", "가상노을쉼터")
         }
         nodes = tree
@@ -230,13 +234,13 @@ class BaeminGuideTest {
         if (menu.sends) {
             assertEquals(1, delta)
             val items = next.last().body.getValue("screen").jsonObject.getValue("elements").jsonArray
-            val title = items.single { it.jsonObject["idx"]?.jsonPrimitive?.int == 2 }.jsonObject
+            val title = items.single { it.jsonObject["idx"]?.jsonPrimitive?.int == REPLAY_MENU_BUTTON + 1 }.jsonObject
             assertEquals(JsonPrimitive("커피콩빵"), title["text"])
             assertEquals(JsonPrimitive("커피콩빵"), title["desc"])
             if (menu == ReplayMenu.SAME_CARD_ACTION) {
                 assertFalse(next.last().body.toString().contains("2,500원"))
             }
-            next.last().tap(1, "커피콩빵")
+            next.last().tap(REPLAY_MENU_BUTTON, "커피콩빵")
             assertNotNull(visible?.target)
         } else {
             assertEquals(0, delta)
@@ -261,7 +265,7 @@ class BaeminGuideTest {
                 event(BaeminGuide.Event.CLICK)
                 advance(1_000)
                 assertEquals(2, next.size)
-                next.last().tap(1, "커피콩빵")
+                next.last().tap(REPLAY_MENU_BUTTON, "커피콩빵")
                 assertNotNull(visible?.target)
                 val before = next.size
                 replayShop(menu, 800)
@@ -745,5 +749,8 @@ class BaeminGuideTest {
         assertEquals(1, next.size)
     }
 
-    private companion object { const val FOOD = "com.sampleapp" }
+    private companion object {
+        const val FOOD = "com.sampleapp"
+        const val REPLAY_MENU_BUTTON = 3
+    }
 }
