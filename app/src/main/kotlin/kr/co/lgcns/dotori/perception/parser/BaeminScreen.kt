@@ -35,10 +35,16 @@ internal class BaeminScreen(
     private val covers: List<PixelBox>,
     /** 후보 번호별 가린 글자. 글자가 없는 후보는 들어 있지 않다. */
     val labels: Map<Int, BaeminLabel> = emptyMap(),
+    val localAvoid: List<PixelBox>? = null,
 ) {
     private val targets = BaeminTargets(snapshotId, viewport, candidates, covers = covers)
 
-    fun withLabels(masked: Map<Int, BaeminLabel>) = BaeminScreen(snapshotId, viewport, candidates, covers, masked)
+    fun withLabels(masked: Map<Int, BaeminLabel>) = BaeminScreen(snapshotId, viewport, candidates, covers, masked, localAvoid)
+
+    fun onlyCandidate(candidate: BaeminCandidate, label: BaeminLabel) = BaeminScreen(
+        snapshotId, viewport, listOf(candidate), covers, mapOf(candidate.idx to label),
+        localAvoid ?: candidates.map { it.bounds },
+    )
 
     fun guidePosition(target: C1Target, responseSnapshotId: String): Position =
         targets.guidePosition(target, responseSnapshotId)

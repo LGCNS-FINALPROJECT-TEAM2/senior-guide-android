@@ -371,6 +371,39 @@ class MaplessGuideTest {
         assertFalse("가상 추가 정보" in sent.last().body.toString())
     }
 
+    @Test fun homeSendsOnlySearchAndDropsItsHintAndAllDeliveryFields() {
+        val viewport = PixelBox(0, 0, 1080, 2400)
+        val place = PixelBox(30, 100, 490, 190)
+        val search = PixelBox(35, 240, 1050, 370)
+        val marker = PixelBox(60, 260, 720, 340)
+        val other = PixelBox(40, 450, 900, 550)
+        val address = "가상로 23"
+        val alias = "가상노을쉼터"
+        val nodes = listOf(
+            BaeminNode(null, viewport), BaeminNode(0, place, clickable = true, hasLabel = true),
+            BaeminNode(0, search, clickable = true), BaeminNode(2, search, clickable = true),
+            BaeminNode(3, marker, hasLabel = true), BaeminNode(0, other, clickable = true, hasLabel = true),
+        )
+        val raw = listOf(null, RawBaeminLabel(place, address, "$alias, 현재 위치를 변경할 수 있습니다.", true),
+            null, null, RawBaeminLabel(marker, null, "검색 버튼, $alias $address 추천어"),
+            RawBaeminLabel(other, "$alias ${address}의 다른 후보", "검색"))
+        val screen = requireNotNull(collectBaeminScreen("home-search", viewport, nodes))
+        val places = BaeminPlaces()
+        val safe = requireNotNull(places.forRequest(screen, nodes, raw)).toMapless(FOOD, 1)
+        assertTrue(places.knowsPlace)
+        assertEquals(listOf(3), safe.elements.map { it.idx })
+        assertEquals("검색 버튼", safe.elements.single().text)
+        assertTrue(place in requireNotNull(safe.localAvoid))
+        learning()
+        assertTrue(ask(safe))
+        val json = sent.last().body.toString()
+        assertFalse(alias in json || address in json || "추천어" in json)
+        val uncertain = raw.toMutableList().apply { this[4] = null; this[5] = RawBaeminLabel(other, alias, null) }
+        assertNull(places.forRequest(screen, nodes, uncertain))
+        val ambiguous = raw.toMutableList().apply { this[5] = RawBaeminLabel(other, "검색 버튼", null) }
+        assertNull(places.forRequest(screen, nodes, ambiguous))
+    }
+
     @Test fun onlyLearningStartsAndOthersSendNothing() {
         for ((value, expected) in listOf(
             "SUPPORTED" to AppSupport.Supported,

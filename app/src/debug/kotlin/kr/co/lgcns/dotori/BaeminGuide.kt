@@ -338,7 +338,7 @@ internal class BaeminGuide(
         val current = screen ?: return
         val now = action ?: return
         if (!output.ready) return menuOpened()
-        val avoid = current.elements.filter { it.canTap || it.text != null || it.desc != null }.map { it.bounds }
+        val avoid = current.localAvoid ?: current.elements.filter { it.canTap || it.text != null || it.desc != null }.map { it.bounds }
         val name = "baemin-$step"
         if (now is GuideAction.Highlight && now.tapPolicy == TapPolicy.GUIDE) {
             when (val position = source.locate(now.target, current.snapshotId)) {

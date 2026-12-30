@@ -188,7 +188,7 @@ class BaeminGuideTest {
         begin(listOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400)),
             BaeminNode(0, home, clickable = true, hasLabel = true), BaeminNode(0, search, clickable = true, hasLabel = true)))
         advance(1_000)
-        next.single().tap(2, "검색")
+        next.single().tap(2, "검색 버튼")
         assertNotNull(visible?.target)
     }
 
