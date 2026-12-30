@@ -56,6 +56,32 @@ internal class BaeminPlaces {
         screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>,
         evidence: BaeminMenuEvidence = BaeminMenuEvidence.read(nodes, raw),
     ): BaeminScreen? {
+        val buttons = screen.candidates.filter { it.clickable }.associateBy { it.idx }
+        val placeButtons = screen.candidates.mapNotNull { candidate ->
+            val values = raw[candidate.idx]?.values.orEmpty()
+            if (values.none(::isBaeminPlace)) return@mapNotNull null
+            buttons[candidate.parentIdx ?: candidate.idx]
+        }.distinctBy { it.idx }
+        if (placeButtons.isNotEmpty() && evidence.listCards.isEmpty() && evidence.detailTitle == null) {
+            learn(raw.filterNotNull())
+            val hasExplicit = screen.candidates.any { candidate ->
+                raw[candidate.idx]?.takeUnless { it.place }?.values.orEmpty().any { SEARCH_BUTTON.containsMatchIn(it.trim()) }
+            }
+            val search = screen.candidates.mapNotNull { candidate ->
+                val label = raw[candidate.idx]?.takeUnless { it.place } ?: return@mapNotNull null
+                val markers = label.values.map(String::trim)
+                val explicit = markers.any { SEARCH_BUTTON.containsMatchIn(it) }
+                if (!explicit && (hasExplicit || markers.none { it == "검색" || it == "검색창" })) return@mapNotNull null
+                val button = buttons[candidate.parentIdx ?: candidate.idx] ?: return@mapNotNull null
+                if (button.isPopup == true || button.coveredOnScreen || !button.bounds.contains(candidate.bounds) ||
+                    placeButtons.any { it.idx == button.idx || it.bounds.overlaps(button.bounds) }
+                ) return@mapNotNull null
+                button
+            }
+            val target = search.distinctBy { it.idx }.singleOrNull() ?: return null
+            // 추천 문구나 배달지 글자를 전달하지 않는다. 다른 버튼의 좌표는 말풍선 배치에만 쓴다.
+            return screen.onlyCandidate(target, BaeminLabel("검색 버튼", null))
+        }
         val address = addressArea(raw, emptySet(), expand = false) + raw.indices.filter { index ->
             raw[index]?.let { it.place || it.values.any(::isBaeminPlace) } == true
         }
@@ -296,6 +322,7 @@ internal class BaeminPlaces {
 
         const val REACH = 3
         val PLACE_GUIDE = Regex("""현재\s*위치를\s*변경""")
+        private val SEARCH_BUTTON = Regex("""^검색\s*버튼(?:\s*,|$)""")
         val WORD = Regex("""[가-힣A-Za-z0-9]+""")
         // 동네 이름만으로는 집을 알 수 없고 「○○동점」 같은 가게 이름에 흔해서 따로 가리지 않는다.
         val AREA = Regex("""[가-힣]+\d*(?:동|읍|면)""")
