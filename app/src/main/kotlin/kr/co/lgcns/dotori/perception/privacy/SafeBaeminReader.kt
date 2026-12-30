@@ -161,6 +161,7 @@ internal class SafeBaeminReader(
                 addToCartLabel = labels.any { it.toString().trim() == "담기" },
                 scrollingCollection = node.isScrollable && node.collectionInfo != null,
                 textView = node.className?.toString() == "android.widget.TextView",
+                soldOutLabel = labels.any { BaeminPlaces.isSoldOut(it.toString()) },
             )
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i)

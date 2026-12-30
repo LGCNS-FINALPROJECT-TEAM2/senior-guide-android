@@ -26,6 +26,7 @@ internal data class BaeminNode(
     val label: BaeminLabel? = null,
     val scrollingCollection: Boolean = false,
     val textView: Boolean = false,
+    val soldOutLabel: Boolean = false,
 )
 
 internal class BaeminScreen(
@@ -94,9 +95,16 @@ internal fun collectBaeminScreen(
     for ((index, node) in nodes.withIndex()) {
         val parent = node.parentIndex
         excluded[index] = node.editable || !node.enabled || (parent != null && excluded[parent])
+        val usable = node.visible && node.bounds.valid && viewport.contains(node.bounds)
+        // 「품절」은 누를 수 없게 된 칸이나 버튼 밖에 따로 있을 때가 있다. 누를 수 없는 글자로만 넣는다.
+        if (node.soldOutLabel && !node.editable && usable && candidates.size < MAX_CANDIDATES &&
+            (excluded[index] || !node.clickable && parent?.let { owners[it] } == null)
+        ) {
+            candidates += BaeminCandidate(index, node.bounds, clickable = false, isPopup = popupMembership(index))
+            continue
+        }
         if (excluded[index]) continue
 
-        val usable = node.visible && node.bounds.valid && viewport.contains(node.bounds)
         if (node.clickable) {
             // A rejected click owner must not pass its labels to a more distant ancestor.
             if (!usable || node.bounds == viewport || candidates.size == MAX_CANDIDATES) continue
