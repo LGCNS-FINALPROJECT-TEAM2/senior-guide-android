@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kr.co.lgcns.dotori.data.remote.GuideTransport
+import kr.co.lgcns.dotori.data.remote.BaeminTestClicks
 import kr.co.lgcns.dotori.guide.input.InputMode
 import kr.co.lgcns.dotori.guide.input.InputSession
 import kr.co.lgcns.dotori.guide.input.InputStep
@@ -96,6 +97,7 @@ internal open class DotoriApplication : Application() {
         private set
     protected open fun stable(targets: kr.co.lgcns.dotori.perception.resolver.RailTargets?) {}
     open val receivesGuideTaps = false
+    open val baeminTestClicks: BaeminTestClicks? get() = null
     open fun tap(bounds: android.graphics.Rect) {}
 
     protected open fun moving(value: Boolean) {}
@@ -139,6 +141,13 @@ internal open class DotoriApplication : Application() {
     internal open fun localHomeBounds(window: Int, activeWindow: Int?) = false
 
     internal open fun railProtectionEvent() = false
+
+    /** 배민을 안내하는 동안 true. 이때 화면 변경은 아래 네 함수로만 전한다. */
+    internal open val guidesBaemin = false
+    internal open fun baeminWindowChanged() {}
+    internal open fun baeminChanged() {}
+    internal open fun baeminScrolled() {}
+    internal open fun baeminClicked() {}
 
     protected fun refreshHomeContent(window: Int) = tracker?.refreshHomeContent(window, ::onHomeReady) == true
 
