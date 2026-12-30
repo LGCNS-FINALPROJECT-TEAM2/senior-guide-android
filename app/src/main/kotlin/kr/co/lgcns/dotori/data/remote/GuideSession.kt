@@ -1,6 +1,7 @@
 package kr.co.lgcns.dotori.data.remote
 
 import kr.co.lgcns.dotori.perception.scroll.toScrollResult
+import kr.co.lgcns.dotori.guide.input.AnswerPrompt
 import kr.co.lgcns.dotori.guide.engine.ServerScroll
 import kr.co.lgcns.dotori.perception.scroll.ScrollOutcome
 import java.io.IOException
@@ -32,6 +33,12 @@ internal data class RailEnvironment(
 
 internal fun interface GuideSender {
     fun send(request: Request, receive: (Result<String>) -> Unit): Cancelable
+
+    fun sendObserved(request: Request, onResponse: (String?) -> Unit, receive: (Result<String>) -> Unit): Cancelable =
+        send(request) { result ->
+            if (result.isSuccess) onResponse(null)
+            receive(result)
+        }
 }
 
 internal class HttpFailure(val error: GuideHttpError) : IOException()
@@ -54,20 +61,30 @@ internal fun Response.guideBody(): String {
 internal fun httpSender(
     observe: (path: String, status: Int?, trace: String?) -> Unit = { _, _, _ -> },
     dispatch: (() -> Unit) -> Unit,
-) = GuideSender { request, receive ->
-    val call = GuideTransport.client.newCall(request)
-    call.enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) {
-            if (!call.isCanceled()) observe(request.url.encodedPath, null, null)
-            dispatch { receive(Result.failure(e)) }
-        }
-        override fun onResponse(call: Call, response: Response) {
-            observe(request.url.encodedPath, response.code, response.header("X-Trace-Id"))
-            val result = runCatching { response.use { it.guideBody() } }
-            dispatch { receive(result) }
-        }
-    })
-    Cancelable { call.cancel() }
+): GuideSender = object : GuideSender {
+    override fun send(request: Request, receive: (Result<String>) -> Unit) = sendObserved(request, {}, receive)
+
+    override fun sendObserved(
+        request: Request, onResponse: (String?) -> Unit, receive: (Result<String>) -> Unit,
+    ): Cancelable {
+        val call = GuideTransport.client.newCall(request)
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (!call.isCanceled()) observe(request.url.encodedPath, null, null)
+                dispatch { receive(Result.failure(e)) }
+            }
+            override fun onResponse(call: Call, response: Response) {
+                val traceId = response.header("X-Trace-Id")
+                observe(request.url.encodedPath, response.code, traceId)
+                val result = runCatching { response.use { it.guideBody() } }
+                dispatch {
+                    onResponse(traceId)
+                    receive(result)
+                }
+            }
+        })
+        return Cancelable { call.cancel() }
+    }
 }
 
 /** One server instruction. Identity also distinguishes an old callback from a later instruction. */
@@ -85,6 +102,7 @@ internal class GuideSession(
     // Explicit Debug opt-in for servers supporting the scroll result contract.
     private val scrollReportsEnabled: Boolean = false,
     private val onWait: () -> Unit = {},
+    private val testClicks: BaeminTestClicks? = null,
 ) {
     private data class Pending(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
@@ -93,7 +111,9 @@ internal class GuideSession(
         val mapless: MaplessRequest? = null,
         val onAmbiguous: ((GuideAction) -> Unit)? = null,
     )
-    private class MaplessRequest(val screen: MaplessScreen, val answer: (MaplessAnswer) -> Unit)
+    private class MaplessRequest(
+        val screen: MaplessScreen, val clickScreen: BaeminTestClicks.Screen?, val answer: (MaplessAnswer) -> Unit,
+    )
 
     /** 한 앱에 지원 상태를 한 번 물은 기록. 답이 오면 이 안내 동안 다시 묻지 않는다. */
     private class SupportCheck(val packageName: String) {
@@ -124,6 +144,13 @@ internal class GuideSession(
     private var held = false
     var pendingQuestion: GuideAction.Ask? = null
         private set
+    // 한도 질문에 답을 보냈으면 알림이 오거나 응답을 확인하지 못해도 같은 질문에 다시 보내지 않는다.
+    private var picked = false
+
+    /** 되묻기 한도에 닿은 질문에서 지금 누를 수 있는 후보. 한도 질문이 아니면 null, 이미 골랐으면 빈 목록이다. */
+    val pickOptions: List<String>?
+        get() = pendingQuestion?.takeIf { it.limitReached }
+            ?.let { if (picked) emptyList() else AnswerPrompt.limitOptions(it.ask.options) }
     private var pending: Pending? = null
     private var call: Cancelable? = null
     // The timer must not capture a request body or frame after navigation.
@@ -150,8 +177,14 @@ internal class GuideSession(
     fun guideIntent(text: String, type: GuideInput, installed: Set<String>): Boolean {
         if (closed || interrupted || isProtected || pending != null || pausedRetry != null || text.isBlank() || text.length > 500)
             return false
+        val choices = pickOptions
+        if (choices != null) {
+            if (type != GuideInput.BUTTON || text !in choices) return false
+            picked = true
+        }
         detachBooking()
         cancelSupportCheck()
+        testClicks?.clear()
         val fields = buildJsonObject {
             putJsonArray("installedApps") { supportedPackages.filter { it in installed }.forEach { add(it) } }
             putJsonObject("input") {
@@ -272,7 +305,8 @@ internal class GuideSession(
             put("screen", payload)
         }
         scrollTurn = null
-        send(Pending(RetryKind.NEXT, screen.snapshotId, fields, null, id(), mapless = MaplessRequest(screen, answer)))
+        val mapless = MaplessRequest(screen, testClicks?.submitted(screen), answer)
+        send(Pending(RetryKind.NEXT, screen.snapshotId, fields, null, id(), mapless = mapless))
         return true
     }
 
@@ -391,7 +425,10 @@ internal class GuideSession(
             if (item.booking == null && (waiting || next)) put("stuck", if (waiting) "WAITING" else item.scrollStuck ?: "NONE")
             item.fields.forEach { (k, v) -> if (!waiting || k != "input") put(k, v) }
         }
-        call = sender.send(request(if (next) "next" else "intent", body)) receive@{ response ->
+        val outgoing = request(if (next) "next" else "intent", body)
+        call = sender.sendObserved(outgoing, { traceId ->
+            if (pending === item && !closed) testClicks?.response(item.mapless?.clickScreen, traceId)
+        }) receive@{ response ->
             if (pending !== item || closed) return@receive
             call = null
             val raw = response.getOrElse {
@@ -482,6 +519,8 @@ internal class GuideSession(
         val action = if (step is GoalStep.PassOn) step.action else GuideResponseInterpreter.intent(intent)
         if (action is GuideAction.Wait) return action
         if (action is GuideAction.Ask) {
+            // 알림만 온 때는 풀지 않는다. 새 질문이 와야 다시 고를 수 있다.
+            picked = false
             pendingQuestion = action
             val prefix = intent.notices.joinToString("\n") { it.text }
             return if (prefix.isBlank()) action else action.copy(ask = action.ask.copy(text = prefix + "\n" + action.ask.text))
@@ -544,11 +583,12 @@ internal class GuideSession(
             currentGoal = action.goal
         }
         if (action is GuideAction.Notify && action.goal != null) currentGoal = action.goal
-        if (GuideResponseInterpreter.consentRevoked(action)) {
+        if (GuideResponseInterpreter.consentRevoked(action) || action is GuideAction.Stop && action.limitReached) {
             // 서버가 이미 종료했다. UI의 닫기 콜백보다 먼저 후속 송신을 막는다.
             closed = true
             session = null
             currentGoal = null
+            testClicks?.clear()
             retry.cancel()
             result(action, null)
             return
@@ -567,6 +607,7 @@ internal class GuideSession(
     }
 
     private fun fail(error: GuideHttpError?) {
+        testClicks?.clear()
         pending = null
         flow?.invalidate()
         retry.cancel()
@@ -574,6 +615,7 @@ internal class GuideSession(
     }
 
     fun screenChanged() {
+        testClicks?.clear()
         scrollTurn = null
         flow?.invalidate()
         val old = pending ?: return
@@ -622,6 +664,7 @@ internal class GuideSession(
     }
 
     private fun discardCurrentWork() {
+        testClicks?.clear()
         scrollTurn = null
         detachBooking()
         cancelSupportCheck()

@@ -1,6 +1,8 @@
 package kr.co.lgcns.dotori.perception.privacy
 
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.parser.BaeminNode
+import kr.co.lgcns.dotori.perception.parser.collectBaeminScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -14,6 +16,83 @@ class BaeminPlacesTest {
         PixelBox(x, y, x + w, y + h).let { if (desc) RawBaeminLabel(it, null, text, place) else RawBaeminLabel(it, text, null, place) }
     private fun home(name: String) = BaeminPlaces().also { assertNotNull(it.mask(listOf(cell(name + guide, 0, 0)))) }
     private fun BaeminPlaces.read(vararg cells: RawBaeminLabel) = mask(cells.toList())!!.map { it?.text ?: it?.desc }
+
+    @Test fun menuCardCanBeVerifiedWithoutTheHeadingInItsCollection() {
+        val captured = rankedMenu()
+        assertEquals(2, captured.evidence.rankedTitles.size)
+        val safe = requireNotNull(home("모의 시험지").forRequest(captured.screen, captured.nodes, captured.raw, captured.evidence))
+        for ((index, title) in captured.titles) assertEquals(title, safe.labels[index]?.text)
+        assertEquals(HIDDEN, safe.labels[captured.privateText]?.text)
+        assertTrue(safe.labels.values.none { it.text.orEmpty().contains("설명 예시") })
+    }
+
+    @Test fun rankedMenuRequiresCartActionAndPriceInEachCard() {
+        assertTrue(rankedMenu(secondAction = false).evidence.rankedTitles.isEmpty())
+        for (captured in listOf(
+            rankedMenu(secondPrice = false),
+            rankedMenu(secondTitle = "가상로 12"),
+            rankedMenu(secondPriceDescription = ",,2,500원"),
+        )) {
+            val first = captured.titles.keys.first()
+            val second = captured.titles.keys.last()
+            assertEquals(listOf(first), captured.evidence.rankedTitles.values.toList())
+            val safe = requireNotNull(home("모의 시험지").forRequest(captured.screen, captured.nodes, captured.raw, captured.evidence))
+            assertEquals("커피콩빵", safe.labels[first]?.text)
+            assertEquals(HIDDEN, safe.labels[second]?.text)
+        }
+    }
+
+    private data class RankedMenu(
+        val nodes: List<BaeminNode>,
+        val raw: List<RawBaeminLabel?>,
+        val screen: kr.co.lgcns.dotori.perception.parser.BaeminScreen,
+        val evidence: BaeminMenuEvidence,
+        val titles: Map<Int, String>,
+        val privateText: Int,
+    )
+
+    private fun rankedMenu(
+        secondAction: Boolean = true, secondPrice: Boolean = true, secondTitle: String = "오렌지주스",
+        secondPriceDescription: String = ",2,500원",
+    ): RankedMenu {
+        val viewport = PixelBox(0, 0, 1080, 1900)
+        val nodes = mutableListOf<BaeminNode>()
+        val labels = mutableListOf<RawBaeminLabel?>()
+        fun add(parent: Int?, box: PixelBox, text: String? = null, button: Boolean = false,
+                textView: Boolean = false, list: Boolean = false): Int {
+            nodes += BaeminNode(parent, box, button, hasLabel = text != null, textView = textView, scrollingCollection = list)
+            labels += text?.let { RawBaeminLabel(box, it, null) }
+            return nodes.lastIndex
+        }
+        val root = add(null, viewport)
+        val menuList = add(root, PixelBox(0, 330, 1080, 1850), list = true)
+        val banner = add(menuList, PixelBox(0, 350, 1080, 420), button = true)
+        val privateText = add(banner, PixelBox(20, 358, 460, 406), "가상로 77", textView = true)
+        val titleIndices = mutableMapOf<Int, String>()
+        listOf("커피콩빵", secondTitle).forEachIndexed { index, title ->
+            val top = 600 + index * 430
+            val cardBox = PixelBox(0, top, 1080, top + 390)
+            val card = add(menuList, cardBox, button = true)
+            val body = add(card, cardBox)
+            val textGroup = add(body, PixelBox(45, top + 10, 700, top + 225))
+            val badge = add(textGroup, PixelBox(45, top + 10, 175, top + 50))
+            add(badge, PixelBox(59, top + 11, 155, top + 49), "인기 ${index + 1}위", textView = true)
+            val name = add(textGroup, PixelBox(45, top + 65, 700, top + 115), title, textView = true)
+            titleIndices[name] = title
+            add(textGroup, PixelBox(45, top + 125, 700, top + 215), "설명 예시", textView = true)
+            if (index == 0 || secondPrice) {
+                val priceBox = PixelBox(45, top + 240, 226, top + 286)
+                val price = add(body, priceBox, "2,500원")
+                if (index != 0) labels[price] = RawBaeminLabel(priceBox, null, secondPriceDescription)
+            }
+            if (index == 0 || secondAction) {
+                add(body, PixelBox(906, top + 200, 1041, top + 290), "장바구니 담기, 옵션 선택", button = true)
+            }
+        }
+        val evidence = BaeminMenuEvidence.read(nodes, labels)
+        val screen = requireNotNull(collectBaeminScreen("ranked-menu", viewport, nodes))
+        return RankedMenu(nodes, labels, screen, evidence, titleIndices, privateText)
+    }
 
     @Test fun nothingIsReadUntilHomePlaceIsKnown() {
         val places = BaeminPlaces()

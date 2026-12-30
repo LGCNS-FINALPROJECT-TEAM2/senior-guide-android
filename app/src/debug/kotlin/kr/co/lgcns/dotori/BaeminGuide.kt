@@ -44,7 +44,7 @@ internal interface BaeminOutput {
     fun other(action: GuideAction)
     fun status(value: BaeminStatus)
 
-    /** 서버 답이 장바구니 화면과 맞지 않았다. 종류만 기록한다. */
+    /** 서버 답이 주문 전 화면과 맞지 않았다. 종류만 기록한다. */
     fun misjudged(value: BaeminMisjudge)
 
     /** 사용자가 요청을 확인했고 배민이 앞에 있는지. 확인 전이나 다른 앱 위에는 멈춤 알림을 띄우지 않는다. */
@@ -65,11 +65,12 @@ internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE, OR
  * - 화면은 짧은 간격으로 두 번 읽어 배치가 같을 때만 보낸다.
  * - 배민의 광고는 스스로 바뀐다. 그래서 변경 알림만으로 안내를 버리지 않고 다시 읽어 달라졌을 때만 버린다.
  * - 사용자가 배민을 누르면 배치가 같아 보여도 새로 읽어 묻는다.
- * - 직접 고르는 중이거나 주문할 수 없는 화면이면, 누른 뒤 배치나 글자가 실제로 바뀌었을 때만 묻는다(3.5.4.4).
- * - 「주문하기」를 짚은 뒤 다른 창으로 넘어가면 더 묻지 않는다. 그 창으로 돌아오면 이어 간다.
  * - 사용자가 누르지 않았는데 같은 창에서 [MAX_AUTOMATIC]번 잇달아 다시 묻게 되면 멈추고, 누르면 다시 시작한다.
+ * - 직접 고르라고 했거나 막힌 화면이면, 눌러도 화면이 실제로 바뀌었을 때만 다시 묻는다(3.5.4.4).
  * - 메뉴를 직접 밀어 화면이 옮겨 가면 이 횟수에 넣지 않는다. 대신 누르지 않고 [MAX_SCROLLED]번까지만 따라간다.
  * - 배민은 다음 화면으로 넘어가는 누름을 알려 주지 않을 때가 있다(16.36.1 실측). 그래서 창이 바뀌면 누른 것으로 본다.
+ * - 「주문하기」를 짚은 뒤 다른 창으로 가거나, 같은 창에서 장바구니임을 확인할 수 없게 되면 묻지도 짚지도 않는다.
+ *   장바구니로 돌아오면 이어 간다.
  * - 멈추면 배민이 앞에 있는 동안 이유를 화면에 보인다. 배민을 벗어나면 지운다.
  *
  * 메인 스레드에서만 부른다.
@@ -98,6 +99,7 @@ internal class BaeminGuide(
     private var step = 0
     private var lastLine: String? = null
     private var tapped = false
+    /** 직접 고르기나 막힘 안내 중에 사용자가 화면을 눌렀는지. */
     private var picked = false
     /** 「주문하기」를 짚은 창. */
     private var ordered: Int? = null
@@ -244,11 +246,8 @@ internal class BaeminGuide(
     private fun firstRead() {
         if (!output.ready) return schedule(MENU_MS, ::firstRead)
         val window = source.window()
-        if (ordered != null && window != null && window != ordered) {
-            // 주문은 사용자가 정한다. 결제로 넘어간 화면은 읽지도 묻지도 않는다.
-            output.status(BaeminStatus.ORDER_GUIDED)
-            return
-        }
+        // 주문은 사용자가 정한다. 결제로 넘어간 창은 읽지도 묻지도 않는다.
+        if (ordered != null && window != null && window != ordered) return output.status(BaeminStatus.ORDER_GUIDED)
         val read = source.read(newId()) ?: return again()
         screen = read
         schedule(STABLE_MS, ::secondRead)
@@ -259,6 +258,8 @@ internal class BaeminGuide(
         val id = screen?.snapshotId ?: return again()
         if (!source.unchanged(id)) return again()
         val current = source.read(id) ?: return again()
+        // 창 번호와 「주문하기」가 그대로여도 장바구니임을 확인할 수 없으면 결제로 넘어간 것으로 본다.
+        if (ordered != null && !BaeminOrder.inCart(current)) return output.status(BaeminStatus.ORDER_GUIDED)
         if (current.window != countedWindow) {
             countedWindow = current.window
             automatic = 0
@@ -295,6 +296,8 @@ internal class BaeminGuide(
     private fun again() {
         screen = null
         if (++tries < MAX_READS) return schedule(READ_AGAIN_MS, ::firstRead)
+        // 결제 화면은 읽지 못하는 것이 맞다. 멈춤 알림을 띄우지 않는다.
+        if (ordered != null && source.window() != null) return output.status(BaeminStatus.ORDER_GUIDED)
         // 다음 화면 변경 알림이 오면 다시 읽는다.
         output.status(BaeminStatus.WAITING_SCREEN)
         notify(BaeminNotice.UNREADABLE)
@@ -323,7 +326,8 @@ internal class BaeminGuide(
         request = null
         val wrong = BaeminOrder.misjudge(answer.action, answer.screen)
         if (wrong != null) output.misjudged(wrong)
-        if (wrong == BaeminMisjudge.DONE_IN_CART) return halt(BaeminNotice.FAILED)
+        // 완료로 넘기지도, 완료라고 말하지도 않는다. 사용자가 배민을 누르면 다시 묻는다.
+        if (wrong == BaeminMisjudge.DONE_BEFORE_ORDER) return halt(BaeminNotice.FAILED)
         val next = if (wrong == BaeminMisjudge.ORDER_WHEN_BLOCKED)
             GuideAction.Stop("SCREEN_BLOCKED", null, BaeminOrder.blocked(answer.screen)) else answer.action
         if (!staysOnScreen(next)) {
@@ -371,11 +375,12 @@ internal class BaeminGuide(
         else -> false
     }
 
-    /** 옵션이나 수량을 고르면 배치는 그대로이고 글자만 바뀔 수 있어, 물어본 화면과 글자까지 견준다. */
+    /** 옵션이나 수량을 고르면 배치는 그대로이고 글자만 바뀔 수 있어, 물어본 화면과 글자, 주문 상태까지 견준다. */
     private fun movedAfterPick(): Boolean {
         val before = screen ?: return true
         if (!source.unchanged(before.snapshotId)) return true
-        return source.read(before.snapshotId)?.elements != before.elements
+        val now = source.read(before.snapshotId) ?: return true
+        return now.elements != before.elements || now.orderNotice != before.orderNotice || now.cart != before.cart
     }
 
     private fun render() {

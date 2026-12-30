@@ -62,7 +62,9 @@ internal class BaeminPlaces {
             if (values.none(::isBaeminPlace)) return@mapNotNull null
             buttons[candidate.parentIdx ?: candidate.idx]
         }.distinctBy { it.idx }
-        if (placeButtons.isNotEmpty() && evidence.listCards.isEmpty() && evidence.detailTitle == null) {
+        if (placeButtons.isNotEmpty() && evidence.listCards.isEmpty() &&
+            evidence.rankedTitles.isEmpty() && evidence.detailTitle == null
+        ) {
             learn(raw.filterNotNull())
             val hasExplicit = screen.candidates.any { candidate ->
                 raw[candidate.idx]?.takeUnless { it.place }?.values.orEmpty().any { SEARCH_BUTTON.containsMatchIn(it.trim()) }
@@ -106,16 +108,90 @@ internal class BaeminPlaces {
         }
         val masked = mask(raw, menu.keys + public, addressLabels) ?: return null
         val verified = verifiedTitles.any { (index, name) -> masked[index]?.let { name == it.text || name == it.desc } == true }
+        val cart = isCart(screen, nodes, raw)
+        val notices = orderNotices(screen, nodes, raw)
         val labels = mutableMapOf<Int, BaeminLabel>()
         for (candidate in screen.candidates) {
             val label = masked[candidate.idx] ?: continue
+            // 주문 버튼의 이름은 남겨야 앱이 강조를 막을 수 있다.
+            val order = raw[candidate.idx]?.values.orEmpty().any { ORDER.matches(it.trim()) }
+            // 메뉴 이름이나 별명이 섞여 있어도 「품절」이라는 사실만 보낸다.
+            if (!order && (cart || nodes[candidate.idx].soldOutLabel && !candidate.clickable && candidate.parentIdx == null) &&
+                raw[candidate.idx]?.values.orEmpty().any(::isSoldOut)
+            ) {
+                labels[candidate.idx] = BaeminLabel("품절", null)
+                continue
+            }
+            // 영업 종료와 최소 금액 미달도 원문 대신 고정 문구만 보낸다.
+            val state = notices[candidate.idx]?.label
+            if (cart && !order && state != null && raw[candidate.idx]?.values.orEmpty().none { SHORT_AMOUNT.matches(it.trim()) }) {
+                labels[candidate.idx] = BaeminLabel(state, null)
+                continue
+            }
             fun safe(value: String?) = value == null || value == menu[candidate.idx] || isPublicLabel(value)
-            if (!verified && (!safe(label.text) || !safe(label.desc))) return null
-            // 확인된 메뉴가 있는 화면도 나머지 글자는 각각 가린 뒤에만 보낸다.
+            if (!verified && !cart && (!safe(label.text) || !safe(label.desc))) return null
+            // 확인된 메뉴가 있는 화면과 장바구니도 나머지 글자는 각각 가린 뒤에만 보낸다.
             labels[candidate.idx] = BaeminLabel(label.text.takeIf(::safe) ?: label.text?.let { HIDDEN },
                 label.desc.takeIf(::safe) ?: label.desc?.let { HIDDEN })
         }
-        return screen.withLabels(labels)
+        // 버튼 밖의 상태 안내는 후보에 없으므로 장바구니일 때만 고정 문구로 더한다.
+        val outside = if (!cart) emptyMap() else notices.filter { (index, notice) ->
+            notice.label != null && screen.candidates.none { it.idx == index }
+        }
+        outside.forEach { (index, notice) -> labels[index] = BaeminLabel(notice.label, null) }
+        return screen.withLabels(labels, notices.values.minOrNull(), outside.mapValues { nodes[it.key].bounds }, cart)
+    }
+
+    /**
+     * 「주문하기」가 있는 화면에서 칸마다 주문 상태를 가리기 전 글자로 판정한다.
+     * 버튼 밖의 글자는 상태 안내일 수 있어, 뜻을 모르면 [BaeminOrderNotice.UNKNOWN]으로 둔다.
+     * 버튼 안이나 수량 버튼과 한 묶음인 글자는 메뉴 이름일 수 있어 상태를 알리는 말이나 문장일 때만 본다.
+     */
+    private fun orderNotices(
+        screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>,
+    ): Map<Int, BaeminOrderNotice> {
+        fun values(index: Int) = raw[index]?.values.orEmpty().map(String::trim).filter(String::isNotEmpty)
+        val orders = screen.candidates.map { it.idx }.filter { index -> values(index).any(ORDER::matches) }
+        if (orders.isEmpty()) return emptyMap()
+        fun parents(index: Int) = generateSequence(nodes[index].parentIndex) { nodes[it].parentIndex }
+        val byIdx = screen.candidates.associateBy { it.idx }
+        // 주문 버튼 안에 같이 적힌 글자는 메뉴 이름일 수 없다.
+        val orderButtons = orders.map { byIdx.getValue(it).parentIdx ?: it }.toSet()
+        fun around(match: (Int) -> Boolean) = nodes.indices.filter(match).flatMap { parents(it).toList() }.toSet()
+        val menuRows = around { index -> values(index).any { it in QUANTITY_BUTTONS } } -
+            around { index -> index in orders || values(index).any { it == "장바구니" } } - 0
+        return buildMap {
+            for (index in nodes.indices) {
+                val label = raw[index]?.takeIf { nodes[index].visible && !it.place && it.values.none(::isBaeminPlace) } ?: continue
+                val inOrder = index in orderButtons || parents(index).any { it in orderButtons }
+                val menu = !inOrder && (nodes[index].clickable || parents(index).any { nodes[it].clickable } || nodes[index].parentIndex in menuRows)
+                val found = label.values.map(String::trim).filter(String::isNotEmpty).mapNotNull { value ->
+                    BaeminOrderNotice.of(value) ?: BaeminOrderNotice.UNKNOWN.takeIf {
+                        !menu && !isPublicLabel(value) && !BaeminOrderNotice.isOrdinary(value) &&
+                            !hasBaeminAddress(value) && hideNames(value) == value
+                    }
+                }
+                found.minOrNull()?.let { put(index, it) }
+            }
+        }
+    }
+
+    /**
+     * 장바구니인지. 주문 버튼이 하나 있고 버튼 밖의 「장바구니」 제목이나 수량 버튼이 함께 보여야 한다.
+     * 여기서는 메뉴 이름을 확인할 수 없으므로 정해 둔 문구만 보내고 나머지는 가린다. 실제 화면은 확인하지 않았다.
+     */
+    private fun isCart(screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>): Boolean {
+        fun has(index: Int, match: (String) -> Boolean) = raw[index]?.takeUnless { it.place }?.values.orEmpty().any { match(it.trim()) }
+        val buttons = screen.candidates.filter { it.clickable && it.isPopup != true }.map { it.idx }.toSet()
+        val order = screen.candidates.filter { has(it.idx, ORDER::matches) }
+            .mapNotNull { item -> (item.parentIdx ?: item.idx).takeIf { it in buttons } }.distinct()
+        if (order.size != 1) return false
+        // 다른 화면의 「장바구니」 버튼 안에 든 글자는 제목이 아니다.
+        return nodes.indices.any { index ->
+            nodes[index].visible && has(index) { it == "장바구니" } &&
+                generateSequence(index) { nodes[it].parentIndex }.none { nodes[it].clickable }
+        } ||
+            screen.candidates.any { has(it.idx) { label -> label in QUANTITY_BUTTONS } }
     }
 
     private fun verifiedTitles(
@@ -124,6 +200,11 @@ internal class BaeminPlaces {
     ): Map<Int, String> = buildMap {
         fun name(index: Int): String? = raw[index]?.values.orEmpty().map(String::trim).distinct().singleOrNull()
             ?.takeIf(::isMenuName)
+        for ((card, title) in evidence.rankedTitles) {
+            if (card !in address && title !in address &&
+                screen.candidates.any { it.idx == title && it.parentIdx == card }
+            ) name(title)?.let { put(title, it) }
+        }
         val rows = screen.candidates.filter { it.parentIdx in evidence.listCards && it.parentIdx !in address }
             .groupBy { it.parentIdx }
         val children = nodes.indices.groupBy { nodes[it].parentIndex }
@@ -306,6 +387,14 @@ internal class BaeminPlaces {
         val PRICE = Regex("""(?:[1-9]\d{0,7}|[1-9]\d{0,2}(?:,\d{3}){1,2}|0)\s*원""")
         val QUANTITY = Regex("""(?:[1-9]\d?|0)\s*(?:개|잔)""")
         val REDACTED = Regex("""(?:\[(?:가림|이름|잔액)]\s*[,/·]?\s*)+""")
+        /** 정해진 배달 방법만 앞에 올 수 있다. 다른 말이 붙으면 별명일 수 있어 통과시키지 않는다. */
+        val ORDER = Regex("""(?:(?:한집배달|알뜰배달|가게배달|배달|포장)\s*)?주문하기""")
+        val SHORT_AMOUNT = Regex("""${PRICE.pattern}\s*더\s*담으면\s*주문\s*(?:가능|가능해요|할 수 있어요)|최소\s*주문\s*금액\s*(?:미달|부족)""")
+        val QUANTITY_BUTTONS = setOf("수량 늘리기", "수량 줄이기")
+        private val SOLD_OUT = Regex("""(?<![가-힣])품절(?!\s*시(?![가-힣]))(?:된|입니다|이에요|됐어요|되었어요)?(?![가-힣])""")
+
+        /** 품절을 알리는 말인지. 「품절 시 요청사항」은 아니다. */
+        fun isSoldOut(text: String) = SOLD_OUT.containsMatchIn(text)
         val MENU_ACTIONS = setOf("옵션 선택", "담기", "장바구니 담기")
         val PUBLIC_LABELS = setOf(
             "배달", "한집배달", "알뜰배달", "가게배달", "포장", "검색", "검색창", "뒤로", "뒤로 가기", "닫기",
@@ -315,7 +404,8 @@ internal class BaeminPlaces {
             "$HIDDEN, 현재 위치를 변경할 수 있습니다.", "$HIDDEN, 현재 위치를 변경할 수 있습니다",
         ) + MENU_ACTIONS
         fun isPublicLabel(text: String) =
-            text in PUBLIC_LABELS || PRICE.matches(text) || QUANTITY.matches(text) || REDACTED.matches(text)
+            text in PUBLIC_LABELS || PRICE.matches(text) || QUANTITY.matches(text) || REDACTED.matches(text) ||
+                ORDER.matches(text) || SHORT_AMOUNT.matches(text)
 
         fun isMenuName(text: String) = text.length in 1..40 && '\n' !in text && '\r' !in text &&
             !isPublicLabel(text) && maskBaeminLabel(text) == text

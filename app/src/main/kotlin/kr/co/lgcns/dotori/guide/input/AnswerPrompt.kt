@@ -23,7 +23,7 @@ enum class AnswerView {
  * [options]가 있으면 후보 버튼으로, 없으면 다시 말하기 · 글자로 답하게 한다.
  * 후보는 짐작해서 고르지 않는다. 사용자가 누른 것만 한 번 보낸다(화면 명세 204 「한 번만」).
  * [key]는 응답의 utteranceId · snapshotId다. 다음 질문으로 바뀌면 key가 바뀌어 다시 한 번 고를 수 있다.
- * [limitReached]는 서버가 되묻기 한도에 닿았다고 알린 질문이다. 응답의 어느 값으로 받을지는 12/24 계약 확정 후 연결한다.
+ * [limitReached]는 서버가 되묻기 한도에 닿았다고 알린 질문이다([GuideAction.Ask.limitReached]).
  */
 data class AnswerPrompt(
     val key: String,
@@ -51,12 +51,27 @@ data class AnswerPrompt(
          */
         const val MAX_LIMIT_OPTIONS = 2
 
-        fun from(action: GuideAction.Ask, key: String?, limitReached: Boolean = false): AnswerPrompt? {
+        fun from(action: GuideAction.Ask, key: String?, limitReached: Boolean = action.limitReached): AnswerPrompt? {
             val question = GoalText.clean(action.ask.text) ?: return null
             val max = if (limitReached) MAX_LIMIT_OPTIONS else MAX_OPTIONS
-            val options = action.ask.options.mapNotNull { GoalText.clean(it) }.distinct().take(max)
+            val options = usable(action.ask.options).take(max)
             return AnswerPrompt(key ?: question, question, options, limitReached)
         }
+
+        /**
+         * 되묻기 한도에 닿았는데 고를 후보가 없어 이번 요청을 끝내야 하는지.
+         * 서버는 이때 STOP을 보낸다. 후보가 빈 한도 질문은 계약 위반이지만, 누를 버튼이 없으므로 같이 끝낸다.
+         */
+        fun endsRequest(action: GuideAction): Boolean = when (action) {
+            is GuideAction.Stop -> action.limitReached
+            is GuideAction.Ask -> action.limitReached && limitOptions(action.ask.options).isEmpty()
+            else -> false
+        }
+
+        /** 한도에 닿은 질문에서 고를 수 있는 답. 화면에 보인 버튼과 같다. */
+        fun limitOptions(options: List<String>): List<String> = usable(options).take(MAX_LIMIT_OPTIONS)
+
+        private fun usable(options: List<String>) = options.mapNotNull { GoalText.clean(it) }.distinct()
     }
 }
 
