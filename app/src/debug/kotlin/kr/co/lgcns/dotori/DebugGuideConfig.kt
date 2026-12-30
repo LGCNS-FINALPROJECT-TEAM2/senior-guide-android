@@ -211,7 +211,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                     val guide = baemin
                     if (cards.isConfirmed && guide != null) {
                         message = "배민으로 돌아가면 안내를 계속합니다."
-                        guide.start()
+                        guide.start(fresh = true)
                     } else checkOtherApp()
                 } else if (cards.isConfirmed && !useMap) {
                     message = "코레일톡으로 돌아가면 안내를 계속합니다."
@@ -412,6 +412,10 @@ internal class DebugGuideConfig : DotoriApplication() {
                     BaeminNotice.FAILED -> "안내가 멈췄어요. 도토리 앱에서 확인해 주세요."
                 }, null, listOf(upper))
             }
+            override fun misjudged(value: BaeminMisjudge) {
+                trial("오판 $value")
+                if (value == BaeminMisjudge.DONE_IN_CART) message = "주문 전 화면인데 완료 답이 와서 안내를 멈췄습니다."
+            }
             override fun status(value: BaeminStatus) {
                 trial("상태 $value")
                 if (canRetry) return
@@ -419,6 +423,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                     BaeminStatus.ASKING -> "화면을 보고 있어요."
                     BaeminStatus.GUIDING -> "안내 위치를 확인하고 있습니다."
                     BaeminStatus.WAITING_SCREEN -> "배민 화면으로 돌아가면 안내를 이어 갈게요."
+                    BaeminStatus.ORDER_GUIDED -> "주문하기까지 안내했어요. 주문은 직접 확인하고 정해 주세요."
                     BaeminStatus.UNSTABLE -> "화면이 계속 바뀌고 있어요. 하던 대로 누르시면 다시 볼게요."
                 }
             }
@@ -521,7 +526,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             val food = baemin
             if (food != null) {
                 message = "배민 화면을 다시 확인합니다."
-                food.start()
+                food.start(fresh = true)
             } else if (railReader?.localGuide == true) {
                 // Rebind after the 503 overlay is gone so its removal cannot invalidate the restored hint.
                 railReader?.currentWindow()?.let { window ->

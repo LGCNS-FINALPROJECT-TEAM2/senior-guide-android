@@ -44,6 +44,9 @@ internal interface BaeminOutput {
     fun other(action: GuideAction)
     fun status(value: BaeminStatus)
 
+    /** 서버 답이 장바구니 화면과 맞지 않았다. 종류만 기록한다. */
+    fun misjudged(value: BaeminMisjudge)
+
     /** 사용자가 요청을 확인했고 배민이 앞에 있는지. 확인 전이나 다른 앱 위에는 멈춤 알림을 띄우지 않는다. */
     val canNotify: Boolean
 
@@ -54,7 +57,7 @@ internal interface BaeminOutput {
 /** 말없이 멈추지 않도록 알리는 이유(화면을 못 읽음, 계속 바뀜, 통신 실패). */
 internal enum class BaeminNotice { UNREADABLE, UNSTABLE, FAILED }
 
-internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE }
+internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE, ORDER_GUIDED }
 
 /**
  * 배민 화면 읽기 → 다음 안내 요청 → 위치 확인 → 표시를 잇는다(3.5.4.2). 앱은 누르거나 넘기지 않는다.
@@ -62,6 +65,8 @@ internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE }
  * - 화면은 짧은 간격으로 두 번 읽어 배치가 같을 때만 보낸다.
  * - 배민의 광고는 스스로 바뀐다. 그래서 변경 알림만으로 안내를 버리지 않고 다시 읽어 달라졌을 때만 버린다.
  * - 사용자가 배민을 누르면 배치가 같아 보여도 새로 읽어 묻는다.
+ * - 직접 고르는 중이거나 주문할 수 없는 화면이면, 누른 뒤 배치나 글자가 실제로 바뀌었을 때만 묻는다(3.5.4.4).
+ * - 「주문하기」를 짚은 뒤 다른 창으로 넘어가면 더 묻지 않는다. 그 창으로 돌아오면 이어 간다.
  * - 사용자가 누르지 않았는데 같은 창에서 [MAX_AUTOMATIC]번 잇달아 다시 묻게 되면 멈추고, 누르면 다시 시작한다.
  * - 메뉴를 직접 밀어 화면이 옮겨 가면 이 횟수에 넣지 않는다. 대신 누르지 않고 [MAX_SCROLLED]번까지만 따라간다.
  * - 배민은 다음 화면으로 넘어가는 누름을 알려 주지 않을 때가 있다(16.36.1 실측). 그래서 창이 바뀌면 누른 것으로 본다.
@@ -93,12 +98,17 @@ internal class BaeminGuide(
     private var step = 0
     private var lastLine: String? = null
     private var tapped = false
+    private var picked = false
+    /** 「주문하기」를 짚은 창. */
+    private var ordered: Int? = null
     private var halted: BaeminNotice? = null
     private var notice: BaeminNotice? = null
     private var noticeShown = false
     private var noticeTask: Cancelable? = null
 
-    fun start() {
+    /** [fresh]는 요청이 바뀌었거나 사용자가 이어 가겠다고 했을 때다. 「주문하기」까지 안내한 것을 잊는다. */
+    fun start(fresh: Boolean = false) {
+        if (fresh) ordered = null
         automatic = 0
         scrolls = 0
         settle()
@@ -158,6 +168,11 @@ internal class BaeminGuide(
 
     fun event(kind: Event) {
         if (state == State.OFF) return
+        if (kind == Event.CLICK && state == State.GUIDING && waitsForChange()) {
+            picked = true
+            if (task == null) schedule(SETTLE_MS, ::recheck)
+            return
+        }
         if (kind == Event.CLICK) {
             tapped = true
             output.cancelRequest()
@@ -193,6 +208,7 @@ internal class BaeminGuide(
         request = null
         screen = null
         action = null
+        picked = false
         halted = null
         clearNotice()
         state = next
@@ -227,6 +243,12 @@ internal class BaeminGuide(
 
     private fun firstRead() {
         if (!output.ready) return schedule(MENU_MS, ::firstRead)
+        val window = source.window()
+        if (ordered != null && window != null && window != ordered) {
+            // 주문은 사용자가 정한다. 결제로 넘어간 화면은 읽지도 묻지도 않는다.
+            output.status(BaeminStatus.ORDER_GUIDED)
+            return
+        }
         val read = source.read(newId()) ?: return again()
         screen = read
         schedule(STABLE_MS, ::secondRead)
@@ -299,7 +321,11 @@ internal class BaeminGuide(
 
     private fun receive(answer: MaplessAnswer) {
         request = null
-        val next = answer.action
+        val wrong = BaeminOrder.misjudge(answer.action, answer.screen)
+        if (wrong != null) output.misjudged(wrong)
+        if (wrong == BaeminMisjudge.DONE_IN_CART) return halt(BaeminNotice.FAILED)
+        val next = if (wrong == BaeminMisjudge.ORDER_WHEN_BLOCKED)
+            GuideAction.Stop("SCREEN_BLOCKED", null, BaeminOrder.blocked(answer.screen)) else answer.action
         if (!staysOnScreen(next)) {
             stop()
             output.other(next)
@@ -329,9 +355,27 @@ internal class BaeminGuide(
             output.hide()
             return schedule(MENU_MS, ::recheck)
         }
-        if (state == State.GUIDING) return render()
+        if (state == State.GUIDING) {
+            if (!picked || !movedAfterPick()) return render()
+            tapped = true
+            return start()
+        }
         val id = screen?.snapshotId
         if (id == null || !source.unchanged(id)) changed()
+    }
+
+    /** 사용자가 화면을 바꾸기 전에는 다시 물어도 달라질 것이 없는 답인지. */
+    private fun waitsForChange() = when (val now = action) {
+        is GuideAction.PickByUser -> true
+        is GuideAction.Stop -> now.reason == "SCREEN_BLOCKED"
+        else -> false
+    }
+
+    /** 옵션이나 수량을 고르면 배치는 그대로이고 글자만 바뀔 수 있어, 물어본 화면과 글자까지 견준다. */
+    private fun movedAfterPick(): Boolean {
+        val before = screen ?: return true
+        if (!source.unchanged(before.snapshotId)) return true
+        return source.read(before.snapshotId)?.elements != before.elements
     }
 
     private fun render() {
@@ -342,7 +386,10 @@ internal class BaeminGuide(
         val name = "baemin-$step"
         if (now is GuideAction.Highlight && now.tapPolicy == TapPolicy.GUIDE) {
             when (val position = source.locate(now.target, current.snapshotId)) {
-                is Position.Highlight -> output.show(name, line(now), position.bounds, avoid)
+                is Position.Highlight -> {
+                    if (BaeminOrder.pointsAtOrder(now, current)) ordered = current.window
+                    output.show(name, line(now), position.bounds, avoid)
+                }
                 Position.Hold.STALE -> changed()
                 // 가려졌거나 잘렸으면 짚지 않고, 화면이 바뀔 때 다시 확인한다.
                 else -> output.hide()
