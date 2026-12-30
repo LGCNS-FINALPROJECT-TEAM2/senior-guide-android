@@ -216,7 +216,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                     val guide = baemin
                     if (cards.isConfirmed && guide != null) {
                         message = "배민으로 돌아가면 안내를 계속합니다."
-                        guide.start()
+                        guide.start(fresh = true)
                     } else checkOtherApp()
                 } else if (cards.isConfirmed && !useMap) {
                     message = "코레일톡으로 돌아가면 안내를 계속합니다."
@@ -447,6 +447,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                     BaeminStatus.ASKING -> "화면을 보고 있어요."
                     BaeminStatus.GUIDING -> "안내 위치를 확인하고 있습니다."
                     BaeminStatus.WAITING_SCREEN -> "배민 화면으로 돌아가면 안내를 이어 갈게요."
+                    BaeminStatus.ORDER_GUIDED -> "주문하기까지 안내했어요. 주문은 직접 확인하고 정해 주세요."
                     BaeminStatus.UNSTABLE -> "화면이 계속 바뀌고 있어요. 하던 대로 누르시면 다시 볼게요."
                 }
             }

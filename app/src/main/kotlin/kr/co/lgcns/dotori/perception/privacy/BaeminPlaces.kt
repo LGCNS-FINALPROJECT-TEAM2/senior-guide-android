@@ -107,14 +107,23 @@ internal class BaeminPlaces {
         val masked = mask(raw, menu.keys + public, addressLabels) ?: return null
         val verified = verifiedTitles.any { (index, name) -> masked[index]?.let { name == it.text || name == it.desc } == true }
         val cart = isCart(screen, nodes, raw)
+        val notices = orderNotices(screen, nodes, raw)
         val labels = mutableMapOf<Int, BaeminLabel>()
         for (candidate in screen.candidates) {
             val label = masked[candidate.idx] ?: continue
+            // 주문 버튼의 이름은 남겨야 앱이 강조를 막을 수 있다.
+            val order = raw[candidate.idx]?.values.orEmpty().any { ORDER.matches(it.trim()) }
             // 메뉴 이름이나 별명이 섞여 있어도 「품절」이라는 사실만 보낸다.
-            if ((cart || nodes[candidate.idx].soldOutLabel && !candidate.clickable && candidate.parentIdx == null) &&
+            if (!order && (cart || nodes[candidate.idx].soldOutLabel && !candidate.clickable && candidate.parentIdx == null) &&
                 raw[candidate.idx]?.values.orEmpty().any(::isSoldOut)
             ) {
                 labels[candidate.idx] = BaeminLabel("품절", null)
+                continue
+            }
+            // 영업 종료와 최소 금액 미달도 원문 대신 고정 문구만 보낸다.
+            val state = notices[candidate.idx]?.label
+            if (cart && !order && state != null && raw[candidate.idx]?.values.orEmpty().none { SHORT_AMOUNT.matches(it.trim()) }) {
+                labels[candidate.idx] = BaeminLabel(state, null)
                 continue
             }
             fun safe(value: String?) = value == null || value == menu[candidate.idx] || isPublicLabel(value)
@@ -123,7 +132,42 @@ internal class BaeminPlaces {
             labels[candidate.idx] = BaeminLabel(label.text.takeIf(::safe) ?: label.text?.let { HIDDEN },
                 label.desc.takeIf(::safe) ?: label.desc?.let { HIDDEN })
         }
-        return screen.withLabels(labels)
+        // 버튼 밖의 상태 안내는 후보에 없으므로 장바구니일 때만 고정 문구로 더한다.
+        val outside = if (!cart) emptyMap() else notices.filter { (index, notice) ->
+            notice.label != null && screen.candidates.none { it.idx == index }
+        }
+        outside.forEach { (index, notice) -> labels[index] = BaeminLabel(notice.label, null) }
+        return screen.withLabels(labels, notices.values.minOrNull(), outside.mapValues { nodes[it.key].bounds })
+    }
+
+    /**
+     * 「주문하기」가 있는 화면에서 칸마다 주문 상태를 가리기 전 글자로 판정한다.
+     * 버튼 밖의 글자는 상태 안내일 수 있어, 뜻을 모르면 [BaeminOrderNotice.UNKNOWN]으로 둔다.
+     * 버튼 안이나 수량 버튼과 한 묶음인 글자는 메뉴 이름일 수 있어 상태를 알리는 말이 있을 때만 본다.
+     */
+    private fun orderNotices(
+        screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>,
+    ): Map<Int, BaeminOrderNotice> {
+        fun values(index: Int) = raw[index]?.values.orEmpty().map(String::trim).filter(String::isNotEmpty)
+        val orders = screen.candidates.map { it.idx }.filter { index -> values(index).any(ORDER::matches) }
+        if (orders.isEmpty()) return emptyMap()
+        fun parents(index: Int) = generateSequence(nodes[index].parentIndex) { nodes[it].parentIndex }
+        fun around(match: (Int) -> Boolean) = nodes.indices.filter(match).flatMap { parents(it).toList() }.toSet()
+        val menuRows = around { index -> values(index).any { it in QUANTITY_BUTTONS } } -
+            around { index -> index in orders || values(index).any { it == "장바구니" } } - 0
+        return buildMap {
+            for (index in nodes.indices) {
+                val label = raw[index]?.takeIf { nodes[index].visible && !it.place && it.values.none(::isBaeminPlace) } ?: continue
+                val menu = nodes[index].clickable || parents(index).any { nodes[it].clickable } || nodes[index].parentIndex in menuRows
+                val found = label.values.map(String::trim).filter(String::isNotEmpty).mapNotNull { value ->
+                    BaeminOrderNotice.of(value) ?: BaeminOrderNotice.UNKNOWN.takeIf {
+                        !menu && !isPublicLabel(value) && !BaeminOrderNotice.isOrdinary(value) &&
+                            !hasBaeminAddress(value) && hideNames(value) == value
+                    }
+                }
+                found.minOrNull()?.let { put(index, it) }
+            }
+        }
     }
 
     /**

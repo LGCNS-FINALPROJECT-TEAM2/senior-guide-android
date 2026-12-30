@@ -95,6 +95,40 @@ class BaeminCartTest {
         }
     }
 
+    @Test fun ordinaryCartTextIsNotAnOrderNotice() {
+        for (label in listOf("최소주문금액 12,000원", "영업 종료 22:00", "품절 시 요청사항", "3,000원 더 담으면 무료배달", "총 주문금액",
+            "배달팁 3,000원", "가상로 12", "나만의 아지트로 배달")) for (row in listOf(Row(label), outside(label)))
+            assertNull(label, requireNotNull(send(*cart, Row("가상 콩빵"), row, Row("주문하기"))) { label }.orderNotice)
+        for (menu in listOf("쉬림프 피자", "불가리안 샐러드", "가상 콩빵"))
+            assertNull(menu, requireNotNull(send(*cart, Row(menu), Row("주문하기"))) { menu }.orderNotice)
+    }
+
+    @Test fun menuNameNextToQuantityButtonIsNotANotice() {
+        // 메뉴 이름이 버튼 밖에 있어도 수량 버튼과 한 묶음이면 메뉴로 본다.
+        for ((label, expected) in listOf("가상 콩빵" to null, "재료 소진" to BaeminOrderNotice.UNKNOWN, "품절" to BaeminOrderNotice.SOLD_OUT)) {
+            val places = BaeminPlaces()
+            places.mask(listOf(RawBaeminLabel(PixelBox(0, 0, 400, 50), null, "나만의 아지트, 현재 위치를 변경할 수 있습니다.", true)))
+            val boxes = listOf(PixelBox(0, 100, 1080, 500), PixelBox(0, 100, 600, 200), PixelBox(0, 300, 300, 400), PixelBox(0, 2000, 1080, 2100))
+            val nodes = listOf(BaeminNode(null, whole), BaeminNode(0, boxes[0]), BaeminNode(1, boxes[1], hasLabel = true),
+                BaeminNode(1, boxes[2], clickable = true, hasLabel = true), BaeminNode(0, boxes[3], clickable = true, hasLabel = true))
+            val raw = listOf(null, null, RawBaeminLabel(boxes[1], label, null), RawBaeminLabel(boxes[2], "수량 늘리기", null),
+                RawBaeminLabel(boxes[3], "주문하기", null))
+            val sent = requireNotNull(places.forRequest(requireNotNull(collectBaeminScreen("cart", whole, nodes)), nodes, raw)) { label }
+            assertEquals(label, expected, sent.orderNotice)
+        }
+    }
+
+    @Test fun orderButtonKeepsItsNameWhenItAlsoCarriesANotice() {
+        val sent = requireNotNull(send(*cart, Row("주문하기", "오늘 장사 끝났어요")))
+        assertTrue("주문하기" in sent.words())
+        assertFalse("장사" in sent.json())
+        assertEquals(BaeminOrderNotice.CLOSED, sent.orderNotice)
+        val soldOut = requireNotNull(send(*cart, Row("주문하기", "가상 콩빵 품절")))
+        assertTrue("주문하기" in soldOut.words())
+        assertFalse("콩빵" in soldOut.json())
+        assertEquals(BaeminOrderNotice.SOLD_OUT, soldOut.orderNotice)
+    }
+
     @Test fun ordinaryTextOutsideButtonsIsNotCollected() {
         val sent = requireNotNull(send(*cart, outside("품절 시 요청사항"), outside("처음 보는 별명"), Row("주문하기")))
         assertEquals(listOf("수량 늘리기", "12,000원", "주문하기"), sent.words())

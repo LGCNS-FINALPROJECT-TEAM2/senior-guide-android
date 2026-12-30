@@ -54,7 +54,7 @@ internal interface BaeminOutput {
 /** 말없이 멈추지 않도록 알리는 이유(화면을 못 읽음, 계속 바뀜, 통신 실패). */
 internal enum class BaeminNotice { UNREADABLE, UNSTABLE, FAILED }
 
-internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE }
+internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE, ORDER_GUIDED }
 
 /**
  * 배민 화면 읽기 → 다음 안내 요청 → 위치 확인 → 표시를 잇는다(3.5.4.2). 앱은 누르거나 넘기지 않는다.
@@ -65,6 +65,8 @@ internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE }
  * - 사용자가 누르지 않았는데 같은 창에서 [MAX_AUTOMATIC]번 잇달아 다시 묻게 되면 멈추고, 누르면 다시 시작한다.
  * - 메뉴를 직접 밀어 화면이 옮겨 가면 이 횟수에 넣지 않는다. 대신 누르지 않고 [MAX_SCROLLED]번까지만 따라간다.
  * - 배민은 다음 화면으로 넘어가는 누름을 알려 주지 않을 때가 있다(16.36.1 실측). 그래서 창이 바뀌면 누른 것으로 본다.
+ * - 「주문하기」를 짚은 뒤 다른 창으로 가거나, 같은 창에서 「주문하기」가 없는 화면으로 바뀌면 묻지도 짚지도 않는다.
+ *   장바구니로 돌아오면 이어 간다.
  * - 멈추면 배민이 앞에 있는 동안 이유를 화면에 보인다. 배민을 벗어나면 지운다.
  *
  * 메인 스레드에서만 부른다.
@@ -93,12 +95,16 @@ internal class BaeminGuide(
     private var step = 0
     private var lastLine: String? = null
     private var tapped = false
+    /** 「주문하기」를 짚은 창. */
+    private var ordered: Int? = null
     private var halted: BaeminNotice? = null
     private var notice: BaeminNotice? = null
     private var noticeShown = false
     private var noticeTask: Cancelable? = null
 
-    fun start() {
+    /** [fresh]는 요청이 바뀌었을 때다. 「주문하기」까지 안내한 것을 잊는다. 「이어서 하기」로는 잊지 않는다. */
+    fun start(fresh: Boolean = false) {
+        if (fresh) ordered = null
         automatic = 0
         scrolls = 0
         settle()
@@ -227,6 +233,9 @@ internal class BaeminGuide(
 
     private fun firstRead() {
         if (!output.ready) return schedule(MENU_MS, ::firstRead)
+        val window = source.window()
+        // 주문은 사용자가 정한다. 결제로 넘어간 창은 읽지도 묻지도 않는다.
+        if (ordered != null && window != null && window != ordered) return output.status(BaeminStatus.ORDER_GUIDED)
         val read = source.read(newId()) ?: return again()
         screen = read
         schedule(STABLE_MS, ::secondRead)
@@ -237,6 +246,8 @@ internal class BaeminGuide(
         val id = screen?.snapshotId ?: return again()
         if (!source.unchanged(id)) return again()
         val current = source.read(id) ?: return again()
+        // 창 번호가 그대로여도 「주문하기」가 사라졌으면 장바구니를 떠난 것이다.
+        if (ordered != null && !BaeminOrder.canOrder(current)) return output.status(BaeminStatus.ORDER_GUIDED)
         if (current.window != countedWindow) {
             countedWindow = current.window
             automatic = 0
@@ -273,6 +284,8 @@ internal class BaeminGuide(
     private fun again() {
         screen = null
         if (++tries < MAX_READS) return schedule(READ_AGAIN_MS, ::firstRead)
+        // 결제 화면은 읽지 못하는 것이 맞다. 멈춤 알림을 띄우지 않는다.
+        if (ordered != null && source.window() != null) return output.status(BaeminStatus.ORDER_GUIDED)
         // 다음 화면 변경 알림이 오면 다시 읽는다.
         output.status(BaeminStatus.WAITING_SCREEN)
         notify(BaeminNotice.UNREADABLE)
@@ -299,7 +312,8 @@ internal class BaeminGuide(
 
     private fun receive(answer: MaplessAnswer) {
         request = null
-        val next = answer.action
+        val blocked = if (BaeminOrder.pointsAtOrder(answer.action, answer.screen)) BaeminOrder.blocked(answer.screen) else null
+        val next = if (blocked != null) GuideAction.Stop("SCREEN_BLOCKED", null, blocked) else answer.action
         if (!staysOnScreen(next)) {
             stop()
             output.other(next)
@@ -342,7 +356,10 @@ internal class BaeminGuide(
         val name = "baemin-$step"
         if (now is GuideAction.Highlight && now.tapPolicy == TapPolicy.GUIDE) {
             when (val position = source.locate(now.target, current.snapshotId)) {
-                is Position.Highlight -> output.show(name, line(now), position.bounds, avoid)
+                is Position.Highlight -> {
+                    if (BaeminOrder.pointsAtOrder(now, current)) ordered = current.window
+                    output.show(name, line(now), position.bounds, avoid)
+                }
                 Position.Hold.STALE -> changed()
                 // 가려졌거나 잘렸으면 짚지 않고, 화면이 바뀔 때 다시 확인한다.
                 else -> output.hide()
