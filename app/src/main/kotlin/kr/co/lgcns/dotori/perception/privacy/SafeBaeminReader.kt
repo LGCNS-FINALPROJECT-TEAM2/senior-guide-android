@@ -159,6 +159,8 @@ internal class SafeBaeminReader(
                 requiredOptionLabel = labels.any { it.toString().trim() in listOf("필수", "필수 선택") },
                 minimumOrderLabel = labels.any { "최소주문금액" in it.filterNot(Char::isWhitespace) },
                 addToCartLabel = labels.any { it.toString().trim() == "담기" },
+                scrollingCollection = node.isScrollable && node.collectionInfo != null,
+                textView = node.className?.toString() == "android.widget.TextView",
             )
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i)
@@ -194,9 +196,10 @@ internal class SafeBaeminReader(
             parent.root?.packageName?.toString() == BAEMIN && parentBounds != null &&
             parentBounds.contains(viewport) && viewport.top > parentBounds.top &&
             viewport.bottom == parentBounds.bottom
-        val screen = collectBaeminScreen(snapshotId, viewport, nodes, covers, attachedBottomWindow)
+        val menu = BaeminMenuEvidence.read(nodes, raws)
+        val screen = collectBaeminScreen(snapshotId, viewport, nodes, covers, attachedBottomWindow, menu.detailTitle)
             ?: return fail(Miss.NO_CANDIDATE)
-        val masked = places.forRequest(screen, nodes, raws)
+        val masked = places.forRequest(screen, nodes, raws, menu)
             ?: return fail(if (places.knowsPlace) Miss.UNVERIFIED_LABEL else Miss.PLACE_UNKNOWN)
         return Capture(root.windowId, masked)
     }

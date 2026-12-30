@@ -52,7 +52,10 @@ internal class BaeminPlaces {
     }
 
     /** 주소인지 메뉴인지 판단할 근거가 없는 글자가 후보에 남으면 화면 전체를 보류한다. */
-    fun forRequest(screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>): BaeminScreen? {
+    fun forRequest(
+        screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>,
+        evidence: BaeminMenuEvidence = BaeminMenuEvidence.read(nodes, raw),
+    ): BaeminScreen? {
         val address = addressArea(raw, emptySet(), expand = false) + raw.indices.filter { index ->
             raw[index]?.let { it.place || it.values.any(::isBaeminPlace) } == true
         }
@@ -69,21 +72,46 @@ internal class BaeminPlaces {
             generateSequence(index) { nodes[it].parentIndex }.any { it in addressContainers }
         }
         val menuCards = menuCards(screen, nodes, raw, addressLabels)
-        val menu = pricedMenuLabels(screen, raw, menuCards) + menuLabelsWithAction(screen, nodes, raw, menuCards)
+        val verifiedTitles = verifiedTitles(screen, nodes, raw, evidence, addressLabels)
+        val menu = pricedMenuLabels(screen, raw, menuCards) + menuLabelsWithAction(screen, nodes, raw, menuCards) + verifiedTitles
         val public = screen.candidates.mapNotNull { candidate ->
             val values = raw[candidate.idx]?.values.orEmpty()
             candidate.idx.takeIf { values.isNotEmpty() && values.all { isPublicLabel(it.trim()) } }
         }
         val masked = mask(raw, menu.keys + public, addressLabels) ?: return null
+        val verified = verifiedTitles.any { (index, name) -> masked[index]?.let { name == it.text || name == it.desc } == true }
         val labels = mutableMapOf<Int, BaeminLabel>()
         for (candidate in screen.candidates) {
             val label = masked[candidate.idx] ?: continue
-            if (listOfNotNull(label.text, label.desc).any { it != menu[candidate.idx] && !isPublicLabel(it) }) {
-                return null
-            }
-            labels[candidate.idx] = label
+            fun safe(value: String?) = value == null || value == menu[candidate.idx] || isPublicLabel(value)
+            if (!verified && (!safe(label.text) || !safe(label.desc))) return null
+            // 확인된 메뉴가 있는 화면도 나머지 글자는 각각 가린 뒤에만 보낸다.
+            labels[candidate.idx] = BaeminLabel(label.text.takeIf(::safe) ?: label.text?.let { HIDDEN },
+                label.desc.takeIf(::safe) ?: label.desc?.let { HIDDEN })
         }
         return screen.withLabels(labels)
+    }
+
+    private fun verifiedTitles(
+        screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>,
+        evidence: BaeminMenuEvidence, address: Set<Int>,
+    ): Map<Int, String> = buildMap {
+        fun name(index: Int): String? = raw[index]?.values.orEmpty().map(String::trim).distinct().singleOrNull()
+            ?.takeIf(::isMenuName)
+        val rows = screen.candidates.filter { it.parentIdx in evidence.listCards && it.parentIdx !in address }
+            .groupBy { it.parentIdx }
+        val children = nodes.indices.groupBy { nodes[it].parentIndex }
+        for ((card, row) in rows) {
+            val body = children[card].orEmpty().singleOrNull()?.takeIf { !nodes[it].clickable && !nodes[it].textView }
+            // 상품명은 카드의 첫 글자 묶음 바로 아래에 있다. 그 아래 장식·추천 문구는 후보가 아니다.
+            val titleGroup = if (body == null) card else children[body]?.firstOrNull { !nodes[it].clickable && !nodes[it].textView }
+            val title = row.singleOrNull {
+                it.idx !in address && nodes[it.idx].parentIndex == titleGroup && nodes[it.idx].textView && name(it.idx) != null
+            } ?: continue
+            put(title.idx, requireNotNull(name(title.idx)))
+        }
+        evidence.detailTitle?.takeIf { index -> index !in address && screen.candidates.any { it.idx == index } }
+            ?.let { index -> name(index)?.let { put(index, it) } }
     }
 
     /** 가격이나 담기만으로는 배달지 별명과 메뉴 이름을 구분할 수 없다. */
@@ -248,7 +276,7 @@ internal class BaeminPlaces {
 
     private fun String.compact() = filterNot { it.isWhitespace() || it == '\u00A0' }
 
-    private companion object {
+    companion object {
         val PRICE = Regex("""(?:[1-9]\d{0,7}|[1-9]\d{0,2}(?:,\d{3}){1,2}|0)\s*원""")
         val QUANTITY = Regex("""(?:[1-9]\d?|0)\s*(?:개|잔)""")
         val REDACTED = Regex("""(?:\[(?:가림|이름|잔액)]\s*[,/·]?\s*)+""")

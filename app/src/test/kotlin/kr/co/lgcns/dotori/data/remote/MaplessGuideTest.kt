@@ -10,6 +10,7 @@ import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.parser.BaeminNode
 import kr.co.lgcns.dotori.perception.parser.collectBaeminScreen
 import kr.co.lgcns.dotori.perception.privacy.BaeminLabel
+import kr.co.lgcns.dotori.perception.privacy.BaeminMenuEvidence
 import kr.co.lgcns.dotori.perception.privacy.BaeminPlaces
 import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kr.co.lgcns.dotori.perception.privacy.RawBaeminLabel
@@ -295,6 +296,79 @@ class MaplessGuideTest {
                 }
             }
         }
+    }
+
+    @Test fun actualStyleMenuCollectionKeepsNamesAndMasksUnverifiedLabels() {
+        val viewport = PixelBox(0, 0, 1080, 2400)
+        val collection = PixelBox(0, 200, 1080, 1000)
+        val category = PixelBox(20, 220, 250, 270)
+        val rows = listOf(PixelBox(0, 350, 900, 500), PixelBox(0, 560, 900, 710))
+        val unknown = PixelBox(0, 1150, 600, 1210)
+        val nodes = mutableListOf(BaeminNode(null, viewport), BaeminNode(0, collection, scrollingCollection = true),
+            BaeminNode(1, category, hasLabel = true, textView = true))
+        val raw = mutableListOf(null, null, RawBaeminLabel(category, "추천메뉴", null))
+        rows.forEachIndexed { offset, bounds ->
+            val card = nodes.size
+            val title = PixelBox(20, bounds.top + 10, 350, bounds.top + 60)
+            val cart = PixelBox(500, bounds.top + 70, 750, bounds.top + 120)
+            val mark = PixelBox(380, bounds.top + 10, 490, bounds.top + 50)
+            nodes += BaeminNode(1, bounds, clickable = true)
+            nodes += BaeminNode(card, bounds)
+            nodes += BaeminNode(card + 1, PixelBox(0, bounds.top, 500, bounds.top + 70))
+            nodes += BaeminNode(card + 2, mark)
+            nodes += BaeminNode(card + 3, mark, hasLabel = true, textView = true)
+            nodes += BaeminNode(card + 2, title, hasLabel = true, textView = true)
+            nodes += BaeminNode(card + 1, cart, clickable = true, hasLabel = true)
+            raw += listOf(null, null, null, null, RawBaeminLabel(mark, "가상 장식 문구", null),
+                RawBaeminLabel(title, "가상 상품 $offset", null),
+                RawBaeminLabel(cart, null, "장바구니 담기, 가상 버튼 설명"))
+        }
+        nodes += BaeminNode(0, unknown, clickable = true, hasLabel = true)
+        raw += RawBaeminLabel(unknown, "가상노을쉼터", "가상푸른마루")
+        val places = BaeminPlaces()
+        assertNotNull(places.mask(listOf(RawBaeminLabel(category, "우리집, 현재 위치를 변경할 수 있습니다.", null))))
+        val screen = requireNotNull(collectBaeminScreen("snap-1", viewport, nodes))
+        val safe = requireNotNull(places.forRequest(screen, nodes, raw))
+        learning()
+        assertTrue(ask(safe.toMapless(FOOD, 1)))
+        val json = sent.last().body.toString()
+        assertTrue("가상 상품 0" in json && "가상 상품 1" in json)
+        assertFalse("가상노을쉼터" in json || "가상푸른마루" in json)
+        assertFalse("가상 버튼 설명" in json)
+        assertFalse("가상 장식 문구" in json)
+        val address = raw.toMutableList().apply { this[4] = RawBaeminLabel(rows.first(), "가상 별빛 아파트", "가상노을쉼터", true) }
+        assertNull("배달지 단서가 있는 영역을 메뉴 목록으로 인정하지 않는다", places.forRequest(screen, nodes, address))
+    }
+
+    @Test fun actualStyleMenuDetailKeepsTitleAsNonClickableContext() {
+        val viewport = PixelBox(0, 0, 1080, 2400)
+        val collection = PixelBox(0, 100, 1080, 1800)
+        val photo = PixelBox(0, 120, 1080, 510)
+        val note = PixelBox(20, 520, 400, 570)
+        val titleBlock = PixelBox(0, 580, 900, 680)
+        val title = PixelBox(20, 590, 480, 650)
+        val quantity = PixelBox(20, 700, 300, 750)
+        val action = PixelBox(0, 1900, 1080, 2000)
+        val nodes = listOf(BaeminNode(null, viewport), BaeminNode(0, collection, scrollingCollection = true),
+            BaeminNode(1, photo, clickable = true), BaeminNode(2, photo, hasLabel = true),
+            BaeminNode(1, note, hasLabel = true, textView = true), BaeminNode(1, titleBlock),
+            BaeminNode(5, title, hasLabel = true, textView = true), BaeminNode(1, quantity, hasLabel = true),
+            BaeminNode(0, action, clickable = true, hasLabel = true))
+        val raw = listOf(null, null, null, RawBaeminLabel(photo, null, "메뉴 사진"), RawBaeminLabel(note, "가상 추가 정보", null),
+            null, RawBaeminLabel(title, "가상 상품", null), RawBaeminLabel(quantity, "수량", null), RawBaeminLabel(action, "담기", null))
+        val evidence = BaeminMenuEvidence.read(nodes, raw)
+        assertEquals(6, evidence.detailTitle)
+        val places = BaeminPlaces()
+        assertNotNull(places.mask(listOf(RawBaeminLabel(note, "우리집, 현재 위치를 변경할 수 있습니다.", null))))
+        val screen = requireNotNull(collectBaeminScreen("snap-1", viewport, nodes, menuTitle = evidence.detailTitle))
+        val safe = requireNotNull(places.forRequest(screen, nodes, raw, evidence)).toMapless(FOOD, 1)
+        val sentTitle = safe.elements.single { it.text == "가상 상품" }
+        assertFalse(sentTitle.clickable)
+        assertNull(sentTitle.parentIdx)
+        learning()
+        assertTrue(ask(safe))
+        assertTrue("가상 상품" in sent.last().body.toString())
+        assertFalse("가상 추가 정보" in sent.last().body.toString())
     }
 
     @Test fun onlyLearningStartsAndOthersSendNothing() {
