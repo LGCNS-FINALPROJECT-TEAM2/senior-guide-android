@@ -33,6 +33,12 @@ internal data class RailEnvironment(
 
 internal fun interface GuideSender {
     fun send(request: Request, receive: (Result<String>) -> Unit): Cancelable
+
+    fun sendObserved(request: Request, onResponse: (String?) -> Unit, receive: (Result<String>) -> Unit): Cancelable =
+        send(request) { result ->
+            if (result.isSuccess) onResponse(null)
+            receive(result)
+        }
 }
 
 internal class HttpFailure(val error: GuideHttpError) : IOException()
@@ -55,20 +61,30 @@ internal fun Response.guideBody(): String {
 internal fun httpSender(
     observe: (path: String, status: Int?, trace: String?) -> Unit = { _, _, _ -> },
     dispatch: (() -> Unit) -> Unit,
-) = GuideSender { request, receive ->
-    val call = GuideTransport.client.newCall(request)
-    call.enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) {
-            if (!call.isCanceled()) observe(request.url.encodedPath, null, null)
-            dispatch { receive(Result.failure(e)) }
-        }
-        override fun onResponse(call: Call, response: Response) {
-            observe(request.url.encodedPath, response.code, response.header("X-Trace-Id"))
-            val result = runCatching { response.use { it.guideBody() } }
-            dispatch { receive(result) }
-        }
-    })
-    Cancelable { call.cancel() }
+): GuideSender = object : GuideSender {
+    override fun send(request: Request, receive: (Result<String>) -> Unit) = sendObserved(request, {}, receive)
+
+    override fun sendObserved(
+        request: Request, onResponse: (String?) -> Unit, receive: (Result<String>) -> Unit,
+    ): Cancelable {
+        val call = GuideTransport.client.newCall(request)
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (!call.isCanceled()) observe(request.url.encodedPath, null, null)
+                dispatch { receive(Result.failure(e)) }
+            }
+            override fun onResponse(call: Call, response: Response) {
+                val traceId = response.header("X-Trace-Id")
+                observe(request.url.encodedPath, response.code, traceId)
+                val result = runCatching { response.use { it.guideBody() } }
+                dispatch {
+                    onResponse(traceId)
+                    receive(result)
+                }
+            }
+        })
+        return Cancelable { call.cancel() }
+    }
 }
 
 /** One server instruction. Identity also distinguishes an old callback from a later instruction. */
@@ -86,6 +102,7 @@ internal class GuideSession(
     // Explicit Debug opt-in for servers supporting the scroll result contract.
     private val scrollReportsEnabled: Boolean = false,
     private val onWait: () -> Unit = {},
+    private val testClicks: BaeminTestClicks? = null,
 ) {
     private data class Pending(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
@@ -94,7 +111,9 @@ internal class GuideSession(
         val mapless: MaplessRequest? = null,
         val onAmbiguous: ((GuideAction) -> Unit)? = null,
     )
-    private class MaplessRequest(val screen: MaplessScreen, val answer: (MaplessAnswer) -> Unit)
+    private class MaplessRequest(
+        val screen: MaplessScreen, val clickScreen: BaeminTestClicks.Screen?, val answer: (MaplessAnswer) -> Unit,
+    )
 
     /** 한 앱에 지원 상태를 한 번 물은 기록. 답이 오면 이 안내 동안 다시 묻지 않는다. */
     private class SupportCheck(val packageName: String) {
@@ -165,6 +184,7 @@ internal class GuideSession(
         }
         detachBooking()
         cancelSupportCheck()
+        testClicks?.clear()
         val fields = buildJsonObject {
             putJsonArray("installedApps") { supportedPackages.filter { it in installed }.forEach { add(it) } }
             putJsonObject("input") {
@@ -285,7 +305,8 @@ internal class GuideSession(
             put("screen", payload)
         }
         scrollTurn = null
-        send(Pending(RetryKind.NEXT, screen.snapshotId, fields, null, id(), mapless = MaplessRequest(screen, answer)))
+        val mapless = MaplessRequest(screen, testClicks?.submitted(screen), answer)
+        send(Pending(RetryKind.NEXT, screen.snapshotId, fields, null, id(), mapless = mapless))
         return true
     }
 
@@ -404,7 +425,10 @@ internal class GuideSession(
             if (item.booking == null && (waiting || next)) put("stuck", if (waiting) "WAITING" else item.scrollStuck ?: "NONE")
             item.fields.forEach { (k, v) -> if (!waiting || k != "input") put(k, v) }
         }
-        call = sender.send(request(if (next) "next" else "intent", body)) receive@{ response ->
+        val outgoing = request(if (next) "next" else "intent", body)
+        call = sender.sendObserved(outgoing, { traceId ->
+            if (pending === item && !closed) testClicks?.response(item.mapless?.clickScreen, traceId)
+        }) receive@{ response ->
             if (pending !== item || closed) return@receive
             call = null
             val raw = response.getOrElse {
@@ -564,6 +588,7 @@ internal class GuideSession(
             closed = true
             session = null
             currentGoal = null
+            testClicks?.clear()
             retry.cancel()
             result(action, null)
             return
@@ -582,6 +607,7 @@ internal class GuideSession(
     }
 
     private fun fail(error: GuideHttpError?) {
+        testClicks?.clear()
         pending = null
         flow?.invalidate()
         retry.cancel()
@@ -589,6 +615,7 @@ internal class GuideSession(
     }
 
     fun screenChanged() {
+        testClicks?.clear()
         scrollTurn = null
         flow?.invalidate()
         val old = pending ?: return
@@ -637,6 +664,7 @@ internal class GuideSession(
     }
 
     private fun discardCurrentWork() {
+        testClicks?.clear()
         scrollTurn = null
         detachBooking()
         cancelSupportCheck()

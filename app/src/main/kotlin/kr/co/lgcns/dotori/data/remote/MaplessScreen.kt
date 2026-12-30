@@ -49,6 +49,15 @@ internal class MaplessScreen(
             ?.takeIf { it.canTap && it.bounds.contains(item.bounds) }
     }
 
+    /** Match the observed source or its clickable ancestor to the submitted button. */
+    fun clickedButton(source: PixelBox?, clickableParent: PixelBox?): Int? {
+        if (source == null || !source.valid) return null
+        val bounds = clickableParent ?: source
+        val buttons = elements.filter { it.bounds == bounds && (clickableParent == null || it.canTap) }
+            .mapNotNull(::button).map { it.idx }.distinct()
+        return buttons.singleOrNull()
+    }
+
     /** 보낼 수 없는 화면이면 null이다. 이름 있는 버튼이 하나도 없으면 분석할 수 없는 화면으로 본다. */
     fun payload(width: Int, height: Int): JsonObject? {
         val screen = PixelBox(0, 0, width, height)
