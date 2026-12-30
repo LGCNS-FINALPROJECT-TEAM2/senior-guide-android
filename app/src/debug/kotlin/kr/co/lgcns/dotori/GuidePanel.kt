@@ -39,11 +39,12 @@ internal fun GuidePanel(
     reportScroll: Boolean, chooseReport: (Boolean) -> Unit,
     message: String, accepting: Boolean, options: List<String>, card: kr.co.lgcns.dotori.guide.start.StartCard?,
     cardGoal: String, cardApp: String, cardValues: String?, goal: DotoriApplication.Goal, setup: Boolean, edit: () -> Unit,
-    close: () -> Unit, retry: (() -> Unit)?, send: (String, String, String, GuideInput) -> Unit, launch: () -> Unit,
+    close: () -> Unit, retry: (() -> Unit)?, send: (String, String, String, GuideInput, Boolean) -> Unit, launch: () -> Unit,
 ) {
     var base by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     var input by remember { mutableStateOf("") }
+    var recordTestClicks by remember { mutableStateOf(false) }
 
     Dialog(close, DialogProperties(securePolicy = SecureFlagPolicy.SecureOn, dismissOnClickOutside = false)) {
         Surface {
@@ -61,10 +62,18 @@ internal fun GuidePanel(
                             Checkbox(reportScroll, chooseReport)
                             Text("스크롤 결과 전송 (지원 서버 시험용)")
                         }
-                        Button({ send(base, token, goal.text, GuideInput.valueOf(goal.mode.name)); token = "" }) { Text("요청 전송") }
+                        Row {
+                            Checkbox(recordTestClicks, { recordTestClicks = it })
+                            Text("시험 계정에서만 배민 클릭 기록")
+                        }
+                        Button({
+                            send(base, token, goal.text, GuideInput.valueOf(goal.mode.name), recordTestClicks)
+                            token = ""
+                            recordTestClicks = false
+                        }) { Text("요청 전송") }
                     } else {
                         for (option in options) {
-                            Button({ send("", "", option, GuideInput.BUTTON) }) {
+                            Button({ send("", "", option, GuideInput.BUTTON, false) }) {
                                 Text(when (option) {
                                     "YES" -> "네"
                                     "NO" -> "아니요"
@@ -74,7 +83,7 @@ internal fun GuidePanel(
                         }
                         OutlinedTextField(input, { input = it }, label = { Text("요청 또는 추가 답변") })
                         Button({
-                            send("", "", input.trim(), GuideInput.TEXT)
+                            send("", "", input.trim(), GuideInput.TEXT, false)
                             input = ""
                         }, enabled = input.isNotBlank() && input.trim().length <= 500) { Text("전송") }
                     }
