@@ -39,7 +39,9 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
      * 강조한 대상과 그때의 화면. 다시 읽은 화면의 후보 전체(번호 · 좌표 · 목록 · 가림)가 그대로이고
      * 같은 번호가 같은 자리에 있을 때만 유지한다. 후보 수 · 번호 · 좌표만 같고 다른 화면이면 지운다(12/29 석주님 2차 리뷰).
      */
-    private class Watch(val idx: Int, val target: Box, val candidates: List<BaeminCandidate>, val until: Long)
+    private class Watch(
+        val idx: Int, val target: Box, val candidates: List<BaeminCandidate>, val window: Int?, val until: Long,
+    )
 
     /** 다음 시험 후보를 강조한다. 결과 한 줄을 돌려준다. 메인 스레드에서만 부른다. */
     fun highlightNext(wideRowsOnly: Boolean = false): String {
@@ -71,7 +73,7 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
         return when (val plan = planBaeminHighlight(screen, C1Target(pick.idx), snapshot)) {
             is BaeminHighlight.Show -> {
                 val shown = presenter.show(plan.step, plan.target, "여기를 눌러 보세요", plan.neighbors, plan.keepClear)
-                if (shown) startWatch(Watch(pick.idx, plan.target, screen.candidates, SystemClock.uptimeMillis() + WATCH_LIMIT_MS))
+                if (shown) startWatch(Watch(pick.idx, plan.target, screen.candidates, reader.lastWindowId(), SystemClock.uptimeMillis() + WATCH_LIMIT_MS))
                 if (shown) "후보 ${pick.idx} 강조 ($position/${pool.size})" else "후보 ${pick.idx}: 강조를 그리지 못했어요"
             }
             is BaeminHighlight.Hold -> {
@@ -105,6 +107,7 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
         val screen = reader.readScreen(snapshot)
         val reason = when {
             screen == null -> "배민 화면이 바뀌어"
+            reader.lastWindowId() != current.window -> "배민 창이 바뀌어"
             screen.candidates != current.candidates -> "화면 내용이 바뀌어"
             else -> when (val plan = planBaeminHighlight(screen, C1Target(current.idx), snapshot)) {
                 is BaeminHighlight.Show -> if (plan.target == current.target) null else "대상이 움직여"
