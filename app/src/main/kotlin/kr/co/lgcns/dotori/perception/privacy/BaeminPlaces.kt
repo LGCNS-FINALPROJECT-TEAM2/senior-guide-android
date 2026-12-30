@@ -137,13 +137,13 @@ internal class BaeminPlaces {
             notice.label != null && screen.candidates.none { it.idx == index }
         }
         outside.forEach { (index, notice) -> labels[index] = BaeminLabel(notice.label, null) }
-        return screen.withLabels(labels, notices.values.minOrNull(), outside.mapValues { nodes[it.key].bounds })
+        return screen.withLabels(labels, notices.values.minOrNull(), outside.mapValues { nodes[it.key].bounds }, cart)
     }
 
     /**
      * 「주문하기」가 있는 화면에서 칸마다 주문 상태를 가리기 전 글자로 판정한다.
      * 버튼 밖의 글자는 상태 안내일 수 있어, 뜻을 모르면 [BaeminOrderNotice.UNKNOWN]으로 둔다.
-     * 버튼 안이나 수량 버튼과 한 묶음인 글자는 메뉴 이름일 수 있어 상태를 알리는 말이 있을 때만 본다.
+     * 버튼 안이나 수량 버튼과 한 묶음인 글자는 메뉴 이름일 수 있어 상태를 알리는 말이나 문장일 때만 본다.
      */
     private fun orderNotices(
         screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>,
@@ -152,13 +152,17 @@ internal class BaeminPlaces {
         val orders = screen.candidates.map { it.idx }.filter { index -> values(index).any(ORDER::matches) }
         if (orders.isEmpty()) return emptyMap()
         fun parents(index: Int) = generateSequence(nodes[index].parentIndex) { nodes[it].parentIndex }
+        val byIdx = screen.candidates.associateBy { it.idx }
+        // 주문 버튼 안에 같이 적힌 글자는 메뉴 이름일 수 없다.
+        val orderButtons = orders.map { byIdx.getValue(it).parentIdx ?: it }.toSet()
         fun around(match: (Int) -> Boolean) = nodes.indices.filter(match).flatMap { parents(it).toList() }.toSet()
         val menuRows = around { index -> values(index).any { it in QUANTITY_BUTTONS } } -
             around { index -> index in orders || values(index).any { it == "장바구니" } } - 0
         return buildMap {
             for (index in nodes.indices) {
                 val label = raw[index]?.takeIf { nodes[index].visible && !it.place && it.values.none(::isBaeminPlace) } ?: continue
-                val menu = nodes[index].clickable || parents(index).any { nodes[it].clickable } || nodes[index].parentIndex in menuRows
+                val inOrder = index in orderButtons || parents(index).any { it in orderButtons }
+                val menu = !inOrder && (nodes[index].clickable || parents(index).any { nodes[it].clickable } || nodes[index].parentIndex in menuRows)
                 val found = label.values.map(String::trim).filter(String::isNotEmpty).mapNotNull { value ->
                     BaeminOrderNotice.of(value) ?: BaeminOrderNotice.UNKNOWN.takeIf {
                         !menu && !isPublicLabel(value) && !BaeminOrderNotice.isOrdinary(value) &&

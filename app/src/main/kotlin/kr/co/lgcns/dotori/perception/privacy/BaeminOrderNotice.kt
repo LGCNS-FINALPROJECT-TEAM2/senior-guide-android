@@ -22,6 +22,11 @@ internal enum class BaeminOrderNotice(val label: String?) {
             """종료|마감|끝나|끝났|휴무|휴업|휴일|영업(?!소)|준비중|소진|중단|중지|멈[췄추]|밀려|쉬어|쉽니다|쉬는|""" +
                 """불가(?!리)|문을?닫|다시주문|수없|안돼|안됩|어려[워운]|접수|모자|부족|미달|더담(?:으면|아야)|품절(?!시)"""
         )
+        /** 메뉴 이름은 문장으로 끝나지 않는다. 뜻을 모르는 문장은 상태 안내일 수 있다. 「참치마요」는 문장이 아니다. */
+        private val SENTENCE = Regex(
+            """(?:(?:[아어여해에예네세셔게까지죠와워려돼되봐나가데서고]|지마)요|니다|(?:았|었|했|됐|없|있|않|는|한|된)다|없음|있음|않음|안됨|못함)[.!?~]*$|""" +
+                """받지않|안받(?:음|아)|오픈전|쉼$|지연(?:$|중|되|됩|될)|브레이크|휴점|휴게|폭주|(?:점검|정비|공사|휴식|외출)중"""
+        )
         private val ORDINARY = Regex(
             """영업(?:종료|시간)[^가-힣]*\d{1,2}:\d{2}|품절시[가-힣]*|[\d,]+원만?더담으면(?:무료배달|배달비무료|할인|쿠폰)[가-힣]*|""" +
                 """(?:최소주문금액|총?주문금액|총?결제(?:예정)?금액|배달[팁비]|할인금액|합계|총)(?:[\d,]+[원개])?"""
@@ -35,7 +40,7 @@ internal enum class BaeminOrderNotice(val label: String?) {
                 ORDINARY.matches(value) -> null
                 CLOSED_TEXT.containsMatchIn(value) && !NOT_NOW.containsMatchIn(value) -> CLOSED
                 SHORT_TEXT.containsMatchIn(value) -> SHORT_AMOUNT
-                STATE.containsMatchIn(value) -> UNKNOWN
+                STATE.containsMatchIn(value) || SENTENCE.containsMatchIn(value) -> UNKNOWN
                 else -> null
             }
         }

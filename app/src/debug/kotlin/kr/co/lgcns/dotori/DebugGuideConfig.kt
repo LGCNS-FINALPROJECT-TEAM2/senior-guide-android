@@ -444,6 +444,10 @@ internal class DebugGuideConfig : DotoriApplication() {
                     BaeminNotice.FAILED -> "안내가 멈췄어요. 도토리 앱에서 확인해 주세요."
                 }, null, listOf(upper))
             }
+            override fun misjudged(value: BaeminMisjudge) {
+                trial("오판 $value")
+                if (value == BaeminMisjudge.DONE_BEFORE_ORDER) message = "주문 전 화면인데 완료 답이 와서 안내를 멈췄습니다."
+            }
             override fun status(value: BaeminStatus) {
                 trial("상태 $value")
                 if (canRetry) return

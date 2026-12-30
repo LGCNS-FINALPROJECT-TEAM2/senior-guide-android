@@ -99,7 +99,7 @@ class BaeminCartTest {
         for (label in listOf("최소주문금액 12,000원", "영업 종료 22:00", "품절 시 요청사항", "3,000원 더 담으면 무료배달", "총 주문금액",
             "배달팁 3,000원", "가상로 12", "나만의 아지트로 배달")) for (row in listOf(Row(label), outside(label)))
             assertNull(label, requireNotNull(send(*cart, Row("가상 콩빵"), row, Row("주문하기"))) { label }.orderNotice)
-        for (menu in listOf("쉬림프 피자", "불가리안 샐러드", "가상 콩빵"))
+        for (menu in listOf("쉬림프 피자", "불가리안 샐러드", "가상 콩빵", "체리소다", "족발 중", "요구르트", "바나나맛 라떼 2잔", "옵션 변경"))
             assertNull(menu, requireNotNull(send(*cart, Row(menu), Row("주문하기"))) { menu }.orderNotice)
     }
 
@@ -127,6 +127,22 @@ class BaeminCartTest {
         assertTrue("주문하기" in soldOut.words())
         assertFalse("콩빵" in soldOut.json())
         assertEquals(BaeminOrderNotice.SOLD_OUT, soldOut.orderNotice)
+    }
+
+    @Test fun unknownTextInsideTheOrderButtonIsANotice() {
+        // 메뉴 이름처럼 보여도 주문 버튼 안에 있으면 메뉴가 아니다.
+        for (label in listOf("알 수 없는 안내", "가상 콩빵")) {
+            val child = requireNotNull(send(*cart, Row("주문하기"), Row(label, button = false, inside = true))) { label }
+            assertEquals(label, BaeminOrderNotice.UNKNOWN, child.orderNotice)
+            assertFalse(label in child.json())
+            assertEquals(label, BaeminOrderNotice.UNKNOWN, requireNotNull(send(*cart, Row("주문하기", label))) { label }.orderNotice)
+        }
+        assertNull(requireNotNull(send(*cart, Row("주문하기"), Row("12,000원", button = false, inside = true))).orderNotice)
+    }
+
+    @Test fun cartIsConfirmedOnlyWithEvidence() {
+        assertTrue(requireNotNull(send(*cart, Row("주문하기"))).cart)
+        assertFalse(requireNotNull(send(Row("12,000원"), Row("주문하기"))).cart)
     }
 
     @Test fun ordinaryTextOutsideButtonsIsNotCollected() {

@@ -44,6 +44,9 @@ internal interface BaeminOutput {
     fun other(action: GuideAction)
     fun status(value: BaeminStatus)
 
+    /** 서버 답이 주문 전 화면과 맞지 않았다. 종류만 기록한다. */
+    fun misjudged(value: BaeminMisjudge)
+
     /** 사용자가 요청을 확인했고 배민이 앞에 있는지. 확인 전이나 다른 앱 위에는 멈춤 알림을 띄우지 않는다. */
     val canNotify: Boolean
 
@@ -65,7 +68,7 @@ internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE, OR
  * - 사용자가 누르지 않았는데 같은 창에서 [MAX_AUTOMATIC]번 잇달아 다시 묻게 되면 멈추고, 누르면 다시 시작한다.
  * - 메뉴를 직접 밀어 화면이 옮겨 가면 이 횟수에 넣지 않는다. 대신 누르지 않고 [MAX_SCROLLED]번까지만 따라간다.
  * - 배민은 다음 화면으로 넘어가는 누름을 알려 주지 않을 때가 있다(16.36.1 실측). 그래서 창이 바뀌면 누른 것으로 본다.
- * - 「주문하기」를 짚은 뒤 다른 창으로 가거나, 같은 창에서 「주문하기」가 없는 화면으로 바뀌면 묻지도 짚지도 않는다.
+ * - 「주문하기」를 짚은 뒤 다른 창으로 가거나, 같은 창에서 장바구니임을 확인할 수 없게 되면 묻지도 짚지도 않는다.
  *   장바구니로 돌아오면 이어 간다.
  * - 멈추면 배민이 앞에 있는 동안 이유를 화면에 보인다. 배민을 벗어나면 지운다.
  *
@@ -246,8 +249,8 @@ internal class BaeminGuide(
         val id = screen?.snapshotId ?: return again()
         if (!source.unchanged(id)) return again()
         val current = source.read(id) ?: return again()
-        // 창 번호가 그대로여도 「주문하기」가 사라졌으면 장바구니를 떠난 것이다.
-        if (ordered != null && !BaeminOrder.canOrder(current)) return output.status(BaeminStatus.ORDER_GUIDED)
+        // 창 번호와 「주문하기」가 그대로여도 장바구니임을 확인할 수 없으면 결제로 넘어간 것으로 본다.
+        if (ordered != null && !BaeminOrder.inCart(current)) return output.status(BaeminStatus.ORDER_GUIDED)
         if (current.window != countedWindow) {
             countedWindow = current.window
             automatic = 0
@@ -312,8 +315,12 @@ internal class BaeminGuide(
 
     private fun receive(answer: MaplessAnswer) {
         request = null
-        val blocked = if (BaeminOrder.pointsAtOrder(answer.action, answer.screen)) BaeminOrder.blocked(answer.screen) else null
-        val next = if (blocked != null) GuideAction.Stop("SCREEN_BLOCKED", null, blocked) else answer.action
+        val wrong = BaeminOrder.misjudge(answer.action, answer.screen)
+        if (wrong != null) output.misjudged(wrong)
+        // 완료로 넘기지도, 완료라고 말하지도 않는다. 사용자가 배민을 누르면 다시 묻는다.
+        if (wrong == BaeminMisjudge.DONE_BEFORE_ORDER) return halt(BaeminNotice.FAILED)
+        val next = if (wrong == BaeminMisjudge.ORDER_WHEN_BLOCKED)
+            GuideAction.Stop("SCREEN_BLOCKED", null, BaeminOrder.blocked(answer.screen)) else answer.action
         if (!staysOnScreen(next)) {
             stop()
             output.other(next)
