@@ -970,6 +970,7 @@ class BaeminGuideTest {
         change("장바구니 보기" to 2000, kind = BaeminGuide.Event.CLICK)
         next.last().tap(2, "장바구니 보기")
         window = 8
+        cartTitle = true
         change("수량 늘리기" to 900, "한집배달 주문하기" to 2000, kind = BaeminGuide.Event.CLICK)
         next.last().tap(3, "한집배달 주문하기")
         assertEquals(2000f, visible?.target?.top)
@@ -977,6 +978,7 @@ class BaeminGuideTest {
 
         val asks = next.size
         window = 9
+        cartTitle = false
         change("가상 결제 화면" to 500, kind = BaeminGuide.Event.CLICK)
         repeat(5) { event(BaeminGuide.Event.CLICK); event(BaeminGuide.Event.WINDOW); advance(5_000) }
         assertEquals("주문하기 뒤에는 묻지 않는다", asks, next.size)
@@ -987,6 +989,7 @@ class BaeminGuideTest {
         assertTrue(timers.isEmpty())
 
         window = 8
+        cartTitle = true
         change("수량 늘리기" to 900, "한집배달 주문하기" to 2000, kind = BaeminGuide.Event.WINDOW)
         assertEquals("장바구니로 돌아오면 이어 간다", asks + 1, next.size)
     }
