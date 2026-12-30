@@ -3,6 +3,8 @@ package kr.co.lgcns.dotori
 import java.util.UUID
 import kr.co.lgcns.dotori.data.remote.MaplessAnswer
 import kr.co.lgcns.dotori.data.remote.MaplessScreen
+import kr.co.lgcns.dotori.guide.baemin.BaeminEffect
+import kr.co.lgcns.dotori.guide.baemin.BaeminGuideFlow
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.guide.response.GuideAction
 import kr.co.lgcns.dotori.guide.response.TapPolicy
@@ -66,6 +68,8 @@ internal enum class BaeminStatus { ASKING, GUIDING, WAITING_SCREEN, UNSTABLE }
  * - 메뉴를 직접 밀어 화면이 옮겨 가면 이 횟수에 넣지 않는다. 대신 누르지 않고 [MAX_SCROLLED]번까지만 따라간다.
  * - 배민은 다음 화면으로 넘어가는 누름을 알려 주지 않을 때가 있다(16.36.1 실측). 그래서 창이 바뀌면 누른 것으로 본다.
  * - 멈추면 배민이 앞에 있는 동안 이유를 화면에 보인다. 배민을 벗어나면 지운다.
+ * - [flow]가 있으면 대기(WAIT) · 402 직접 선택(PICK_BY_USER)은 그 흐름으로 보인다(3.4.2.2). 이전 테두리를 먼저 지우고,
+ *   402에는 후보 이름 · 위치 · 번호를 넘기지 않으며, 같은 안내를 다시 받으면 다시 그리지도 읽지도 않는다.
  *
  * 메인 스레드에서만 부른다.
  */
@@ -74,6 +78,7 @@ internal class BaeminGuide(
     private val output: BaeminOutput,
     private val timer: RetryTimer,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val flow: BaeminGuideFlow? = null,
 ) {
     enum class Event { CLICK, SCROLL, CONTENT, WINDOW }
     private enum class State { OFF, SETTLING, ASKED, GUIDING, HALTED }
@@ -152,7 +157,7 @@ internal class BaeminGuide(
     /** 메뉴가 떴다. 표시만 지우고 답은 남겨 두었다가 메뉴가 닫히면 다시 확인해 보인다. */
     fun menuOpened() {
         if (state != State.ASKED && state != State.GUIDING) return
-        output.hide()
+        hide()
         schedule(MENU_MS, ::recheck)
     }
 
@@ -196,8 +201,41 @@ internal class BaeminGuide(
         halted = null
         clearNotice()
         state = next
-        output.hide()
+        hide()
     }
+
+    /** 화면 위 안내를 지운다. 흐름도 지운 것으로 알아 다음 안내를 다시 그린다(읽은 기록은 남긴다). */
+    private fun hide() {
+        output.hide()
+        flow?.cleared()
+    }
+
+    /**
+     * 서버가 같은 요청을 잠깐 뒤 다시 묻겠다고 했다(WAIT). 이전 테두리를 지우고 대기 안내만 보인다.
+     * 요청을 보냈거나 안내 중일 때만 보인다. 재조회 순서는 [kr.co.lgcns.dotori.data.remote.GuideSession]이 그대로 맡는다.
+     */
+    fun waiting(line: String? = null) {
+        val active = flow ?: return
+        if (state != State.ASKED && state != State.GUIDING) return
+        if (!output.ready) return
+        val effects = active.waiting(line)
+        val text = effects.filterIsInstance<BaeminEffect.Waiting>().firstOrNull()?.line
+            ?: line?.takeIf { it.isNotBlank() } ?: BaeminGuideFlow.WAITING
+        apply(effects, "baemin-wait-$step", text)
+    }
+
+    /**
+     * 흐름이 이전 테두리를 지우라고 하면 먼저 지우고, [line]을 말풍선으로 보인다.
+     * 다시 그리기 · 읽기는 [BaeminOutput.show]가 단계([name])마다 한 번만 하므로 같은 응답을 다시 받아도 더 읽지 않는다.
+     * 말풍선을 둘 곳이 없어 못 그렸어도 다음 확인 때 다시 시도하도록 흐름의 결과와 상관없이 보낸다.
+     */
+    private fun apply(effects: List<BaeminEffect>, name: String, line: String) {
+        if (BaeminEffect.ClearHighlight in effects) output.hide()
+        output.show(name, line, null, screen?.let(::avoidOf).orEmpty())
+    }
+
+    private fun avoidOf(current: MaplessScreen): List<PixelBox> =
+        current.localAvoid ?: current.elements.filter { it.canTap || it.text != null || it.desc != null }.map { it.bounds }
 
     private fun settle() {
         drop(State.SETTLING)
@@ -326,7 +364,7 @@ internal class BaeminGuide(
 
     private fun recheck() {
         if (!output.ready) {
-            output.hide()
+            hide()
             return schedule(MENU_MS, ::recheck)
         }
         if (state == State.GUIDING) return render()
@@ -338,17 +376,25 @@ internal class BaeminGuide(
         val current = screen ?: return
         val now = action ?: return
         if (!output.ready) return menuOpened()
-        val avoid = current.localAvoid ?: current.elements.filter { it.canTap || it.text != null || it.desc != null }.map { it.bounds }
+        val avoid = avoidOf(current)
         val name = "baemin-$step"
         if (now is GuideAction.Highlight && now.tapPolicy == TapPolicy.GUIDE) {
             when (val position = source.locate(now.target, current.snapshotId)) {
-                is Position.Highlight -> output.show(name, line(now), position.bounds, avoid)
+                is Position.Highlight -> {
+                    // 대기 · 402 말풍선 뒤에 다시 강조할 때, 흐름도 지금 강조 중인 것을 안다.
+                    flow?.highlight(name, now.target.idx, line(now))
+                    output.show(name, line(now), position.bounds, avoid)
+                }
                 Position.Hold.STALE -> changed()
                 // 가려졌거나 잘렸으면 짚지 않고, 화면이 바뀔 때 다시 확인한다.
-                else -> output.hide()
+                else -> hide()
             }
         } else if (source.unchanged(current.snapshotId)) {
-            output.show(name, line(now), null, avoid)
+            val active = flow
+            if (now is GuideAction.PickByUser && active != null) {
+                // 402: 이전 테두리를 지우고 후보 없이 직접 선택 안내만 보인다.
+                apply(active.directPick(now.say, now.canRetry), name, line(now))
+            } else output.show(name, line(now), null, avoid)
         }
         else changed()
     }

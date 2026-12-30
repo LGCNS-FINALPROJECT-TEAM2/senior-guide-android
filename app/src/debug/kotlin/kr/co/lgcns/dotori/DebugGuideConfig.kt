@@ -2,6 +2,7 @@ package kr.co.lgcns.dotori
 
 import android.content.pm.PackageManager
 import kr.co.lgcns.dotori.guide.start.*
+import kr.co.lgcns.dotori.guide.baemin.BaeminGuideFlow
 import kr.co.lgcns.dotori.guide.engine.GuideTurn
 import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
@@ -145,7 +146,9 @@ internal class DebugGuideConfig : DotoriApplication() {
             scrollReportsEnabled = reportScroll && !useMap,
             onWait = {
                 setGuideWaiting(true)
-                display?.presenter?.waiting()
+                // 배민 안내 요청이면 이전 테두리를 지우고 대기 안내를 보인다. 코레일톡 대기 처리는 그대로 둔다.
+                val guide = baemin
+                if (guide != null) guide.waiting() else display?.presenter?.waiting()
                 message = "서버 응답을 기다리고 있습니다."
             },
             failed = { error ->
@@ -432,7 +435,12 @@ internal class DebugGuideConfig : DotoriApplication() {
         }
         baeminDisplay?.close()
         baeminDisplay = view
-        return BaeminGuide(source, output, timer).also { baemin = it }
+        // 시작 카드 확인(cards)은 ask에서 이미 거른다. 흐름은 대기 · 402 표시와 같은 안내 중복만 맡는다.
+        val flow = BaeminGuideFlow { soundOn }.apply {
+            begin(inTargetApp = true, learning = false)
+            confirm()
+        }
+        return BaeminGuide(source, output, timer, flow = flow).also { baemin = it }
     }
 
     private fun finishBaemin(action: GuideAction) {

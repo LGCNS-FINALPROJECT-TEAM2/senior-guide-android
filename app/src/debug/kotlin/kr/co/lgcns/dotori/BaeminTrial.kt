@@ -118,6 +118,8 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
         stopWatch()
         presenter.hide()
         highlighted = false
+        // 화면 표시 기록만 비운다. 같은 대기 · 402를 다시 누르면 다시 그리고, 같은 문장은 다시 읽지 않는다.
+        flow.cleared()
     }
 
     private fun startWatch(target: Watch) {
