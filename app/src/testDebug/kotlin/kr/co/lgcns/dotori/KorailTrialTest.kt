@@ -8,7 +8,12 @@ import kr.co.lgcns.dotori.interaction.overlay.Box
 import kr.co.lgcns.dotori.perception.resolver.LocalLabel
 import kr.co.lgcns.dotori.perception.resolver.RailChoices
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
+import kr.co.lgcns.dotori.perception.resolver.RailTrainCard
+import kr.co.lgcns.dotori.perception.resolver.RailTrainStops
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
+import kr.co.lgcns.dotori.perception.bounds.ScrollArea
+import kr.co.lgcns.dotori.perception.parser.RailScreenTracker
+import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -24,6 +29,29 @@ class KorailTrialTest {
         labels = ui.mapIndexed { i, item ->
             LocalLabel(item.text, PixelBox(2,i*42,220,i*42+38).takeIf { item.role == "BUTTON" })
         })
+    @Test fun unchangedHomeRetainsArrivalAndDateUntilTheTargetIsLost() {
+        for (arrival in listOf("부산", "대전")) {
+            var draws = 0
+            val overlay = object : HighlightDisplay {
+                override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
+                    draws++
+                    return true
+                }
+                override fun hide() = Unit
+            }
+            val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {})) { KorailV6.map }
+            assertTrue(display.start(target))
+            val screen = frame(home(arrival, other))
+            display.render(screen)
+            assertTrue(display.showsHomeIn(screen.window))
+            assertFalse(display.showsHomeIn(screen.window + 1))
+            display.render(screen)
+            assertEquals(1, draws)
+            display.render(null)
+            assertFalse(display.showsHomeIn(screen.window))
+        }
+    }
+
     @Test fun throughSeatWithManualDateTap() {
         val r = route()
         fun see(ui: List<UiText>) = r.next(frame(ui))
@@ -51,11 +79,56 @@ class KorailTrialTest {
         assertNotNull(KorailTrial.create(KorailV6.map, response.goal))
     }
 
-    @Test fun stationScrollUsesTheMapDirection() {
+    private fun rows(vararg names: String, up: Boolean = true, window: Int = 1): RailTargets {
+        val base = frame(station("도착역", *names))
+        val list = ScrollArea(PixelBox(0, 84, 240, 84 + 42 * names.size), up, true)
+        return base.copy(window = window, station = true, labels = base.labels.mapIndexed { i, label ->
+            if (i < 2) label else label.copy(list = list)
+        })
+    }
+
+    @Test fun stationScrollUsesTheMapDirectionAtTop() {
         val r = route()
         r.next(frame(home("부산", other)))
-        assertEquals(ScrollDirection.DOWN, r.next(frame(station("도착역", "수원")))?.direction)
+        assertEquals(ScrollDirection.DOWN, r.next(rows("수원", "평택", up = false))?.direction)
         assertNull(r.next(frame(station("도착역", "대전")))?.direction)
+    }
+
+    @Test fun stationPassedThenRecovered() {
+        val r = route()
+        r.next(frame(home("부산", other)))
+        val goal = rows("대전", "김천", "구미", "대구")
+        assertNotNull(r.next(goal)?.target)
+        r.highlightShown()
+        val passed = rows("김천", "구미", "대구", "동대구")
+        repeat(2) {
+            val result = requireNotNull(r.next(passed))
+            assertEquals(ScrollDirection.UP, result.direction)
+            assertEquals("위에 있어요. 화면을 내려 주세요", result.say)
+            assertNull(result.target)
+        }
+        assertNotNull(r.next(goal)?.target)
+    }
+
+    @Test fun stationAboveGoalAfterReverseScroll() {
+        val r = route()
+        r.next(frame(home("부산", other)))
+        r.next(rows("수원", "평택", "대전"))
+        assertEquals(ScrollDirection.DOWN, r.next(rows("서울", "수원", "평택"))?.direction)
+    }
+
+    @Test fun noGuessWithoutConsistentEvidence() {
+        val r = route()
+        r.next(frame(home("부산", other)))
+        val middle = rows("김천", "구미", "대구")
+        val unknown = requireNotNull(r.next(middle))
+        assertEquals(ScrollDirection.UNKNOWN, unknown.direction)
+        assertEquals("위아래로 천천히 밀어 주세요", unknown.say)
+        for (next in listOf(middle.copy(window = 2), rows("구미", "김천", "대구"),
+            rows("구미", "대구", "동대구"), frame(station("도착역", "수원")))) {
+            r.next(rows("대전", "김천", "구미"))
+            assertEquals(ScrollDirection.UNKNOWN, r.next(next)?.direction)
+        }
     }
 
     @Test fun onlyUnexpectedNavigationAfterAnActualHighlightCountsAsDeparture() {
@@ -156,11 +229,12 @@ class KorailTrialTest {
             }
             override fun hide() { draws.add(emptyList()) }
         }
-        val reader = TrainReader { _, _, _, result -> callbacks.add(result) }
+        val reader = TrainReader { _, _, _, _, result -> callbacks.add(result) }
         val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {}), reader) { KorailV6.map }
         assertTrue(display.start(target))
         val row = PixelBox(10, 200, 1000, 300)
-        val list = frame(trains).copy(choices = RailChoices(unreadTrains = listOf(row)))
+        display.render(frame(home()))
+        val list = frame(trains).copy(choices = RailChoices(trains = listOf(RailTrainCard(row, false, RailTrainStops()))))
         repeat(4) { display.render(list.copy()) }
         callbacks.single()(listOf(row))
         assertEquals(listOf(row.area()), draws.last())
@@ -200,19 +274,161 @@ class KorailTrialTest {
         val second = PixelBox(10, 195, 300, 265)
         val passengerSeat = PixelBox(15, 130, 65, 200)
         val nextCarSeat = PixelBox(90, 125, 140, 195)
-        val offered = RailChoices(trains = listOf(first), unreadTrains = listOf(second))
+        val known = RailTrainStops(setOf("서울"), setOf("대전"))
+        val unread = RailTrainCard(second, false, RailTrainStops())
+        val offered = RailChoices(trains = listOf(RailTrainCard(first, true, known), unread))
         val list = frame(trains).copy(choices = offered)
+        r.next(frame(home()))
         assertEquals(listOf(first), r.next(list)?.choices)
-        assertEquals(listOf(second), r.next(list)?.unreadTrains)
+        assertEquals(listOf(unread), r.next(list)?.unreadTrains)
         assertNull(r.next(list.copy(scrolling = true)))
         assertEquals(listOf(second), r.next(frame(compactTrains).copy(
-            choices = RailChoices(trains = listOf(second)),
+            choices = RailChoices(trains = listOf(RailTrainCard(second, true, known))),
         ))?.choices)
         assertTrue(r.next(frame(sheet).copy(choices = offered))?.choices.orEmpty().isEmpty())
         val car = frame(seats).copy(choices = RailChoices(seats = listOf(passengerSeat)))
         assertEquals(listOf(passengerSeat), r.next(car)?.choices)
         assertEquals(listOf(nextCarSeat), r.next(car.copy(choices = RailChoices(seats = listOf(nextCarSeat))))?.choices)
         assertNull(r.next(frame(payment).copy(choices = offered)))
+    }
+
+    @Test fun trainSearchClickHidesHomeUntilTheListCanBeReadInTheSameWindow() {
+        val overlay = RecordingHighlight()
+        val spoken = mutableListOf<String>()
+        val display = RailDisplay(overlay, GuideSpeech({ text, _, _ -> spoken.add(text) }, {})) { KorailV6.map }
+        assertTrue(display.start(target))
+        val home = frame(home())
+        val search = requireNotNull(home.labels.single { it.text == "열차 조회" }.button)
+        display.render(home)
+        assertNotNull(overlay.shown)
+        assertFalse(display.tap(requireNotNull(home.labels.single { it.text == "장바구니" }.button)))
+        assertTrue(display.tap(search))
+        assertNull(overlay.shown)
+        assertTrue(display.awaitingTrainList)
+
+        display.render(home)
+        display.render(null)
+        display.render(home)
+        assertNull(overlay.shown)
+
+        val box = PixelBox(10, 220, 320, 300)
+        val train = RailTrainCard(box, true, RailTrainStops(setOf("서울"), setOf("대전")))
+        display.render(frame(trains).copy(choices = RailChoices(trains = listOf(train))))
+        assertFalse(display.awaitingTrainList)
+        assertEquals("e09-pick-train", overlay.shown?.step)
+        assertEquals(listOf(box.area()), overlay.shown?.choices)
+        assertEquals("타실 열차를 골라 주세요", spoken.last())
+    }
+
+    @Test fun trainSearchKeepsWatchingThroughLoadingWithoutAClickEvent() {
+        val overlay = RecordingHighlight()
+        val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {})) { KorailV6.map }
+        assertTrue(display.start(target))
+        display.render(frame(home()))
+        assertTrue(display.watchingTrainSearch)
+
+        display.render(null)
+        assertNull(overlay.shown)
+        assertTrue(display.watchingTrainSearch)
+        display.render(frame(trains))
+        assertEquals("e09-pick-train", overlay.shown?.step)
+        assertFalse(display.watchingTrainSearch)
+    }
+
+    @Test fun seatClickHidesOldChoicesEvenBeforeSelectionIsReported() {
+        val overlay = RecordingHighlight()
+        val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {})) { KorailV6.map }
+        assertTrue(display.start(target))
+        val seat = PixelBox(15, 420, 65, 460)
+        val firstCar = frame(seats).copy(choices = RailChoices(seats = listOf(seat), seatCar = 1))
+        display.render(firstCar)
+        assertEquals(listOf(seat.area()), overlay.shown?.choices)
+
+        val carControl = PixelBox(15, 350, 65, 390)
+        assertFalse(display.tap(carControl))
+        assertEquals(listOf(seat.area()), overlay.shown?.choices)
+        assertTrue(display.tap(seat))
+        assertNull(overlay.shown)
+        display.render(firstCar.copy())
+        assertNull(overlay.shown)
+        display.render(firstCar.copy(choices = RailChoices()))
+        display.render(firstCar.copy())
+        assertNull(overlay.shown)
+
+        // A different car can use exactly the same seat coordinates.
+        val secondCar = firstCar.copy(choices = RailChoices(seats = listOf(seat), seatCar = 2))
+        display.render(secondCar)
+        assertEquals(listOf(seat.area()), overlay.shown?.choices)
+        display.render(secondCar.copy(choices = RailChoices(seatSelected = true)))
+        assertNull(overlay.shown)
+
+        display.render(secondCar)
+        assertEquals(listOf(seat.area()), overlay.shown?.choices)
+        display.render(frame(seats.map { if (it.text == "예매") b("예매") else it })
+            .copy(choices = secondCar.choices))
+        assertNull(overlay.shown)
+    }
+
+    @Test fun leavingSeatsClearsOutlinesAndDiscardsDelayedTrainResult() {
+        val overlay = RecordingHighlight()
+        val delayed = mutableListOf<(List<PixelBox>?) -> Unit>()
+        val reader = TrainReader { _, _, _, _, result -> delayed.add(result) }
+        val display = RailDisplay(overlay, GuideSpeech({ _, _, _ -> }, {}), reader) { KorailV6.map }
+        assertTrue(display.start(target))
+        val row = PixelBox(10, 250, 340, 335)
+        val seat = PixelBox(15, 420, 65, 460)
+        val unread = RailTrainCard(row, available = false, stops = RailTrainStops())
+        display.render(frame(home()))
+        display.render(frame(trains).copy(choices = RailChoices(trains = listOf(unread))))
+        val delayedTrainResult = delayed.single()
+        val seatScreen = frame(seats).copy(choices = RailChoices(seats = listOf(seat)))
+        var current = seatScreen
+        val tracker = RailScreenTracker({ true }, { current }) {}
+        tracker.onStable = { display.render(it) }
+        fun readLater() = checkNotNull(tracker.changed(PrivacyGuard.RAIL, current.window))
+        readLater()()
+        assertEquals(listOf(seat.area()), overlay.shown?.choices)
+        delayedTrainResult(listOf(row))
+        assertEquals(listOf(seat.area()), overlay.shown?.choices)
+
+        val staleSeatRead = readLater()
+        current = frame(payment).copy(window = 2, choices = RailChoices(seats = listOf(seat)))
+        readLater()()
+        assertNull(overlay.shown)
+        current = seatScreen
+        staleSeatRead()
+        delayedTrainResult(listOf(row))
+        assertNull(overlay.shown)
+    }
+
+    private class RecordingHighlight : HighlightDisplay {
+        var shown: HighlightCommand.Show? = null
+        override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
+            shown = command
+            return true
+        }
+        override fun hide() { shown = null }
+    }
+
+    @Test fun trainChoicesUseTheHomeDepartureWhenItWasNotRequested() {
+        val r = route()
+        val matching = PixelBox(10, 120, 300, 190)
+        val wrongDeparture = PixelBox(10, 195, 300, 265)
+        val wrongArrival = PixelBox(10, 270, 300, 340)
+        val missingArrival = PixelBox(10, 345, 300, 415)
+        val list = frame(trains).copy(choices = RailChoices(trains = listOf(
+            RailTrainCard(wrongDeparture, true, RailTrainStops(setOf("용산"), setOf("대전"))),
+            RailTrainCard(wrongArrival, true, RailTrainStops(setOf("서울"), setOf("서대전"))),
+            RailTrainCard(matching, true, RailTrainStops(setOf("서울"), setOf("대전"))),
+            RailTrainCard(missingArrival, true, RailTrainStops(setOf("서울"))),
+        )))
+        val fromUnknown = requireNotNull(r.next(list))
+        assertTrue(fromUnknown.choices.isEmpty())
+        assertTrue(fromUnknown.unreadTrains.isEmpty())
+        r.next(frame(home()))
+        val fromSeoul = requireNotNull(r.next(list))
+        assertEquals(listOf(matching), fromSeoul.choices)
+        assertEquals(listOf(missingArrival), fromSeoul.unreadTrains.map { it.box })
     }
 
     @Test fun doNotRestoreTrainPromptWithoutSameWindowAndCompactHeader() {
@@ -257,7 +473,7 @@ class KorailTrialTest {
     private val trains = listOf(b("이전날"), b("다음날"), b("조회옵션"), b("새로고침"))
     private val compactTrains = listOf(b("이전"), t("서울 출발, 대전 도착"), b("수정"), b("새로고침"), b("장바구니"))
     private val sheet = trains + listOf(b("좌석 선택"), b("바로 예매"), b("운행 정보"), b("일반실"))
-    private val seats = listOf(t("좌석 선택"), t("순방향"), t("창측"), t("내측"), b("예매"), b("닫기"))
+    private val seats = listOf(t("좌석 선택"), t("순방향"), t("창측"), t("내측"), t("예매"), b("닫기"))
     private val reserved = listOf(t("승차권 예약이 완료되었습니다"), b("결제"))
     private val payment = listOf(t("결제할 티켓"))
     private val paid = listOf(t("결제 완료"))

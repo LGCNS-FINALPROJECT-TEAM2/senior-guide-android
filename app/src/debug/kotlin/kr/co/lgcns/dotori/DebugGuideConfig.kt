@@ -4,9 +4,11 @@ import android.content.pm.PackageManager
 import kr.co.lgcns.dotori.guide.start.*
 import kr.co.lgcns.dotori.guide.engine.GuideTurn
 import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
+import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
 import kr.co.lgcns.dotori.interaction.overlay.Box
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.view.WindowManager
 import androidx.compose.runtime.*
@@ -427,13 +429,48 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     override val receivesGuideTaps = true
-    override fun tap(bounds: android.graphics.Rect) { display?.tap(bounds) }
+    override fun tap(bounds: android.graphics.Rect) {
+        val window = trackedRailWindow ?: return
+        val hit = PixelBox(bounds.left, bounds.top, bounds.right, bounds.bottom)
+        val renderer = display ?: return
+        if (!renderer.tap(hit)) return
+        watchTrainSearch()
+        screenChanged(PrivacyGuard.RAIL, window)?.let(::scheduleRefresh)
+    }
+
+    private var trainSearchDeadline = 0L
+    // The list can replace the home contents without a usable click or window event.
+    private val refreshTrainList = Runnable {
+        val renderer = display?.takeIf { it.watchingTrainSearch } ?: return@Runnable
+        if (!canReadScreen || protecting || railReader?.localGuide != true || menu?.canGuide == false) {
+            renderer.finishTrainSearch()
+            trainSearchDeadline = 0L
+            return@Runnable
+        }
+        if (trainSearchDeadline != 0L && SystemClock.uptimeMillis() >= trainSearchDeadline) {
+            renderer.finishTrainSearch()
+        }
+        stable(railReader?.readScreen())
+    }
+
+    private fun watchTrainSearch() {
+        val renderer = display
+        if (renderer?.watchingTrainSearch != true) {
+            trainSearchDeadline = 0L
+            handler.removeCallbacks(refreshTrainList)
+            return
+        }
+        if (!renderer.awaitingTrainList) trainSearchDeadline = 0L
+        else if (trainSearchDeadline == 0L) trainSearchDeadline = SystemClock.uptimeMillis() + 8_000
+        if (!handler.hasCallbacks(refreshTrainList)) handler.postDelayed(refreshTrainList, 250)
+    }
 
     override fun stable(targets: RailTargets?) {
         if (railReader?.localGuide != true || menu?.canGuide == false) return
         if (targets == null) {
-            display?.hide()
+            display?.render(null)
             menu?.invalidateHighlight()
+            watchTrainSearch()
             return
         }
         cards.targetAppShown()
@@ -450,6 +487,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             }
             else -> Unit
         }
+        watchTrainSearch()
     }
 
     private val reread = Runnable { stable(railReader?.readScreen()) }
@@ -459,6 +497,11 @@ internal class DebugGuideConfig : DotoriApplication() {
         if (activeWindow != tracked || display?.showsArrivalIn(tracked) != true) return false
         if (window != tracked) return true
         return owner?.toString() == PrivacyGuard.RAIL && refreshHomeContent(tracked)
+    }
+
+    override fun localHomeBounds(window: Int, activeWindow: Int?): Boolean {
+        if (window != trackedRailWindow || window != activeWindow || display?.showsHomeIn(window) != true) return false
+        return refreshHomeContent(window)
     }
 
     override fun moving(value: Boolean) {
@@ -564,6 +607,8 @@ internal class DebugGuideConfig : DotoriApplication() {
     }
 
     override fun closeGuide() {
+        handler.removeCallbacks(refreshTrainList)
+        trainSearchDeadline = 0L
         handler.removeCallbacks(refreshBooking)
         booking?.close()
         booking = null
