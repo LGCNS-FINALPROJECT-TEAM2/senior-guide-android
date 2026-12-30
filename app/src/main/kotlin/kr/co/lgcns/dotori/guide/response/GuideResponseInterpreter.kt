@@ -83,7 +83,7 @@ object GuideResponseInterpreter {
             else -> GuideAction.NeedImage(r.say)
         }
         WAIT -> waitAction(r.reason, r.retryAfterMs, r.say)
-        STOP -> stop(r.reason, r.say, r.blocked)
+        STOP -> stop(r.reason, r.say, r.blocked, r.sensitiveKind)
         DONE -> GuideAction.Done(r.say, userCancelled = r.reason == USER_CANCELLED)
         else -> unknown("status", r.status)
     }
@@ -178,11 +178,13 @@ object GuideResponseInterpreter {
         else -> GuideAction.Wait(retryAfterMs, reason, say)
     }
 
-    private fun stop(reason: String?, say: String?, blocked: C1Blocked?): GuideAction = when {
+    private fun stop(
+        reason: String?, say: String?, blocked: C1Blocked?, sensitiveKind: String? = null,
+    ): GuideAction = when {
         reason == null -> mismatch("STOP에는 reason이 필요")
         reason == SCREEN_BLOCKED && blocked == null -> mismatch("SCREEN_BLOCKED에는 blocked가 필요")
         reason != SCREEN_BLOCKED && blocked != null -> mismatch("blocked는 SCREEN_BLOCKED일 때만")
-        else -> GuideAction.Stop(reason, say, blocked)
+        else -> GuideAction.Stop(reason, say, blocked, sensitiveKind)
     }
 
     private inline fun <reified T> decode(body: String): T? = try {
