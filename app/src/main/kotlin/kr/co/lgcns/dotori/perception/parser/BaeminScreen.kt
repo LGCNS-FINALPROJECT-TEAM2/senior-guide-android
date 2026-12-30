@@ -40,21 +40,21 @@ internal class BaeminScreen(
     val localAvoid: List<PixelBox>? = null,
     /** 가리기 전 글자로 판정한 주문 상태. null이면 주문을 막는 안내를 찾지 못했다. */
     val orderNotice: BaeminOrderNotice? = null,
-    /** 가리기 전 글자로 장바구니임을 확인했는지. */
-    val cart: Boolean = false,
+    /** 가리기 전 글자에서 버튼 밖의 「장바구니」 제목을 확인했는지. */
+    val cartTitle: Boolean = false,
 ) {
     private val targets = BaeminTargets(snapshotId, viewport, candidates, covers = covers)
 
     /** [notices]는 버튼 밖의 상태 안내다. 누를 수 없는 글자로만 넣는다. */
     fun withLabels(
         masked: Map<Int, BaeminLabel>, orderNotice: BaeminOrderNotice? = null, notices: Map<Int, PixelBox> = emptyMap(),
-        cart: Boolean = false,
+        cartTitle: Boolean = false,
     ): BaeminScreen {
         val added = notices.filter { (idx, box) -> box.valid && viewport.contains(box) && candidates.none { it.idx == idx } }
             .map { (idx, box) -> BaeminCandidate(idx, box, clickable = false) }.take(MAX_CANDIDATES - candidates.size)
         val all = if (added.isEmpty()) candidates else (candidates + added).sortedBy { it.idx }
         val kept = all.map { it.idx }.toSet()
-        return BaeminScreen(snapshotId, viewport, all, covers, masked.filterKeys { it in kept }, localAvoid, orderNotice, cart)
+        return BaeminScreen(snapshotId, viewport, all, covers, masked.filterKeys { it in kept }, localAvoid, orderNotice, cartTitle)
     }
 
     fun onlyCandidate(candidate: BaeminCandidate, label: BaeminLabel) = BaeminScreen(
@@ -68,7 +68,7 @@ internal class BaeminScreen(
     fun matches(other: BaeminScreen): Boolean =
         snapshotId == other.snapshotId && viewport == other.viewport &&
             candidates == other.candidates && covers == other.covers && orderNotice == other.orderNotice &&
-            cart == other.cart
+            cartTitle == other.cartTitle
 
     /**
      * [idx]가 속한 버튼의 글자가 그대로인지 본다. 목록이 바뀌어도 줄의 위치는 같을 수 있다.

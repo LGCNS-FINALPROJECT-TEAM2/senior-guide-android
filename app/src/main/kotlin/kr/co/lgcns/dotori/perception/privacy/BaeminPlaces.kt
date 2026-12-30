@@ -139,7 +139,8 @@ internal class BaeminPlaces {
             notice.label != null && screen.candidates.none { it.idx == index }
         }
         outside.forEach { (index, notice) -> labels[index] = BaeminLabel(notice.label, null) }
-        return screen.withLabels(labels, notices.values.minOrNull(), outside.mapValues { nodes[it.key].bounds }, cart)
+        return screen.withLabels(labels, notices.values.minOrNull(), outside.mapValues { nodes[it.key].bounds },
+            cart && hasCartTitle(nodes, raw))
     }
 
     /**
@@ -159,7 +160,7 @@ internal class BaeminPlaces {
         val orderButtons = orders.map { byIdx.getValue(it).parentIdx ?: it }.toSet()
         fun around(match: (Int) -> Boolean) = nodes.indices.filter(match).flatMap { parents(it).toList() }.toSet()
         val menuRows = around { index -> values(index).any { it in QUANTITY_BUTTONS } } -
-            around { index -> index in orders || values(index).any { it == "장바구니" } } - 0
+            around { index -> index in orders || values(index).any(CART_TITLE::matches) } - 0
         return buildMap {
             for (index in nodes.indices) {
                 val label = raw[index]?.takeIf { nodes[index].visible && !it.place && it.values.none(::isBaeminPlace) } ?: continue
@@ -167,7 +168,7 @@ internal class BaeminPlaces {
                 val menu = !inOrder && (nodes[index].clickable || parents(index).any { nodes[it].clickable } || nodes[index].parentIndex in menuRows)
                 val found = label.values.map(String::trim).filter(String::isNotEmpty).mapNotNull { value ->
                     BaeminOrderNotice.of(value) ?: BaeminOrderNotice.UNKNOWN.takeIf {
-                        !menu && !isPublicLabel(value) && !BaeminOrderNotice.isOrdinary(value) &&
+                        !menu && !isPublicLabel(value) && !CART_TITLE.matches(value) && !BaeminOrderNotice.isOrdinary(value) &&
                             !hasBaeminAddress(value) && hideNames(value) == value
                     }
                 }
@@ -186,12 +187,13 @@ internal class BaeminPlaces {
         val order = screen.candidates.filter { has(it.idx, ORDER::matches) }
             .mapNotNull { item -> (item.parentIdx ?: item.idx).takeIf { it in buttons } }.distinct()
         if (order.size != 1) return false
-        // 다른 화면의 「장바구니」 버튼 안에 든 글자는 제목이 아니다.
-        return nodes.indices.any { index ->
-            nodes[index].visible && has(index) { it == "장바구니" } &&
-                generateSequence(index) { nodes[it].parentIndex }.none { nodes[it].clickable }
-        } ||
-            screen.candidates.any { has(it.idx) { label -> label in QUANTITY_BUTTONS } }
+        return hasCartTitle(nodes, raw) || screen.candidates.any { has(it.idx) { label -> label in QUANTITY_BUTTONS } }
+    }
+
+    /** 버튼 밖에 「장바구니」 제목이 보이는지. 다른 화면의 「장바구니」 버튼 안에 든 글자는 제목이 아니다. */
+    private fun hasCartTitle(nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>): Boolean = nodes.indices.any { index ->
+        nodes[index].visible && raw[index]?.takeUnless { it.place }?.values.orEmpty().any { CART_TITLE.matches(it.trim()) } &&
+            generateSequence(index) { nodes[it].parentIndex }.none { nodes[it].clickable }
     }
 
     private fun verifiedTitles(
@@ -410,6 +412,8 @@ internal class BaeminPlaces {
         fun isMenuName(text: String) = text.length in 1..40 && '\n' !in text && '\r' !in text &&
             !isPublicLabel(text) && maskBaeminLabel(text) == text
 
+        /** 「장바구니」 제목. 「장바구니 1」, 「장바구니(2)」처럼 담은 개수가 붙을 수 있다. 보내도 되는 글자에는 넣지 않는다. */
+        private val CART_TITLE = Regex("""장바구니\s*(?:\d{1,3}개?|\(\s*\d{1,3}개?\s*\))?""")
         const val REACH = 3
         val PLACE_GUIDE = Regex("""현재\s*위치를\s*변경""")
         private val SEARCH_BUTTON = Regex("""^검색\s*버튼(?:\s*,|$)""")
