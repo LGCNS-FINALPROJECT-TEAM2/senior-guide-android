@@ -162,6 +162,11 @@ internal class SafeBaeminReader(
                 scrollingCollection = node.isScrollable && node.collectionInfo != null,
                 textView = node.className?.toString() == "android.widget.TextView",
                 soldOutLabel = labels.any { BaeminPlaces.isSoldOut(it.toString()) },
+                picked = when {
+                    node.isCheckable -> node.isChecked
+                    node.isClickable -> node.isSelected
+                    else -> null
+                },
             )
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i)

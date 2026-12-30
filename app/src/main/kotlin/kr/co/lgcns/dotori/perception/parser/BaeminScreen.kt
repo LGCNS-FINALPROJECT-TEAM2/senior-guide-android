@@ -28,6 +28,8 @@ internal data class BaeminNode(
     val scrollingCollection: Boolean = false,
     val textView: Boolean = false,
     val soldOutLabel: Boolean = false,
+    /** 옵션 등을 골랐는지. 고르는 칸이 아니면 null이다. */
+    val picked: Boolean? = null,
 )
 
 internal class BaeminScreen(
@@ -42,6 +44,8 @@ internal class BaeminScreen(
     val orderNotice: BaeminOrderNotice? = null,
     /** 가리기 전 글자로 장바구니임을 확인했는지. */
     val cart: Boolean = false,
+    /** 고르는 칸의 번호와 골랐는지. 배치가 같은지 볼 때는 쓰지 않는다. */
+    val picks: Map<Int, Boolean> = emptyMap(),
 ) {
     private val targets = BaeminTargets(snapshotId, viewport, candidates, covers = covers)
 
@@ -54,7 +58,7 @@ internal class BaeminScreen(
             .map { (idx, box) -> BaeminCandidate(idx, box, clickable = false) }.take(MAX_CANDIDATES - candidates.size)
         val all = if (added.isEmpty()) candidates else (candidates + added).sortedBy { it.idx }
         val kept = all.map { it.idx }.toSet()
-        return BaeminScreen(snapshotId, viewport, all, covers, masked.filterKeys { it in kept }, localAvoid, orderNotice, cart)
+        return BaeminScreen(snapshotId, viewport, all, covers, masked.filterKeys { it in kept }, localAvoid, orderNotice, cart, picks)
     }
 
     fun onlyCandidate(candidate: BaeminCandidate, label: BaeminLabel) = BaeminScreen(
@@ -149,7 +153,10 @@ internal fun collectBaeminScreen(
         }
     }
     val labels = candidates.mapNotNull { item -> nodes[item.idx].label?.let { item.idx to it } }.toMap()
-    return BaeminScreen(snapshotId, viewport, candidates.toList(), covers, labels)
+    // 체크 상자는 글자 없는 자식 칸일 때가 있어 후보가 아니어도 본다.
+    val picks = nodes.withIndex().filter { it.value.visible && !it.value.editable }
+        .mapNotNull { (index, node) -> node.picked?.let { index to it } }.toMap()
+    return BaeminScreen(snapshotId, viewport, candidates.toList(), covers, labels, picks = picks)
 }
 
 private data class BaeminPopup(val container: Int, val dismiss: Int, val content: Int?) {

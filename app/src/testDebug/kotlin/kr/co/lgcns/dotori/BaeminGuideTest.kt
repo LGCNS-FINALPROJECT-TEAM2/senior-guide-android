@@ -905,6 +905,34 @@ class BaeminGuideTest {
         assertEquals(2000f, visible?.target?.top)
     }
 
+    /** 추가 금액이 없는 옵션은 글자는 그대로이고 체크 표시만 바뀐다. */
+    @Test fun checkMarkAloneAsksOnceAndIsNotSent() {
+        for (childBox in listOf(false, true)) BaeminGuideTest().run {
+            fun options(done: Boolean, ad: String = "광고 가") = page("맵기 보통" to 600, "담기" to 2000, ad = ad).let {
+                // 체크 상자가 줄 자체일 때와, 글자 없는 자식 칸일 때
+                if (childBox) it + BaeminNode(2, PixelBox(900, 620, 980, 700), picked = done)
+                else it.mapIndexed { i, node -> if (i == 2) node.copy(picked = done) else node }
+            }
+            fun body() = next.last().body.toString().replace(next.last().body["snapshotId"].toString(), "")
+            begin(options(false))
+            advance(1_000)
+            next.last().pick()
+            val before = body()
+            event(BaeminGuide.Event.CLICK)
+            advance(5_000)
+            assertEquals("고르지 않았으면 묻지 않는다", 1, next.size)
+            nodes = options(true)
+            event(BaeminGuide.Event.CLICK)
+            advance(5_000)
+            assertEquals("체크만 바뀌어도 한 번 묻는다", 2, next.size)
+            assertFalse("체크 상태는 보내지 않는다", "checked" in body() || "picked" in body())
+            assertEquals("보내는 화면 내용은 그대로다", Regex("\"elements\":\\[.*?]}]").find(before)!!.value,
+                Regex("\"elements\":\\[.*?]}]").find(body())!!.value)
+            next.last().tap(3, "담기")
+            assertEquals(2000f, visible?.target?.top)
+        }
+    }
+
     @Test fun manyDirectPicksDoNotStopTheGuide() {
         begin(page("수량 0개" to 900))
         advance(1_000)
@@ -993,6 +1021,21 @@ class BaeminGuideTest {
             assertTrue(shown.none { it.target != null })
             assertEquals("지금은 주문할 수 없어요", visible!!.message)
         }
+    }
+
+    /** 배민 글자는 가려도 체크 표시가 바뀐 것은 남는다. */
+    @Test fun checkMarkSurvivesHiddenLabels() {
+        val box = PixelBox(0, 800, 1080, 920)
+        val home = PixelBox(20, 50, 400, 120)
+        fun read(done: Boolean): MaplessScreen {
+            val tree = listOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400)), BaeminNode(0, box, clickable = true, hasLabel = true, picked = done))
+            val raw = listOf(null, RawBaeminLabel(box, "담기", null))
+            val places = BaeminPlaces().also { it.mask(listOf(RawBaeminLabel(home, null, "우리집, 현재 위치를 변경할 수 있습니다.", true))) }
+            return places.forRequest(collectBaeminScreen("s", PixelBox(0, 0, 1080, 2400), tree)!!, tree, raw)!!.toMapless(FOOD, 7)
+        }
+        assertEquals(mapOf(1 to true), read(true).picks)
+        assertEquals(mapOf(1 to false), read(false).picks)
+        assertEquals(read(true).elements, read(false).elements)
     }
 
     @Test fun hiddenCartNoticeGoingAwayAsksAgainEvenWithSameVisibleText() {

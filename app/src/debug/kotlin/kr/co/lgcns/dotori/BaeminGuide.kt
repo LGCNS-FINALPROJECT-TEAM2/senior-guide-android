@@ -375,12 +375,13 @@ internal class BaeminGuide(
         else -> false
     }
 
-    /** 옵션이나 수량을 고르면 배치는 그대로이고 글자만 바뀔 수 있어, 물어본 화면과 글자, 주문 상태까지 견준다. */
+    /** 옵션이나 수량을 고르면 배치는 그대로이고 글자나 체크 표시만 바뀔 수 있어, 물어본 화면과 그것들, 주문 상태까지 견준다. */
     private fun movedAfterPick(): Boolean {
         val before = screen ?: return true
         if (!source.unchanged(before.snapshotId)) return true
         val now = source.read(before.snapshotId) ?: return true
-        return now.elements != before.elements || now.orderNotice != before.orderNotice || now.cart != before.cart
+        return now.elements != before.elements || now.picks != before.picks ||
+            now.orderNotice != before.orderNotice || now.cart != before.cart
     }
 
     private fun render() {
