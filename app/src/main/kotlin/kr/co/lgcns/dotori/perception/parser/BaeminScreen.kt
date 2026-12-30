@@ -26,6 +26,11 @@ internal data class BaeminNode(
     /** 세로로 더 스크롤할 수 있는 방향. 세로 목록이 아니면 둘 다 false. */
     val scrollUp: Boolean = false,
     val scrollDown: Boolean = false,
+    /** 잘리기 전 원래 크기(접근성 boundsInParent의 너비 · 높이). 모르면 null. */
+    val fullWidth: Int? = null,
+    val fullHeight: Int? = null,
+    /** 보이는 글자의 지문(같음 비교 전용, 글자 자체는 두지 않음). 글자가 없으면 0. */
+    val labelKey: Int = 0,
 )
 
 internal class BaeminScreen(
@@ -87,7 +92,7 @@ internal fun collectBaeminScreen(
             candidates += BaeminCandidate(index, node.bounds, clickable = true, isPopup = inPopup,
                 coveredOnScreen = (popup != null && inPopup != true) ||
                     optionFooter?.blocks(index, nodes) == true,
-                list = outer)
+                list = outer, cut = node.cut(), labelKey = node.labelKey)
             owners[index] = index
             continue
         }
@@ -98,7 +103,7 @@ internal fun collectBaeminScreen(
         if (owner != null && nodes[owner].bounds.contains(node.bounds)) {
             val inPopup = popupMembership(owner)
             candidates += BaeminCandidate(index, node.bounds, clickable = false, parentIdx = owner,
-                isPopup = inPopup)
+                isPopup = inPopup, labelKey = node.labelKey)
         } else if (owner == null && (node.heading || node.timeSaleLabel || node.optionSheetTitle) &&
             popupMembership(index) == true
         ) {
@@ -107,6 +112,14 @@ internal fun collectBaeminScreen(
         }
     }
     return BaeminScreen(snapshotId, viewport, candidates.toList(), covers)
+}
+
+/** 보이는 크기가 원래 크기보다 1px 넘게 작으면 잘린 것. 원래 크기를 모르면 null. */
+private fun BaeminNode.cut(): Boolean? {
+    val width = fullWidth ?: return null
+    val height = fullHeight ?: return null
+    if (width <= 0 || height <= 0) return null
+    return bounds.right - bounds.left < width - 1 || bounds.bottom - bounds.top < height - 1
 }
 
 private data class BaeminPopup(val container: Int, val dismiss: Int, val content: Int?) {
