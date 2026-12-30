@@ -125,4 +125,19 @@ class BaeminTargetsTest {
         assertEquals(Position.Hold.CLIPPED, current.guidePosition(C1Target(11), "screen-1"))
         assertEquals(Position.Highlight(inside.bounds), current.guidePosition(C1Target(27), "screen-1"))
     }
+
+    // 12/29 석주님 3차 리뷰: 원래 크기를 알면 가장자리 규칙 대신 크기로 판단한다.
+    @Test fun rowTouchingTheListBottomIsHighlightedWhenItKeepsItsFullSize() {
+        val whole = button.copy(bounds = PixelBox(20, 700, 380, 800), cut = false,
+            list = ScrollArea(list, up = false, down = true))
+        val current = BaeminTargets("screen-1", viewport, listOf(whole))
+        assertEquals(Position.Highlight(whole.bounds), current.guidePosition(C1Target(11), "screen-1"))
+    }
+
+    @Test fun rowSmallerThanItsFullSizeIsClippedEvenAwayFromTheListEdge() {
+        // 안쪽 목록은 끝에 닿았지만 바깥 목록에 잘린 경우처럼, 가장자리 규칙으로는 못 잡는 잘림.
+        val cutByOuter = button.copy(cut = true, list = ScrollArea(list, up = true, down = false))
+        val current = BaeminTargets("screen-1", viewport, listOf(cutByOuter))
+        assertEquals(Position.Hold.CLIPPED, current.guidePosition(C1Target(11), "screen-1"))
+    }
 }

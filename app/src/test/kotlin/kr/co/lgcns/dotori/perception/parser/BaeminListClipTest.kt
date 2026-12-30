@@ -5,6 +5,7 @@ import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -59,5 +60,51 @@ class BaeminListClipTest {
         val row = current.candidates.single { it.idx == 3 }
         assertEquals(PixelBox(0, 1000, 1080, 2400), row.list?.bounds)
         assertEquals(Position.Hold.CLIPPED, current.guidePosition(C1Target(3), "screen-1"))
+    }
+
+    // 12/29 석주님 3차 리뷰
+    @Test fun fullyVisibleRowFlushWithTheListBottomIsHighlighted() {
+        val current = requireNotNull(collectBaeminScreen(
+            "screen-1", viewport,
+            listOf(
+                BaeminNode(parentIndex = null, bounds = viewport),
+                BaeminNode(parentIndex = 0, bounds = PixelBox(0, 200, 1080, 2400), scrollDown = true),
+                // 높이 436짜리 행이 목록 아래 끝(2400)에 딱 맞닿음. 원래 높이도 436이라 잘리지 않음.
+                BaeminNode(parentIndex = 1, bounds = PixelBox(0, 1964, 1080, 2400), clickable = true,
+                    fullWidth = 1080, fullHeight = 436),
+            ),
+        ))
+        assertEquals(Position.Highlight(PixelBox(0, 1964, 1080, 2400)), current.guidePosition(C1Target(2), "screen-1"))
+    }
+
+    @Test fun rowCutByAnOuterListIsHeldWhenTheInnerListHasEnded() {
+        val current = requireNotNull(collectBaeminScreen(
+            "screen-1", viewport,
+            listOf(
+                BaeminNode(parentIndex = null, bounds = viewport),
+                BaeminNode(parentIndex = 0, bounds = PixelBox(0, 200, 1080, 2400), scrollDown = true),
+                // 안쪽 목록은 끝까지 내려와 더 스크롤되지 않음. 행은 바깥 목록(화면) 아래에서 잘려 478 중 300만 보임.
+                BaeminNode(parentIndex = 1, bounds = PixelBox(0, 1500, 1080, 2400), scrollUp = true),
+                BaeminNode(parentIndex = 2, bounds = PixelBox(0, 2100, 1080, 2400), clickable = true,
+                    fullWidth = 1080, fullHeight = 478),
+            ),
+        ))
+        assertEquals(Position.Hold.CLIPPED, current.guidePosition(C1Target(3), "screen-1"))
+    }
+
+    @Test fun sameNumbersAndBoundsWithADifferentMenuAreADifferentScreen() {
+        fun read(labelKey: Int) = requireNotNull(collectBaeminScreen(
+            "screen-1", viewport,
+            listOf(
+                BaeminNode(parentIndex = null, bounds = viewport),
+                BaeminNode(parentIndex = 0, bounds = PixelBox(0, 400, 1080, 800), clickable = true),
+                BaeminNode(parentIndex = 1, bounds = PixelBox(40, 420, 600, 480), hasLabel = true, labelKey = labelKey),
+            ),
+        ))
+        val before = read(labelKey = 11)
+        val after = read(labelKey = 22)
+        assertFalse(before.candidates == after.candidates)
+        assertFalse(before.matches(after))
+        assertEquals(before.candidates.map { it.idx to it.bounds }, after.candidates.map { it.idx to it.bounds })
     }
 }

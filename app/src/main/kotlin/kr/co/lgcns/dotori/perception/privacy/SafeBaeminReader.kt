@@ -33,6 +33,9 @@ internal class SafeBaeminReader(
         sentScreen = null
     }
 
+    /** 마지막으로 읽은 배민 창 번호. 강조 감시가 창이 바뀌었는지 볼 때 쓴다. */
+    fun lastWindowId(): Int? = sentScreen?.windowId
+
     fun guidePosition(target: C1Target, snapshotId: String): Position {
         val previous = sentScreen ?: return Position.Hold.STALE
         if (previous.screen.snapshotId != snapshotId) return Position.Hold.STALE
@@ -84,6 +87,9 @@ internal class SafeBaeminReader(
             val index = nodes.size
             val bounds = Rect().also(node::getBoundsInScreen).box()
             val (scrollUp, scrollDown) = verticalScroll(node, bounds)
+            // 화면 좌표는 부모 · 화면에 잘린 크기라, 잘리기 전 크기를 따로 읽는다(View는 그리기 영역 전체).
+            @Suppress("DEPRECATION")
+            val full = Rect().also(node::getBoundsInParent)
             nodes += BaeminNode(
                 parentIndex = parent,
                 bounds = bounds,
@@ -102,6 +108,10 @@ internal class SafeBaeminReader(
                 addToCartLabel = labels.any { it.toString().trim() == "담기" },
                 scrollUp = scrollUp,
                 scrollDown = scrollDown,
+                fullWidth = full.width().takeIf { it > 0 },
+                fullHeight = full.height().takeIf { it > 0 },
+                // 같은 자리에 다른 메뉴가 떴는지만 가린다. 글자는 남기지 않고 메모리 안의 같음 비교에만 쓴다.
+                labelKey = labels.joinToString("\u0000").hashCode(),
             )
             for (i in 0 until node.childCount) {
                 if (!visit(node.getChild(i) ?: return false, index, depth + 1)) return false
