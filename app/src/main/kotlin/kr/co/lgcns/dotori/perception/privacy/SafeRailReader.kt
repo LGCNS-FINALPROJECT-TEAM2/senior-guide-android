@@ -138,7 +138,9 @@ internal class SafeRailReader(
     // Only the general app needs a screen marker. Never export search text or station names.
     fun readScreen(): RailTargets? = try { collect(detectStation = true) } catch (_: SecurityException) { null }
 
-    private data class Owner(val id: Int, val box: PixelBox, val visible: Boolean, val list: ScrollArea?)
+    private data class Owner(
+        val id: Int, val box: PixelBox, val visible: Boolean, val list: ScrollArea?, val selected: Boolean,
+    )
 
     private fun Rect.box() = PixelBox(left, top, right, bottom)
     private fun AccessibilityNodeInfo.box() = Rect().also(::getBoundsInScreen).box()
@@ -171,6 +173,7 @@ internal class SafeRailReader(
         val entries = if (detectStation) VisibleRailList(itemKeys) else null
         val lists = java.util.IdentityHashMap<ScrollArea, Int>()
         val choices = if (detectStation && localGuide) RailChoiceCollector() else null
+        var stationSearchBounds: PixelBox? = null
         var remaining = 600
         fun visit(
             node: AccessibilityNodeInfo, button: Owner?, area: ScrollArea?, depth: Int,
@@ -179,9 +182,9 @@ internal class SafeRailReader(
             if (--remaining < 0 || depth > 40 || node.packageName?.toString() != PrivacyGuard.RAIL) return false
             if (node.isEditable) {
                 if (booking != null || notice != null) return false
-                // Do not read text, contentDescription, bounds or descendants of any input.
-                if (node.childCount != 0) {
-                    return guard.skipWrappedSearch(
+                // The guarded station search contributes only local geometry. Never read its value or children.
+                val stationSearch = if (node.childCount != 0) {
+                    guard.skipWrappedSearch(
                         password = node.isPassword,
                         marked = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive,
                         visible = node.isVisibleToUser, focused = node.isFocused,
@@ -189,13 +192,14 @@ internal class SafeRailReader(
                         showingHint = node.isShowingHintText, hasHint = { node.hintText != null },
                         hasSelection = { node.textSelectionStart != -1 || node.textSelectionEnd != -1 },
                     )
-                }
-                return guard.skipSearch(
+                } else guard.skipSearch(
                     password = node.isPassword,
                     marked = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive,
                     leaf = node.childCount == 0, visible = node.isVisibleToUser,
                     focused = node.isFocused, showingHint = node.isShowingHintText,
                 ) { node.hintText }
+                if (stationSearch && localGuide) stationSearchBounds = node.box().takeIf { it.valid }
+                return stationSearch
             }
             if (sensitive(node)) return false
             val list = if (node.isScrollable) {
@@ -219,7 +223,7 @@ internal class SafeRailReader(
             ) choices.trainRow(node.box(), list.bounds) else trainRow
             val owner = when {
                 !node.isEnabled -> null
-                node.isClickable -> Owner(remaining, node.box(), node.isVisibleToUser, list)
+                node.isClickable -> Owner(remaining, node.box(), node.isVisibleToUser, list, node.isSelected)
                 else -> button
             }
             if (node.isVisibleToUser || owner?.list != null) {
@@ -245,9 +249,9 @@ internal class SafeRailReader(
                         }
                     }
                     if (node.isVisibleToUser && label.length in 1..160 && choices != null) {
-                        if (row != null) choices.trainLabel(row, label)
+                        if (row != null) choices.trainLabel(row, label, node.box())
                         if (owner?.list != null && owner.visible && owner.list.bounds.contains(owner.box)) {
-                            choices.seat(owner.box, label, node.isSelected)
+                            choices.seat(owner.box, label, owner.selected || node.isSelected)
                         }
                     }
                     if (detectStation && node.isVisibleToUser && label.length in 1..160) {
@@ -255,7 +259,7 @@ internal class SafeRailReader(
                             it.visible && (it.list == null || it.list.bounds.contains(it.box))
                         }
                         if (visible != null && ("바꾸기" in label || "교환" in label)) swapBounds += visible.box
-                        if (localGuide) local += LocalLabel(label.trim(), visible?.box, visible?.id)
+                        if (localGuide) local += LocalLabel(label.trim(), visible?.box, visible?.id, visible?.list)
                     }
                     val control = RailControl.match(label) ?: continue
                     if (owner == null) continue
@@ -285,7 +289,8 @@ internal class SafeRailReader(
         return RailTargets(root.windowId, viewport, if (station) emptyList() else hits, covers, station = station,
             labels = local, swapBounds = swapBounds.toList(),
             visibleList = entries?.finish(root.windowId, viewport, covers, station),
-            choices = if (station) RailChoices() else choices?.finish(viewport, covers) ?: RailChoices())
+            choices = if (station) RailChoices() else choices?.finish(viewport, covers) ?: RailChoices(),
+            stationSearchBounds = stationSearchBounds?.takeIf { station && viewport.contains(it) })
     }
 }
 

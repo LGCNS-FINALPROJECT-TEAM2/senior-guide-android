@@ -38,7 +38,13 @@ class GuideFeedbackTest {
     private var visible = false
     private var stops = 0
     private var finish: (() -> Unit)? = null
-    private val speech = GuideSpeech({ _, _, done -> finish = done }, { stops++; finish = null })
+    private var started: (() -> Unit)? = null
+    private var requests = 0
+    private val speech = GuideSpeech({ _, start, done ->
+        requests++
+        started = start
+        finish = done
+    }, { stops++; finish = null })
     private val display = RailDisplay(object : HighlightDisplay {
         override fun show(command: HighlightCommand.Show, neighbors: List<Box>, keepClear: List<Box>): Boolean {
             visible = true
@@ -46,6 +52,22 @@ class GuideFeedbackTest {
         }
         override fun hide() { visible = false }
     }, speech) { null }
+
+    @Test fun cancelledBeforeStartRetriesButStartedSpeechDoesNotRepeat() {
+        fun show() = display.presenter.show("e04-date", Box(10f, 20f, 300f, 120f), "날짜를 누르세요")
+        assertTrue(show())
+        assertTrue(display.presenter.show("e04-date", Box(10f, 24f, 300f, 124f), "날짜를 누르세요"))
+        assertEquals(1, requests)
+        val delayed = checkNotNull(started)
+        display.hide()
+        delayed()
+        assertTrue(show())
+        assertEquals(2, requests)
+        checkNotNull(started).invoke()
+        display.hide()
+        assertTrue(show())
+        assertEquals(2, requests)
+    }
 
     @Test fun leavingScreenStopsBubbleEvenWithoutNextScreen() {
         assertTrue(display.presenter.showBubble("direct", "직접 골라 주세요"))
