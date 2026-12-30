@@ -21,28 +21,35 @@ import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
+import java.time.Instant
 
 /** 커넥톰 없는 앱: 지원 상태 응답과 다음 안내 응답을 재생한다. 화면과 메뉴는 가상 값이다. */
 class MaplessGuideTest {
-    private class Sent(val request: Request, val callback: (Result<String>) -> Unit) {
+    private class Sent(
+        val request: Request, val callback: (Result<String>) -> Unit, val observed: (String?) -> Unit = {},
+    ) {
         var cancelled = false
         val path get() = request.url.encodedPath
         val body: JsonObject by lazy {
             Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
         }
-        fun reply(status: String, extra: JsonObjectBuilder.() -> Unit = {}) = callback(Result.success(buildJsonObject {
-            put("sessionId", "s")
-            put("status", status)
-            for (k in listOf("requestId", "utteranceId", "snapshotId")) body[k]?.let { put(k, it) }
-            extra()
-        }.toString()))
+        fun reply(status: String, traceId: String? = null, extra: JsonObjectBuilder.() -> Unit = {}) {
+            observed(traceId)
+            callback(Result.success(buildJsonObject {
+                put("sessionId", "s")
+                put("status", status)
+                for (k in listOf("requestId", "utteranceId", "snapshotId")) body[k]?.let { put(k, it) }
+                extra()
+            }.toString()))
+        }
         fun support(value: String, reason: String? = null) = callback(Result.success(buildJsonObject {
             put("package", request.url.pathSegments.last())
             put("category", JsonNull)
             put("support", value)
             put("reason", reason)
         }.toString()))
-        fun guide(idx: Int = 2, text: String = "담기", source: String = "AI", confidence: Double = 0.95) = reply("GUIDE") {
+        fun guide(idx: Int = 2, text: String = "담기", source: String = "AI", confidence: Double = 0.95,
+                  traceId: String? = null) = reply("GUIDE", traceId) {
             put("source", source)
             put("confidence", confidence)
             put("say", "담기를 눌러 주세요")
@@ -55,14 +62,22 @@ class MaplessGuideTest {
     private val errors = mutableListOf<GuideHttpError?>()
     private val decisions = mutableListOf<AppSupport>()
     private val answers = mutableListOf<MaplessAnswer>()
+    private val clickLogs = mutableListOf<String>()
+    private val clicks = BaeminTestClicks(clickLogs::add)
+    private val clickedAt = Instant.parse("2026-12-29T06:12:03.456Z")
     private var tick: (() -> Unit)? = null
     private val session = GuideSession(
         GuideTransport.Connection.create("https://example.test", "a.b.c")!!,
-        GuideSender { request, callback ->
-            Sent(request, callback).also { sent += it }.let { item -> Cancelable { item.cancelled = true } }
+        object : GuideSender {
+            override fun send(request: Request, receive: (Result<String>) -> Unit) = sendObserved(request, {}, receive)
+            override fun sendObserved(request: Request, onResponse: (String?) -> Unit,
+                                      receive: (Result<String>) -> Unit): Cancelable {
+                val item = Sent(request, receive, onResponse).also { sent += it }
+                return Cancelable { item.cancelled = true }
+            }
         },
         RetryTimer { _, task -> tick = task; Cancelable { tick = null } },
-        { action, _ -> results += action }, { errors += it }, {}, {},
+        { action, _ -> results += action }, { errors += it }, {}, {}, testClicks = clicks,
     )
     private val env = RailEnvironment("16.33.1", 26001179, 1.3f, 1080, 2400)
 
@@ -546,6 +561,78 @@ class MaplessGuideTest {
         session.screenChanged()
         poll.guide()
         assertTrue(answers.isEmpty())
+    }
+
+    @Test fun clickUsesTheObservedButtonAndFirstTraceAcrossWait() {
+        learning()
+        val option = button(1, "옵션", 200)
+        val label = text(7, "가상 옵션", 1, 220)
+        assertTrue(ask(screen(title, option, label, button(2, "담기", 400))))
+        sent.last().reply("WAIT", "0123456789abcdef") { put("reason", "AI_PENDING"); put("retryAfterMs", 300) }
+        tick!!()
+        sent.last().guide(idx = 2, traceId = "1111222233334444")
+        clicks.activeWindowChanged(1)
+
+        // The user tapped the other button via its child label.
+        clicks.clicked(1, clickedAt, label.bounds, option.bounds)
+        assertEquals(buildJsonObject {
+            put("time", "2026-12-29T15:12:03.456+09:00")
+            put("trace_id", "0123456789abcdef")
+            put("app", FOOD)
+            put("tapped_idx", 1)
+        }, Json.parseToJsonElement(clickLogs.single()))
+    }
+
+    @Test fun ambiguousClickAndMissingFirstHeaderStayUnknownAndNull() {
+        learning()
+        val option = button(1, "옵션", 200)
+        assertTrue(ask(screen(option, button(3, "다른 옵션", 200), button(2, "담기", 400))))
+        sent.last().reply("WAIT") { put("reason", "AI_PENDING"); put("retryAfterMs", 300) }
+        tick!!()
+        sent.last().guide(traceId = "1111222233334444")
+
+        clicks.clicked(1, Instant.parse("2026-12-29T15:12:03Z"), option.bounds, option.bounds)
+        val logged = Json.parseToJsonElement(clickLogs.single()).jsonObject
+        assertEquals(buildJsonObject {
+            put("time", "2026-12-30T00:12:03.000+09:00")
+            put("trace_id", JsonNull)
+            put("app", FOOD)
+            put("tapped_idx", "UNKNOWN")
+        }, logged)
+    }
+
+    @Test fun clickAfterContentChangeDoesNotReuseAButtonNumber() {
+        learning()
+        assertTrue(ask())
+        sent.last().guide()
+        clicks.contentChanged(1)
+        clicks.clicked(1, clickedAt, menu.elements[1].bounds, null)
+        assertEquals(JsonPrimitive("UNKNOWN"), Json.parseToJsonElement(clickLogs.single()).jsonObject["tapped_idx"])
+    }
+
+    @Test fun cancelledScreenAndUnrelatedWindowsCannotProduceClickRecords() {
+        learning()
+        assertTrue(ask())
+        val pending = sent.last()
+        clicks.clicked(9, clickedAt, menu.elements[1].bounds, null)
+        session.interrupt()
+        pending.guide(traceId = "0123456789abcdef")
+        clicks.clicked(1, clickedAt, menu.elements[1].bounds, null)
+        assertTrue(clickLogs.isEmpty())
+    }
+
+    @Test fun invalidHeaderIsNotLoggedAndNewWindowClearsTheOldScreen() {
+        learning()
+        assertTrue(ask())
+        sent.last().guide(traceId = "unexpected-header-value")
+        clicks.clicked(1, clickedAt, menu.elements[1].bounds, null)
+        assertEquals(JsonNull, Json.parseToJsonElement(clickLogs.single()).jsonObject["trace_id"])
+
+        assertTrue(ask(screen(button(2, "담기", 400), snapshot = "snap-2")))
+        sent.last().guide()
+        clicks.activeWindowChanged(9)
+        clicks.clicked(1, clickedAt, menu.elements[1].bounds, null)
+        assertEquals(1, clickLogs.size)
     }
 
     @Test fun targetOutsideThisScreenIsRejected() {
