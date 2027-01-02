@@ -4,6 +4,7 @@ import kotlinx.serialization.json.*
 import kr.co.lgcns.dotori.data.remote.*
 import kr.co.lgcns.dotori.guide.highlight.HighlightCommand
 import kr.co.lgcns.dotori.guide.highlight.HighlightDisplay
+import kr.co.lgcns.dotori.guide.baemin.BaeminGuideFlow
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.guide.response.GuideAction
 import kr.co.lgcns.dotori.guide.wait.Cancelable
@@ -114,6 +115,7 @@ class BaeminGuideTest {
             Sent(request, callback).also { sent += it }.let { item -> Cancelable { item.cancelled = true } }
         },
         timer, { action, _ -> results += action }, { guide.halt() }, {}, {},
+        onWait = { guide.waiting() },
     )
     private val shown = mutableListOf<HighlightCommand.Show>()
     private var visible: HighlightCommand.Show? = null
@@ -158,7 +160,7 @@ class BaeminGuideTest {
             notices += value
             display.show("notice-${notices.size}", value.name, null, emptyList())
         }
-    }, timer)
+    }, timer, flow = BaeminGuideFlow { soundOn }.apply { begin(inTargetApp = true, learning = false); confirm() })
 
     private val next get() = sent.filter { it.request.url.encodedPath == "/v1/guide/next" }
     private fun event(kind: BaeminGuide.Event) = guide.event(kind)
@@ -489,6 +491,63 @@ class BaeminGuideTest {
         advance(1_000)
         assertNotNull(visible)
         assertNull(visible!!.target)
+    }
+
+    /** 강조를 받은 뒤 다음 화면에서 서버가 WAIT를 주면 테두리 없이 대기 말풍선만 남는다(3.4.2.2). */
+    private fun guideThenWait() {
+        // 「주문하기」 안내 뒤에는 결제 차단이 적용되므로 일반 메뉴 후보로 전환을 확인한다.
+        begin(page("가상 메뉴" to 2000))
+        advance(1_000)
+        next.single().tap(2, "가상 메뉴")
+        assertNotNull(visible?.target)
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        assertEquals(2, next.size)
+        next.last().reply("WAIT") { put("reason", "AI_PENDING"); put("retryAfterMs", 300) }
+    }
+
+    @Test fun waitAfterGuideClearsBorderAndShowsWaitingOnce() {
+        guideThenWait()
+        assertNull("이전 테두리 0건", visible?.target)
+        assertEquals(BaeminGuideFlow.WAITING, visible?.message)
+        assertEquals(2, spoken.size)
+        // 재조회도 WAIT면 같은 대기로 보아 더 읽지 않는다.
+        advance(5_000)
+        assertEquals(3, next.size)
+        next.last().reply("WAIT") { put("reason", "AI_PENDING"); put("retryAfterMs", 300) }
+        assertNull(visible?.target)
+        assertEquals("같은 응답을 다시 받아도 추가 발화 0회", 2, spoken.size)
+    }
+
+    @Test fun waitAfterGuideIsSilentWhenSoundIsOff() {
+        soundOn = false
+        guideThenWait()
+        assertNull(visible?.target)
+        assertEquals(BaeminGuideFlow.WAITING, visible?.message)
+        assertTrue("무음에서 발화 0회", spoken.isEmpty())
+    }
+
+    @Test fun pickAfterGuideClearsBorderAndShowsNoCandidate() {
+        begin(page("가상 메뉴" to 2000))
+        advance(1_000)
+        next.single().tap(2, "가상 메뉴")
+        assertNotNull(visible?.target)
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        next.last().pick()
+        assertNull("402에는 후보 위치를 넘기지 않는다", visible?.target)
+        assertEquals("직접 골라 주세요", visible?.message)
+        assertEquals(2, spoken.size)
+        // 같은 화면을 다시 확인해도 다시 읽지 않는다.
+        event(BaeminGuide.Event.CONTENT)
+        advance(1_000)
+        assertNull(visible?.target)
+        assertEquals("같은 응답 재확인에 추가 발화 0회", 2, spoken.size)
+        // 다시 GUIDE를 받으면 지금 화면에서 확인한 대상만 강조한다.
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        next.last().tap(2, "가상 메뉴")
+        assertEquals(Box(0f, 2000f, 1080f, 2120f), visible?.target)
     }
 
     @Test fun soundOffShowsWithoutSpeech() {

@@ -4,6 +4,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
+import kr.co.lgcns.dotori.guide.baemin.BaeminEffect
+import kr.co.lgcns.dotori.guide.baemin.BaeminGuideFlow
 import android.widget.Toast
 import kr.co.lgcns.dotori.interaction.overlay.Box
 import kr.co.lgcns.dotori.guide.highlight.BaeminHighlight
@@ -31,6 +33,8 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
         HighlightOverlay(service, service.getSystemService(WindowManager::class.java), service::avoid),
     )
     private var turn = 0
+    /** 마지막으로 그린 것이 시험 강조(테두리)인지. 대기 · 402 말풍선만 남아 있으면 false. */
+    private var highlighted = false
     private var next = 0
     private val handler = Handler(Looper.getMainLooper())
     private var watch: Watch? = null
@@ -49,6 +53,7 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
         val snapshot = "baemin-lab-" + (++turn)
         val screen = reader.readScreen(snapshot) ?: run {
             presenter.hide()
+            highlighted = false
             return "배민 화면을 읽지 못했어요. " + whyUnread()
         }
         val labels = screen.candidates.filter { !it.clickable && it.parentIdx != null }
@@ -65,6 +70,7 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
         }
         if (pool.isEmpty()) {
             presenter.hide()
+            highlighted = false
             return "이 화면에는 시험할 후보가 없어요."
         }
         val pick = pool[next % pool.size]
@@ -73,20 +79,47 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
         return when (val plan = planBaeminHighlight(screen, C1Target(pick.idx), snapshot)) {
             is BaeminHighlight.Show -> {
                 val shown = presenter.show(plan.step, plan.target, "여기를 눌러 보세요", plan.neighbors, plan.keepClear)
+                highlighted = shown
                 if (shown) startWatch(Watch(pick.idx, plan.target, screen.candidates, reader.lastWindowId(), SystemClock.uptimeMillis() + WATCH_LIMIT_MS))
                 if (shown) "후보 ${pick.idx} 강조 ($position/${pool.size})" else "후보 ${pick.idx}: 강조를 그리지 못했어요"
             }
             is BaeminHighlight.Hold -> {
                 presenter.hide()
+                highlighted = false
                 "후보 ${pick.idx} 보류: ${plan.reason} ($position/${pool.size})"
             }
         }
+    }
+
+    /** 3.4.2.2 대기 · 402로 바꿔 본다. 이전 강조가 지워지고 말풍선 한 줄만 남는지 본다(읽기는 하지 않는다). */
+    private val flow = BaeminGuideFlow(soundOn = { false }).also {
+        it.begin(inTargetApp = true, learning = false)
+        it.confirm()
+    }
+
+    fun switchTo(direct: Boolean): String {
+        stopWatch()
+        if (highlighted && presenter.isShowing) flow.highlight("lab-$turn", turn, "여기를 눌러 보세요")
+        highlighted = false
+        val effects = if (direct) flow.directPick(null, canRetry = true) else flow.waiting(null)
+        if (effects.isEmpty()) return "같은 화면을 다시 받아 바꾼 것이 없어요(다시 읽지 않음)."
+        val notes = mutableListOf<String>()
+        for (effect in effects) when (effect) {
+            BaeminEffect.ClearHighlight -> { presenter.hide(); notes += "이전 강조 지움" }
+            is BaeminEffect.DirectPick -> { presenter.showBubble("baemin-direct", effect.line); notes += "402 「${effect.line}」" }
+            is BaeminEffect.Waiting -> { presenter.showBubble("baemin-wait", effect.line); notes += "대기 「${effect.line}」" }
+            else -> Unit
+        }
+        return notes.joinToString(" → ")
     }
 
     /** 테두리를 지우고 화면 감시도 멈춘다. 이 뒤에는 저절로 다시 그리지 않는다. */
     fun hide() {
         stopWatch()
         presenter.hide()
+        highlighted = false
+        // 화면 표시 기록만 비운다. 같은 대기 · 402를 다시 누르면 다시 그리고, 같은 문장은 다시 읽지 않는다.
+        flow.cleared()
     }
 
     private fun startWatch(target: Watch) {
@@ -125,6 +158,7 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
     private fun clear(reason: String) {
         stopWatch()
         presenter.hide()
+        highlighted = false
         Toast.makeText(service, "$reason 테두리를 지웠어요", Toast.LENGTH_SHORT).show()
     }
 
