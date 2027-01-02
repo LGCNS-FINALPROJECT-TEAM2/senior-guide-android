@@ -79,8 +79,7 @@ internal class SafeBaeminReader(
         val previous = sentScreen ?: return Position.Hold.STALE
         if (previous.screen.snapshotId != snapshotId) return Position.Hold.STALE
         val current = capture(snapshotId) ?: return Position.Hold.STALE
-        if (previous.windowId != current.windowId || !previous.screen.matches(current.screen) ||
-            !previous.screen.sameLabel(target.idx, current.screen)) {
+        if (previous.windowId != current.windowId || !previous.screen.matchesForHighlight(current.screen, target.idx)) {
             invalidate()
             return Position.Hold.STALE
         }

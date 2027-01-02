@@ -92,10 +92,12 @@ class BaeminGuideTest {
             return before.first == current.first && before.second.matches(current.second)
         }
         override fun locate(target: C1Target, snapshotId: String): Position {
-            if (!unchanged(snapshotId)) return Position.Hold.STALE
-            val current = capture(snapshotId)!!.second
-            if (!last!!.second.sameLabel(target.idx, current)) return Position.Hold.STALE
-            return current.guidePosition(target, snapshotId)
+            val before = last?.takeIf { it.second.snapshotId == snapshotId } ?: return Position.Hold.STALE
+            val current = capture(snapshotId) ?: return Position.Hold.STALE
+            if (before.first != current.first || !before.second.matchesForHighlight(current.second, target.idx)) {
+                return Position.Hold.STALE
+            }
+            return current.second.guidePosition(target, snapshotId)
         }
     }
     private fun page(vararg rows: Pair<String, Int>, ad: String = "광고 가") =
@@ -467,15 +469,33 @@ class BaeminGuideTest {
 
     @Test fun coveredTargetIsNotHighlightedUntilCoverLeaves() {
         covers = listOf(PixelBox(0, 1900, 1080, 2400))
-        begin()
+        begin(page("가상 메뉴" to 2000))
         advance(1_000)
-        next.single().tap(2, "주문하기")
+        next.single().tap(2, "가상 메뉴")
         assertNull(visible)
         covers = emptyList()
         event(BaeminGuide.Event.WINDOW)
         advance(2_000)
-        next.last().tap(2, "주문하기")
-        assertNotNull(visible)
+        assertEquals(1, next.size)
+        assertEquals(Box(0f, 2000f, 1080f, 2120f), visible?.target)
+    }
+
+    @Test fun menuChangeWhileCoverLeavesRequiresNewRequest() {
+        covers = listOf(PixelBox(0, 1900, 1080, 2400))
+        begin(page("가상 메뉴" to 2000))
+        advance(1_000)
+        next.single().tap(2, "가상 메뉴")
+        assertNull(visible)
+
+        nodes = page("바뀐 메뉴" to 2000)
+        covers = emptyList()
+        event(BaeminGuide.Event.WINDOW)
+        advance(2_000)
+        assertNull(visible)
+        assertEquals(2, next.size)
+        assertNotEquals(next.first().body["snapshotId"], next.last().body["snapshotId"])
+        next.last().tap(2, "바뀐 메뉴")
+        assertEquals(Box(0f, 2000f, 1080f, 2120f), visible?.target)
     }
 
     @Test fun pickShowsBubbleAndFallsBackToVoiceOnce() {

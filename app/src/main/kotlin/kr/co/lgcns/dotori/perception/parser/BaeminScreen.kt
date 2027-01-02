@@ -75,9 +75,15 @@ internal class BaeminScreen(
         targets.guidePosition(target, responseSnapshotId)
 
     fun matches(other: BaeminScreen): Boolean =
+        sameLayout(other) && covers == other.covers
+
+    /** 가림 창은 현재 위치 판정에 반영하고, 목표가 여전히 같은지는 메뉴 자체로 확인한다. */
+    fun matchesForHighlight(other: BaeminScreen, targetIdx: Int): Boolean =
+        sameLayout(other) && sameLabel(targetIdx, other)
+
+    private fun sameLayout(other: BaeminScreen): Boolean =
         snapshotId == other.snapshotId && viewport == other.viewport &&
-            candidates == other.candidates && covers == other.covers && orderNotice == other.orderNotice &&
-            cartTitle == other.cartTitle
+            candidates == other.candidates && orderNotice == other.orderNotice && cartTitle == other.cartTitle
 
     /**
      * [idx]가 속한 버튼의 글자가 그대로인지 본다. 목록이 바뀌어도 줄의 위치는 같을 수 있다.
