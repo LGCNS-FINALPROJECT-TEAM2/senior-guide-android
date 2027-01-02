@@ -145,12 +145,20 @@ internal class ConfirmingGuide(
     /** 화면을 다시 읽은 뒤 보낼 「아니요」. [screen]은 카드를 띄운 화면이다. */
     private data class OwedNo(val confirmId: String, val oldSnapshotId: String, val screen: String?)
 
+    private enum class Decline { EDITING, RESUME }
+
     private sealed interface State {
         /** 확인할 버튼 앞이 아니다. */
         data object Idle : State
 
         /** 응답을 기다린다. [approved]는 이번에 「네」라고 한 confirmId, [basis]는 그 카드 때 본 것, [waiting]은 이 요청의 WAIT를 이미 받았는지다. */
-        data class Asking(val request: ConfirmRequest, val approved: String?, val basis: Basis? = null, val waiting: Boolean = false) : State
+        data class Asking(
+            val request: ConfirmRequest,
+            val approved: String?,
+            val basis: Basis? = null,
+            val waiting: Boolean = false,
+            val decline: Decline? = null,
+        ) : State
 
         data class Card(val confirmId: String, val snapshotId: String, val basis: Basis) : State {
             val direct: Boolean get() = !basis.journey.isComplete
@@ -177,13 +185,17 @@ internal class ConfirmingGuide(
     private var texts: List<UiText> = emptyList()
     private var confirmScreen: String? = null
     private var owedNo: OwedNo? = null
+    private val editing: Boolean
+        get() = state == State.Editing || (state as? State.Asking)?.decline == Decline.EDITING
 
     /** 응답을 못 받은 요청. 끊김 · 429 · 503 뒤에는 이 값을 그대로(같은 requestId로) 다시 보낸다. */
     val pending: ConfirmRequest? get() = (state as? State.Asking)?.request
 
     fun invalidateScreen() {
         owedNo = null
-        if (state != State.Editing && state != State.Idle && state != State.Tapped) {
+        if (editing) {
+            state = State.Editing
+        } else if (state != State.Idle && state != State.Tapped) {
             reset()
             guide.repeatLast()
         }
@@ -194,10 +206,20 @@ internal class ConfirmingGuide(
         val turn = guide.onScreen(snapshotId, elements, login)
         texts = elements
         sendOwedNo(snapshotId)?.let { return it }
+        val asking = state as? State.Asking
+        val decline = asking?.decline
+        if (asking != null && decline != null) {
+            if (snapshotId == asking.request.snapshotId && guide.screen == confirmScreen &&
+                asking.basis?.let(::isChanged) == false) {
+                if (turn != null) guide.repeatLast()
+                return emptyList()
+            }
+            state = if (decline == Decline.EDITING) State.Editing else State.Idle
+        }
         if (state == State.Editing) {
             // 듣는 사이 지나간 명령은 답을 들은 뒤 다시 낸다.
             if (turn != null) guide.repeatLast()
-            return emptyList()
+            return if (decline == null) emptyList() else listOf(ConfirmCommand.Clear)
         }
         if (turn is GuideTurn.Confirm) {
             edge = turn.step.edge
@@ -245,7 +267,23 @@ internal class ConfirmingGuide(
         if (asking.waiting || response.requestId != request.requestId || response.key != request.snapshotId) {
             return emptyList()
         }
-        return when (val action = response.action) {
+        val action = response.action
+        if (action is GuideAction.Wait) {
+            state = asking.copy(waiting = true)
+            return listOf(ConfirmCommand.Wait(request.requestId, action.retryAfterMs, action.say))
+        }
+        if (asking.decline != null) {
+            if (action !is GuideAction.Stop || action.reason != "USER_DECLINED")
+                return listOf(ConfirmCommand.Refused)
+            if (asking.decline == Decline.EDITING) {
+                state = State.Editing
+                return listOf(ConfirmCommand.Other(action))
+            }
+            state = State.Idle
+            guide.repeatLast()
+            return listOf(ConfirmCommand.Other(action), ConfirmCommand.ReadScreen)
+        }
+        return when (action) {
             is GuideAction.ConfirmBeforeTap -> {
                 val read = readJourney()
                 state = State.Card(action.confirm.confirmId, request.snapshotId, Basis(read, texts))
@@ -261,10 +299,6 @@ internal class ConfirmingGuide(
                     state = State.Held(request.snapshotId, retryOnNewScreen = true)
                     listOf(ConfirmCommand.Refused)
                 }
-            }
-            is GuideAction.Wait -> {
-                state = asking.copy(waiting = true)
-                listOf(ConfirmCommand.Wait(request.requestId, action.retryAfterMs, action.say))
             }
             else -> {
                 // 멈춤(STOP)은 같은 화면에서 저절로 다시 묻지 않는다. 직접 고르기만 새 화면에서 다시 찾는다.
@@ -324,7 +358,7 @@ internal class ConfirmingGuide(
 
     /** 306 메뉴의 「수정하기」. 짚고 있던 것과 기다리던 응답을 모두 버린다. */
     fun onMenuEdit(): List<ConfirmCommand> {
-        if (!guide.isGuiding || state == State.Editing) return emptyList()
+        if (!guide.isGuiding || editing) return emptyList()
         val card = state as? State.Card
         if (card != null) return onChoice(card.confirmId, ConfirmChoice.EDIT)
         state = State.Editing
@@ -333,7 +367,7 @@ internal class ConfirmingGuide(
 
     /** 바꿀 값을 들었다. [changes]에는 바뀐 값만 넣는다. 바뀐 것이 없으면 다시 확인한다. */
     fun onEdited(changes: Map<String, String>): List<ConfirmCommand> {
-        if (state != State.Editing) return emptyList()
+        if (!editing) return emptyList()
         if (!guide.changeGoal(changes)) return askAgain()
         resetKeepingNo()
         return listOf(ConfirmCommand.Clear, ConfirmCommand.ReadScreen)
@@ -341,7 +375,7 @@ internal class ConfirmingGuide(
 
     /** 「무엇을 바꿀까요?」에서 「그만하기」, 또는 [다시 해 볼게요]. 값은 그대로 두고 새 카드를 받는다. */
     fun askAgain(): List<ConfirmCommand> {
-        if (state != State.Editing && state !is State.Held) return emptyList()
+        if (!editing && state !is State.Held) return emptyList()
         resetKeepingNo()
         guide.repeatLast()
         userAsked = true
@@ -379,7 +413,7 @@ internal class ConfirmingGuide(
     /**
      * 아직 보내지 않은 「아니요」를 보낸다. 바꿀 값을 먼저 들었어도 확인 화면 그대로면 보낸다. 보낼 것이 없으면 null이다.
      * 홈 · 로그인 · 로딩처럼 다른 화면이 한 번이라도 나오면 보내지 않고 버린다.
-     * 이미 값을 들었으면 화면을 한 번 더 읽게 해, 다음 안내가 「아니요」와 같은 화면 번호를 쓰지 않게 한다.
+     * 이미 값을 들었으면 거절 결과를 받은 뒤 새 화면 번호로 다음 안내를 시작한다.
      */
     private fun sendOwedNo(snapshotId: String): List<ConfirmCommand>? {
         val no = owedNo ?: return null
@@ -391,8 +425,12 @@ internal class ConfirmingGuide(
         guide.repeatLast()
         if (snapshotId == no.oldSnapshotId) return emptyList()
         owedNo = null
-        val send = ConfirmCommand.Send(ConfirmRequest(snapshotId, newRequestId(), confirmId = no.confirmId, answer = NO))
-        return if (state == State.Editing) listOf(send) else listOf(send, ConfirmCommand.ReadScreen)
+        val request = ConfirmRequest(snapshotId, newRequestId(), confirmId = no.confirmId, answer = NO)
+        state = State.Asking(
+            request, approved = null, basis = Basis(readJourney(), texts),
+            decline = if (editing) Decline.EDITING else Decline.RESUME,
+        )
+        return listOf(ConfirmCommand.Send(request))
     }
 
     private fun readJourney(): Journey = (journey() ?: NOTHING_READ).withHome(guide.homeValues)

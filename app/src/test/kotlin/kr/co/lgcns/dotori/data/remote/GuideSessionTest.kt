@@ -331,10 +331,14 @@ class GuideSessionTest {
         toRealCard(null)
         assertTrue(display.card is ReserveCard.Unreadable)
         display.choose!!(true)
+        val answer = sent.last()
         sent.last().waiting()
         assertTrue(display.shown.isEmpty())
         requireNotNull(tick).invoke()
         assertFalse("confirmation" in sent.last().body)
+        assertEquals(JsonPrimitive("WAITING"), sent.last().body["stuck"])
+        assertEquals(answer.body["snapshotId"], sent.last().body["snapshotId"])
+        assertNotEquals(answer.body["requestId"], sent.last().body["requestId"])
         allow313()
         assertEquals(1, display.shown.size)
     }
@@ -830,6 +834,61 @@ class GuideSessionTest {
         assertTrue(errors.isEmpty())
         assertTrue(ended.isEmpty())
         noHighlight()
+    }
+
+    @Test fun declineWaitPollsWithoutRepeatingNoAndKeepsSessionAfterStop() {
+        prompt()
+        choose(ConfirmChoice.EDIT)
+        val answer = sent.last()
+        var previous = answer
+        repeat(2) {
+            previous.waiting()
+            requireNotNull(tick).invoke()
+            val poll = sent.last()
+            assertEquals(answer.body["sessionId"], poll.body["sessionId"])
+            assertEquals(answer.body["snapshotId"], poll.body["snapshotId"])
+            assertEquals(answer.body["screen"], poll.body["screen"])
+            assertNotEquals(previous.body["requestId"], poll.body["requestId"])
+            assertEquals(JsonPrimitive("WAITING"), poll.body["stuck"])
+            assertFalse("confirmation" in poll.body)
+            previous = poll
+        }
+        val requestCount = sent.size
+        answer.confirmed()
+        previous.reply("STOP") { put("reason", "USER_DECLINED") }
+        assertTrue(commands.any { it is ConfirmCommand.Other && (it.action as? GuideAction.Stop)?.reason == "USER_DECLINED" })
+        assertNull(tick)
+        assertEquals(requestCount, sent.size)
+        assertEquals(1, sent.count { "confirmation" in it.body })
+        assertTrue(errors.isEmpty())
+        assertTrue(ended.isEmpty())
+        noHighlight()
+        session.guideEnd()
+        assertTrue(sent.last().request.url.encodedPath.endsWith("/end"))
+        assertEquals(answer.body["sessionId"], sent.last().body["sessionId"])
+    }
+
+    @Test fun screenChangeOrExpiryCancelsDeclinePollAndIgnoresItsLateResult() {
+        for (expire in listOf(false, true)) {
+            prompt()
+            val expiry = requireNotNull(tick)
+            choose(ConfirmChoice.EDIT)
+            sent.last().waiting()
+            val pollTimer = requireNotNull(tick)
+            pollTimer.invoke()
+            val poll = sent.last()
+            val requestCount = sent.size
+            val stopsBefore = commands.count { it is ConfirmCommand.Other }
+            if (expire) expiry.invoke() else session.screenChanged()
+            assertTrue(poll.cancelled)
+            poll.reply("STOP") { put("reason", "USER_DECLINED") }
+            poll.confirmed()
+            pollTimer.invoke()
+            assertEquals(requestCount, sent.size)
+            assertEquals(stopsBefore, commands.count { it is ConfirmCommand.Other })
+            assertTrue(errors.isEmpty())
+            noHighlight()
+        }
     }
 
     @Test fun editOrReplacedFrameCannotSendOldAnswer() {
