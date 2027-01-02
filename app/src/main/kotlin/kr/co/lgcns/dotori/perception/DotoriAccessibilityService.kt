@@ -70,7 +70,7 @@ internal class DotoriAccessibilityService : AccessibilityService() {
 
     fun currentBaeminWindow(): Int? = baeminReader.currentWindow()
 
-    fun baeminUnchanged(snapshotId: String) = baeminReader.unchanged(snapshotId)
+    fun baeminUnchanged(snapshotId: String, compareCovers: Boolean) = baeminReader.unchanged(snapshotId, compareCovers)
 
     fun resolveBaeminTarget(target: C1Target, snapshotId: String) =
         baeminReader.guidePosition(target, snapshotId)

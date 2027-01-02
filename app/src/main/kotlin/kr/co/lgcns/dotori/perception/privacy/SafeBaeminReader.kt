@@ -55,10 +55,10 @@ internal class SafeBaeminReader(
     }
 
     /** 마지막으로 읽은 화면과 창, 칸 배치가 같은지 다시 읽어 본다. 저절로 바뀌는 글자는 보지 않는다. */
-    fun unchanged(snapshotId: String): Boolean {
+    fun unchanged(snapshotId: String, compareCovers: Boolean): Boolean {
         val previous = sentScreen?.takeIf { it.screen.snapshotId == snapshotId } ?: return false
         val current = capture(snapshotId) ?: return false
-        return previous.windowId == current.windowId && previous.screen.matches(current.screen)
+        return previous.windowId == current.windowId && previous.screen.matches(current.screen, compareCovers)
     }
 
     /** 지금 배민이 앞에 있으면 창 번호만 준다. 화면 내용은 읽지 않으므로 보호 대기 중에도 부른다. */
@@ -174,6 +174,11 @@ internal class SafeBaeminReader(
                 scrollingCollection = node.isScrollable && node.collectionInfo != null,
                 textView = node.className?.toString() == "android.widget.TextView",
                 soldOutLabel = labels.any { BaeminPlaces.isSoldOut(it.toString()) },
+                picked = when {
+                    node.isCheckable -> node.isChecked
+                    node.isClickable -> node.isSelected
+                    else -> null
+                },
             )
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i)

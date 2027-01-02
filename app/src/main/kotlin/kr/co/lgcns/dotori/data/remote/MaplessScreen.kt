@@ -45,6 +45,8 @@ internal class MaplessScreen(
     val orderNotice: BaeminOrderNotice? = null,
     /** 가리기 전 글자에서 「장바구니」 제목을 확인했는지. 이것도 보내지 않는다. */
     val cartTitle: Boolean = false,
+    /** 고르는 칸의 번호와 골랐는지. 사용자가 직접 고른 뒤 바뀌었는지만 보고 보내지 않는다. */
+    val picks: Map<Int, Boolean> = emptyMap(),
 ) {
     /** 누를 수 있는 버튼. 글자 번호면 그 글자가 든 버튼을 찾는다. */
     private fun button(item: MaplessElement): MaplessElement? = when {
@@ -116,7 +118,7 @@ internal fun BaeminScreen.toMapless(packageName: String, window: Int) = MaplessS
             text = labels[it.idx]?.text, desc = labels[it.idx]?.desc,
             clickable = it.clickable, parentIdx = it.parentIdx, enabled = it.enabled, isPopup = it.isPopup,
         )
-    }, localAvoid, orderNotice, cartTitle,
+    }, localAvoid, orderNotice, cartTitle, picks,
 )
 
 /** [screen]을 보고 받은 답. [firstLearning]은 이 안내에서 「익히는 중」을 알릴 첫 답에만 true다. */

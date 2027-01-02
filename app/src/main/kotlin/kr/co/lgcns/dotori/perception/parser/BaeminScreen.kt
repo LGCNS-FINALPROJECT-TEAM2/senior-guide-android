@@ -37,6 +37,8 @@ internal data class BaeminNode(
     val scrollingCollection: Boolean = false,
     val textView: Boolean = false,
     val soldOutLabel: Boolean = false,
+    /** 옵션 등을 골랐는지. 고르는 칸이 아니면 null이다. */
+    val picked: Boolean? = null,
 )
 
 internal class BaeminScreen(
@@ -51,6 +53,8 @@ internal class BaeminScreen(
     val orderNotice: BaeminOrderNotice? = null,
     /** 가리기 전 글자에서 버튼 밖의 「장바구니」 제목을 확인했는지. */
     val cartTitle: Boolean = false,
+    /** 고르는 칸의 번호와 골랐는지. 배치가 같은지 볼 때는 쓰지 않는다. */
+    val picks: Map<Int, Boolean> = emptyMap(),
 ) {
     private val targets = BaeminTargets(snapshotId, viewport, candidates, covers = covers)
 
@@ -63,7 +67,7 @@ internal class BaeminScreen(
             .map { (idx, box) -> BaeminCandidate(idx, box, clickable = false) }.take(MAX_CANDIDATES - candidates.size)
         val all = if (added.isEmpty()) candidates else (candidates + added).sortedBy { it.idx }
         val kept = all.map { it.idx }.toSet()
-        return BaeminScreen(snapshotId, viewport, all, covers, masked.filterKeys { it in kept }, localAvoid, orderNotice, cartTitle)
+        return BaeminScreen(snapshotId, viewport, all, covers, masked.filterKeys { it in kept }, localAvoid, orderNotice, cartTitle, picks)
     }
 
     fun onlyCandidate(candidate: BaeminCandidate, label: BaeminLabel) = BaeminScreen(
@@ -74,8 +78,8 @@ internal class BaeminScreen(
     fun guidePosition(target: C1Target, responseSnapshotId: String): Position =
         targets.guidePosition(target, responseSnapshotId)
 
-    fun matches(other: BaeminScreen): Boolean =
-        sameLayout(other) && covers == other.covers
+    fun matches(other: BaeminScreen, compareCovers: Boolean = true): Boolean =
+        sameLayout(other) && (!compareCovers || covers == other.covers)
 
     /** 가림 창은 현재 위치 판정에 반영하고, 목표가 여전히 같은지는 메뉴 자체로 확인한다. */
     fun matchesForHighlight(other: BaeminScreen, targetIdx: Int): Boolean =
@@ -172,7 +176,10 @@ internal fun collectBaeminScreen(
         }
     }
     val labels = candidates.mapNotNull { item -> nodes[item.idx].label?.let { item.idx to it } }.toMap()
-    return BaeminScreen(snapshotId, viewport, candidates.toList(), covers, labels)
+    // 체크 상자는 글자 없는 자식 칸일 때가 있어 후보가 아니어도 본다.
+    val picks = nodes.withIndex().filter { it.value.visible && !it.value.editable }
+        .mapNotNull { (index, node) -> node.picked?.let { index to it } }.toMap()
+    return BaeminScreen(snapshotId, viewport, candidates.toList(), covers, labels, picks = picks)
 }
 
 /** 보이는 크기가 원래 크기보다 1px 넘게 작으면 잘린 것. 원래 크기를 모르면 null. */

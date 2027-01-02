@@ -495,9 +495,10 @@ internal class DebugGuideConfig : DotoriApplication() {
                 return screen.toMapless(SafeBaeminReader.BAEMIN, window)
             }
             override fun window() = service.currentBaeminWindow()
-            override fun unchanged(snapshotId: String) = service.baeminUnchanged(snapshotId).also {
-                if (!it) trial("배치바뀜 ${service.baeminReadResult}")
-            }
+            override fun unchanged(snapshotId: String, compareCovers: Boolean) =
+                service.baeminUnchanged(snapshotId, compareCovers).also {
+                    if (!it) trial("배치바뀜 ${service.baeminReadResult}")
+                }
             override fun locate(target: C1Target, snapshotId: String) = service.resolveBaeminTarget(target, snapshotId).also {
                 trial("${BaeminTrialLog.position(it)} 위에있는창=${service.baeminCovers}")
             }

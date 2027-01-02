@@ -86,10 +86,10 @@ class BaeminGuideTest {
             last = capture(snapshotId)
             return last?.let { (window, screen) -> screen.toMapless(FOOD, window) }
         }
-        override fun unchanged(snapshotId: String): Boolean {
+        override fun unchanged(snapshotId: String, compareCovers: Boolean): Boolean {
             val before = last?.takeIf { it.second.snapshotId == snapshotId } ?: return false
             val current = capture(snapshotId) ?: return false
-            return before.first == current.first && before.second.matches(current.second)
+            return before.first == current.first && before.second.matches(current.second, compareCovers)
         }
         override fun locate(target: C1Target, snapshotId: String): Position {
             val before = last?.takeIf { it.second.snapshotId == snapshotId } ?: return Position.Hold.STALE
@@ -869,6 +869,8 @@ class BaeminGuideTest {
             assertTrue(label, shown.none { it.target != null })
             assertTrue(label, visible!!.message.startsWith(line))
             assertTrue(label, spoken.none { "눌러" in it })
+            repeat(3) { event(BaeminGuide.Event.CLICK); advance(5_000) }
+            assertEquals("그대로면 다시 묻지 않는다", 1, next.size)
             change("주문하기" to 2000, kind = BaeminGuide.Event.CLICK)
             next.last().tap(2, "주문하기")
             assertNotNull("풀리면 안내한다", visible?.target)
@@ -961,6 +963,264 @@ class BaeminGuideTest {
             next.last().tap(2, "주문하기")
             assertNull("$label 강조", visible?.target)
         }
+    }
+
+    @Test fun directPickClearsHighlightAndAsksOnlyAfterRealChange() {
+        begin(page("메뉴 보기" to 600))
+        advance(1_000)
+        next.last().tap(2, "메뉴 보기")
+        assertNotNull(visible?.target)
+        change("맵기 선택" to 600, "담기" to 2000, kind = BaeminGuide.Event.CLICK)
+        assertNull("답을 기다리는 동안 이전 강조가 없다", visible)
+        next.last().pick()
+        assertNull("직접 고르기는 짚지 않는다", visible!!.target)
+        assertEquals("직접 골라 주세요", visible!!.message)
+
+        val before = next.size
+        repeat(3) { event(BaeminGuide.Event.CLICK); advance(5_000) }
+        event(BaeminGuide.Event.CONTENT)
+        advance(5_000)
+        assertEquals("눌러도 화면이 그대로면 묻지 않는다", before, next.size)
+        assertNotNull("말풍선은 남아 있다", visible)
+        assertEquals("같은 말을 다시 읽지 않는다", 1, spoken.count { it.endsWith("직접 골라 주세요") })
+
+        change("담기" to 1500)
+        assertEquals("늦게 바뀌어도 한 번 묻는다", before + 1, next.size)
+        assertNotEquals(next[before - 1].body["snapshotId"], next.last().body["snapshotId"])
+        assertTrue("새 화면을 보낸다", "맵기 선택" !in next.last().body.toString())
+        next.last().tap(2, "담기")
+        assertEquals(1500f, visible?.target?.top)
+    }
+
+    @Test fun directPickRecoveryWaitsForRetryAndIgnoresCoverOnlyChanges() {
+        fun options(picked: Boolean, quantity: Int) =
+            page("맵기 보통" to 600, "수량 ${quantity}개" to 900, "담기" to 2000).mapIndexed { i, node ->
+                if (i == 2) node.copy(picked = picked) else node
+            }
+
+        begin(options(picked = false, quantity = 1))
+        advance(1_000)
+        next.single().pick()
+        nodes = options(picked = true, quantity = 1)
+        event(BaeminGuide.Event.CLICK)
+        advance(2_000)
+        assertEquals(2, next.size)
+        val lost = next.last()
+        guide.pause()
+        assertTrue(lost.cancelled)
+        assertNull(visible)
+
+        nodes = options(picked = true, quantity = 2)
+        event(BaeminGuide.Event.CLICK)
+        event(BaeminGuide.Event.CONTENT)
+        advance(1_000)
+        lost.tap(4, "담기")
+        assertEquals(2, next.size)
+        assertNull(visible)
+
+        covers = listOf(PixelBox(0, 550, 1080, 800))
+        guide.start()
+        advance(1_000)
+        assertEquals(3, next.size)
+        val retry = next.last()
+        assertNotEquals(lost.body["snapshotId"], retry.body["snapshotId"])
+        assertNotEquals(lost.body["requestId"], retry.body["requestId"])
+        assertTrue("수량 2개" in retry.body.toString())
+        assertFalse("checked" in retry.body.toString() || "picked" in retry.body.toString())
+        retry.pick()
+        covers = emptyList()
+        event(BaeminGuide.Event.WINDOW)
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        assertEquals(3, next.size)
+        assertNull(visible?.target)
+
+        nodes = options(picked = false, quantity = 2)
+        event(BaeminGuide.Event.CONTENT)
+        advance(2_000)
+        assertEquals(4, next.size)
+        next.last().tap(4, "담기")
+        assertEquals(2000f, visible?.target?.top)
+    }
+
+    @Test fun lateAnswerForOldScreenIsDroppedAfterDirectPick() {
+        begin(page("옵션 가" to 600))
+        advance(1_000)
+        next.last().pick()
+        change("옵션 나" to 700, kind = BaeminGuide.Event.CLICK)
+        val old = next.last()
+        change("담기" to 1500, kind = BaeminGuide.Event.CLICK)
+        assertTrue(old.cancelled)
+        old.tap(2, "옵션 나")
+        assertNull(visible)
+        next.last().tap(2, "담기")
+        assertEquals(1500f, visible?.target?.top)
+    }
+
+    @Test fun requiredOptionAndQuantityWithSameLayoutAskAgain() {
+        begin(page("필수 선택" to 600, "수량 1개" to 900, "담기 5,000원" to 2000))
+        advance(1_000)
+        next.last().pick()
+        change("필수 선택" to 600, "수량 1개" to 900, "담기 5,500원" to 2000, kind = BaeminGuide.Event.CLICK)
+        assertEquals("필수 옵션을 고르면 금액 글자만 바뀐다", 2, next.size)
+        next.last().pick()
+        change("필수 선택" to 600, "수량 2개" to 900, "담기 11,000원" to 2000, kind = BaeminGuide.Event.CLICK)
+        assertEquals("수량을 바꾸면 글자만 바뀐다", 3, next.size)
+        assertTrue("수량 2개" in next.last().body.toString())
+        next.last().tap(4, "담기 11,000원")
+        assertEquals(2000f, visible?.target?.top)
+    }
+
+    /** 추가 금액이 없는 옵션은 글자는 그대로이고 체크 표시만 바뀐다. */
+    @Test fun checkMarkAloneAsksOnceAndIsNotSent() {
+        for (childBox in listOf(false, true)) BaeminGuideTest().run {
+            fun options(done: Boolean, ad: String = "광고 가") = page("맵기 보통" to 600, "담기" to 2000, ad = ad).let {
+                // 체크 상자가 줄 자체일 때와, 글자 없는 자식 칸일 때
+                if (childBox) it + BaeminNode(2, PixelBox(900, 620, 980, 700), picked = done)
+                else it.mapIndexed { i, node -> if (i == 2) node.copy(picked = done) else node }
+            }
+            fun body() = next.last().body.toString().replace(next.last().body["snapshotId"].toString(), "")
+            begin(options(false))
+            advance(1_000)
+            next.last().pick()
+            val before = body()
+            event(BaeminGuide.Event.CLICK)
+            advance(5_000)
+            assertEquals("고르지 않았으면 묻지 않는다", 1, next.size)
+            nodes = options(true)
+            event(BaeminGuide.Event.CLICK)
+            advance(5_000)
+            assertEquals("체크만 바뀌어도 한 번 묻는다", 2, next.size)
+            assertFalse("체크 상태는 보내지 않는다", "checked" in body() || "picked" in body())
+            assertEquals("보내는 화면 내용은 그대로다", Regex("\"elements\":\\[.*?]}]").find(before)!!.value,
+                Regex("\"elements\":\\[.*?]}]").find(body())!!.value)
+            next.last().tap(3, "담기")
+            assertEquals(2000f, visible?.target?.top)
+        }
+    }
+
+    @Test fun manyDirectPicksDoNotStopTheGuide() {
+        begin(page("수량 0개" to 900))
+        advance(1_000)
+        next.last().pick()
+        repeat(BaeminGuide.MAX_AUTOMATIC * 2) {
+            change("수량 ${it + 1}개" to 900, kind = BaeminGuide.Event.CLICK)
+            next.last().pick()
+        }
+        assertEquals(1 + BaeminGuide.MAX_AUTOMATIC * 2, next.size)
+        assertTrue(notices.isEmpty())
+    }
+
+    @Test fun adTextAloneDoesNotAskWhileUserIsChoosing() {
+        begin(page("옵션 가" to 600))
+        advance(1_000)
+        next.last().pick()
+        repeat(20) {
+            nodes = page("옵션 가" to 600, ad = "광고 $it")
+            event(BaeminGuide.Event.CONTENT)
+            advance(1_000)
+        }
+        assertEquals(1, next.size)
+        assertNotNull(visible)
+    }
+
+    @Test fun optionToCartEndsAtOrderHintAndNeverAsksOnPayment() {
+        begin(page("필수 선택" to 600, "담기" to 2000))
+        advance(1_000)
+        next.last().pick()
+        change("필수 선택 완료" to 600, "담기" to 2000, kind = BaeminGuide.Event.CLICK)
+        next.last().tap(3, "담기")
+        change("장바구니 보기" to 2000, kind = BaeminGuide.Event.CLICK)
+        next.last().tap(2, "장바구니 보기")
+        window = 8
+        cartTitle = true
+        change("수량 늘리기" to 900, "한집배달 주문하기" to 2000, kind = BaeminGuide.Event.CLICK)
+        next.last().tap(3, "한집배달 주문하기")
+        assertEquals(2000f, visible?.target?.top)
+        assertTrue(wrong.isEmpty())
+
+        val asks = next.size
+        window = 9
+        cartTitle = false
+        change("가상 결제 화면" to 500, kind = BaeminGuide.Event.CLICK)
+        repeat(5) { event(BaeminGuide.Event.CLICK); event(BaeminGuide.Event.WINDOW); advance(5_000) }
+        assertEquals("주문하기 뒤에는 묻지 않는다", asks, next.size)
+        assertNull(visible)
+        assertEquals(BaeminStatus.ORDER_GUIDED, statuses.last())
+        assertTrue(notices.isEmpty())
+        assertTrue(others.isEmpty())
+        assertTrue(timers.isEmpty())
+
+        window = 8
+        cartTitle = true
+        change("수량 늘리기" to 900, "한집배달 주문하기" to 2000, kind = BaeminGuide.Event.WINDOW)
+        assertEquals("장바구니로 돌아오면 이어 간다", asks + 1, next.size)
+    }
+
+    @Test fun menuWithoutOptionsGoesStraightToOrderHint() {
+        begin(page("수량 1개" to 900, "담기" to 2000))
+        advance(1_000)
+        next.last().tap(3, "담기")
+        assertEquals("고를 것이 없으면 바로 짚는다", 2000f, visible?.target?.top)
+        change("장바구니 보기" to 2000, kind = BaeminGuide.Event.CLICK)
+        next.last().tap(2, "장바구니 보기")
+        window = 8
+        change("주문하기" to 2000, kind = BaeminGuide.Event.CLICK)
+        next.last().tap(2, "주문하기")
+        assertEquals(2000f, visible?.target?.top)
+        assertTrue("직접 고르라고 하지 않는다", spoken.none { "직접 골라" in it })
+        assertEquals("화면마다 한 번씩만 묻는다", 3, next.size)
+        assertTrue(wrong.isEmpty())
+        window = 9
+        change("가상 결제 화면" to 500, kind = BaeminGuide.Event.CLICK)
+        assertEquals(3, next.size)
+        assertNull(visible)
+    }
+
+    @Test fun serverBlockedCartIsNotAskedAgainByTapping() {
+        for (reason in listOf("SOLD_OUT", "CLOSED", "CONDITION_UNMET")) BaeminGuideTest().run {
+            begin()
+            advance(1_000)
+            next.last().reply("STOP") {
+                put("reason", "SCREEN_BLOCKED")
+                putJsonObject("blocked") { put("reason", reason); put("message", "지금은 주문할 수 없어요") }
+            }
+            repeat(5) { event(BaeminGuide.Event.CLICK); advance(5_000) }
+            assertEquals(1, next.size)
+            assertTrue(shown.none { it.target != null })
+            assertEquals("지금은 주문할 수 없어요", visible!!.message)
+        }
+    }
+
+    /** 배민 글자는 가려도 체크 표시가 바뀐 것은 남는다. */
+    @Test fun checkMarkSurvivesHiddenLabels() {
+        val box = PixelBox(0, 800, 1080, 920)
+        val home = PixelBox(20, 50, 400, 120)
+        fun read(done: Boolean): MaplessScreen {
+            val tree = listOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400)), BaeminNode(0, box, clickable = true, hasLabel = true, picked = done))
+            val raw = listOf(null, RawBaeminLabel(box, "담기", null))
+            val places = BaeminPlaces().also { it.mask(listOf(RawBaeminLabel(home, null, "우리집, 현재 위치를 변경할 수 있습니다.", true))) }
+            return places.forRequest(collectBaeminScreen("s", PixelBox(0, 0, 1080, 2400), tree)!!, tree, raw)!!.toMapless(FOOD, 7)
+        }
+        assertEquals(mapOf(1 to true), read(true).picks)
+        assertEquals(mapOf(1 to false), read(false).picks)
+        assertEquals(read(true).elements, read(false).elements)
+    }
+
+    @Test fun hiddenCartNoticeGoingAwayAsksAgainEvenWithSameVisibleText() {
+        replayHome()
+        openCart(inside = listOf("가게 사정으로 잠시 쉬어 갑니다"))
+        next.last().tap(2, "주문하기")
+        assertNull(visible?.target)
+        val before = next.size
+        event(BaeminGuide.Event.CLICK)
+        advance(5_000)
+        assertEquals("그대로면 묻지 않는다", before, next.size)
+        // 두 글자 모두 가려서 보내는 내용은 같고, 앱 안의 주문 상태만 달라진다.
+        openCart(inside = listOf("가상 콩빵"))
+        assertEquals(before + 1, next.size)
+        next.last().tap(2, "주문하기")
+        assertNotNull("풀리면 안내한다", visible?.target)
     }
 
     @Test fun ordinaryLabelsDoNotBlockOrder() {
