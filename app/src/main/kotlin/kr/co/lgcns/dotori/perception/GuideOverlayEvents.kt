@@ -1,6 +1,6 @@
 package kr.co.lgcns.dotori.perception
 
-/** Only keep IDs for the three known presentation windows, never arbitrary window titles. */
+/** Track only known presentation windows. */
 internal class GuideOverlayEvents {
     private val windows = mutableMapOf<String, Pair<Int, Int>>()
 
@@ -14,7 +14,8 @@ internal class GuideOverlayEvents {
         if (removed) return missing && prior?.first == rail
         if (missing) return false
         val name = title?.toString() ?: return false
-        if (name !in setOf("DotoriToriButton", "DotoriHighlight", "DotoriBubble", "DotoriBooking", "DotoriMenu")) return false
+        if (name !in setOf("DotoriToriButton", "DotoriHighlight", "DotoriBubble", "DotoriBooking", "DotoriMenu",
+                "DotoriConnectionBanner")) return false
         windows[name] = rail to id
         return true
     }

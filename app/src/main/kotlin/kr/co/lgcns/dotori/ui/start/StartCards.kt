@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import kr.co.lgcns.dotori.R
+import kr.co.lgcns.dotori.guide.start.AppNameParticle
 import kr.co.lgcns.dotori.guide.start.CardHeightCap
 import kr.co.lgcns.dotori.guide.start.StartCard
 import kr.co.lgcns.dotori.guide.start.StartDate
@@ -92,7 +93,7 @@ internal fun StartCardView(
                 maxHeight = maxHeight,
             )
             StartCard.OPEN_APP -> DotoriCard(
-                title = stringResource(R.string.start_open_title, appName),
+                title = stringResource(R.string.start_open_title, AppNameParticle.object_(appName)),
                 body = values?.takeIf { it.isNotBlank() },
                 maxHeight = maxHeight,
                 // 앱 아이콘은 제목 왼쪽에 둔다(따로 한 줄을 쓰면 1/3 상한에서 본문이 밀려 사라진다, 12/22 미리보기 확인).
@@ -112,7 +113,7 @@ internal fun StartCardView(
                 )
             }
             StartCard.NOT_INSTALLED -> DotoriCard(
-                title = stringResource(R.string.start_missing_title, appName),
+                title = stringResource(R.string.start_missing_title, AppNameParticle.subject(appName)),
                 body = stringResource(R.string.start_missing_body),
                 maxHeight = maxHeight,
             ) {
@@ -136,7 +137,7 @@ internal fun LearningNotice(modifier: Modifier = Modifier) {
 @Composable
 internal fun OpeningNotice(appName: String, modifier: Modifier = Modifier) {
     Text(
-        text = stringResource(R.string.start_opening, appName),
+        text = stringResource(R.string.start_opening, AppNameParticle.object_(appName)),
         modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
         style = noticeStyle,
     )
@@ -212,7 +213,7 @@ private fun OpenBlockedPreview() {
             learningNotice = false,
             onChoice = {},
             appIcon = painterResource(R.drawable.acorn),
-            openBlockedReason = stringResource(R.string.start_open_blocked, "코레일+"),
+            openBlockedReason = stringResource(R.string.start_open_blocked, AppNameParticle.object_("코레일+")),
         )
     }
 }
@@ -223,5 +224,34 @@ private fun OpenBlockedPreview() {
 private fun NotInstalledPreview() {
     DotoriTheme {
         StartCardView(StartCard.NOT_INSTALLED, "기차표 예매", "코레일+", values = null, learningNotice = false, onChoice = {})
+    }
+}
+
+@Preview(name = "206 배달의민족 · 긴 가게명", widthDp = 360, heightDp = 780)
+@Preview(name = "206 배달의민족 · 긴 가게명 200%", widthDp = 360, heightDp = 780, fontScale = 2f)
+@Composable
+private fun BaeminOpenPreview() {
+    DotoriTheme {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            StartCardView(
+                card = StartCard.OPEN_APP,
+                goal = "음식 주문",
+                appName = "배달의민족",
+                values = "컴포즈커피 신당동점 · 아메리카노 6잔 세트(HOT) · 커피콩빵 1개",
+                learningNotice = true,
+                onChoice = {},
+                appIcon = painterResource(R.drawable.acorn),
+            )
+            OpeningNotice("배달의민족")
+        }
+    }
+}
+
+@Preview(name = "404 배달의민족 없음", widthDp = 360, heightDp = 780)
+@Preview(name = "404 배달의민족 없음 200%", widthDp = 360, heightDp = 780, fontScale = 2f)
+@Composable
+private fun BaeminNotInstalledPreview() {
+    DotoriTheme {
+        StartCardView(StartCard.NOT_INSTALLED, "음식 주문", "배달의민족", values = null, learningNotice = false, onChoice = {})
     }
 }

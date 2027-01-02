@@ -55,10 +55,10 @@ internal class SafeBaeminReader(
     }
 
     /** 마지막으로 읽은 화면과 창, 칸 배치가 같은지 다시 읽어 본다. 저절로 바뀌는 글자는 보지 않는다. */
-    fun unchanged(snapshotId: String): Boolean {
+    fun unchanged(snapshotId: String, compareCovers: Boolean): Boolean {
         val previous = sentScreen?.takeIf { it.screen.snapshotId == snapshotId } ?: return false
         val current = capture(snapshotId) ?: return false
-        return previous.windowId == current.windowId && previous.screen.matches(current.screen)
+        return previous.windowId == current.windowId && previous.screen.matches(current.screen, compareCovers)
     }
 
     /** 지금 배민이 앞에 있으면 창 번호만 준다. 화면 내용은 읽지 않으므로 보호 대기 중에도 부른다. */
@@ -72,12 +72,14 @@ internal class SafeBaeminReader(
         sentScreen = null
     }
 
+    /** 마지막으로 읽은 배민 창 번호. 강조 감시가 창이 바뀌었는지 볼 때 쓴다. */
+    fun lastWindowId(): Int? = sentScreen?.windowId
+
     fun guidePosition(target: C1Target, snapshotId: String): Position {
         val previous = sentScreen ?: return Position.Hold.STALE
         if (previous.screen.snapshotId != snapshotId) return Position.Hold.STALE
         val current = capture(snapshotId) ?: return Position.Hold.STALE
-        if (previous.windowId != current.windowId || !previous.screen.matches(current.screen) ||
-            !previous.screen.sameLabel(target.idx, current.screen)) {
+        if (previous.windowId != current.windowId || !previous.screen.matchesForHighlight(current.screen, target.idx)) {
             invalidate()
             return Position.Hold.STALE
         }
@@ -141,6 +143,10 @@ internal class SafeBaeminReader(
             val place = inPlace || labels.any(::isBaeminPlace)
             val index = nodes.size
             val bounds = Rect().also(node::getBoundsInScreen).box()
+            val (scrollUp, scrollDown) = verticalScroll(node, bounds)
+            // 화면 좌표는 부모 · 화면에 잘린 크기라, 잘리기 전 크기를 따로 읽는다(View는 그리기 영역 전체).
+            @Suppress("DEPRECATION")
+            val full = Rect().also(node::getBoundsInParent)
             raws += if (labels.isEmpty()) null
                 else RawBaeminLabel(bounds, node.text?.toString(), node.contentDescription?.toString(), place)
             nodes += BaeminNode(
@@ -158,7 +164,13 @@ internal class SafeBaeminReader(
                 heading = node.isHeading,
                 requiredOptionLabel = labels.any { it.toString().trim() in listOf("필수", "필수 선택") },
                 minimumOrderLabel = labels.any { "최소주문금액" in it.filterNot(Char::isWhitespace) },
-                addToCartLabel = labels.any { it.toString().trim() == "담기" },
+                addToCartLabel = labels.any(::isBaeminOptionFooterAddLabel),
+                scrollUp = scrollUp,
+                scrollDown = scrollDown,
+                fullWidth = full.width().takeIf { it > 0 },
+                fullHeight = full.height().takeIf { it > 0 },
+                // 같은 자리에 다른 메뉴가 떴는지만 가린다. 글자는 남기지 않고 메모리 안의 같음 비교에만 쓴다.
+                labelKey = labels.joinToString("\u0000").hashCode(),
                 scrollingCollection = node.isScrollable && node.collectionInfo != null,
                 textView = node.className?.toString() == "android.widget.TextView",
                 soldOutLabel = labels.any { BaeminPlaces.isSoldOut(it.toString()) },
@@ -212,7 +224,30 @@ internal class SafeBaeminReader(
 
     private fun Rect.box() = PixelBox(left, top, right, bottom)
 
+    /**
+     * 세로 목록이 위 · 아래로 더 스크롤할 수 있는지. 방향 동작(위 · 아래)이 있으면 그것을 쓰고,
+     * 앞 · 뒤 동작만 있으면 좌우 동작이 없고 세로로 긴 목록일 때만 세로로 본다(가로 칩 줄은 빼기).
+     */
+    private fun verticalScroll(node: AccessibilityNodeInfo, bounds: PixelBox): Pair<Boolean, Boolean> {
+        if (!node.isScrollable) return false to false
+        val actions = node.actionList
+        val up = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP in actions
+        val down = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN in actions
+        if (up || down) return up to down
+        val sideways = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT in actions ||
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT in actions
+        val tall = bounds.bottom - bounds.top > bounds.right - bounds.left
+        if (sideways || !tall) return false to false
+        return (AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD in actions) to
+            (AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD in actions)
+    }
+
     companion object {
         const val BAEMIN = "com.sampleapp"
     }
+}
+
+internal fun isBaeminOptionFooterAddLabel(label: CharSequence): Boolean = when (label.toString().trim()) {
+    "담기", "장바구니 담기" -> true
+    else -> false
 }

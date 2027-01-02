@@ -56,6 +56,8 @@ internal class BaeminPlaces {
         screen: BaeminScreen, nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>,
         evidence: BaeminMenuEvidence = BaeminMenuEvidence.read(nodes, raw),
     ): BaeminScreen? {
+        // 결제 화면에 장바구니 제목과 수량 버튼이 남더라도 결제 표시를 우선한다.
+        if (isCheckout(nodes, raw)) return null
         val buttons = screen.candidates.filter { it.clickable }.associateBy { it.idx }
         val placeButtons = screen.candidates.mapNotNull { candidate ->
             val values = raw[candidate.idx]?.values.orEmpty()
@@ -188,6 +190,17 @@ internal class BaeminPlaces {
             .mapNotNull { item -> (item.parentIdx ?: item.idx).takeIf { it in buttons } }.distinct()
         if (order.size != 1) return false
         return hasCartTitle(nodes, raw) || screen.candidates.any { has(it.idx) { label -> label in QUANTITY_BUTTONS } }
+    }
+
+    /** 결제 화면을 구별하는 글자는 기기에서만 확인하고 전송하지 않는다. */
+    private fun isCheckout(nodes: List<BaeminNode>, raw: List<RawBaeminLabel?>): Boolean = nodes.indices.any { index ->
+        if (!nodes[index].visible) return@any false
+        val label = raw[index]?.takeUnless { it.place } ?: return@any false
+        val inButton = generateSequence(index) { nodes[it].parentIndex }.any { nodes[it].clickable }
+        label.values.any { value ->
+            val text = value.trim().removeSuffix(", 버튼").filterNot(Char::isWhitespace)
+            if (inButton) CHECKOUT_ACTION.matches(text) else text in CHECKOUT_TITLES
+        }
     }
 
     /** 버튼 밖에 「장바구니」 제목이 보이는지. 다른 화면의 「장바구니」 버튼 안에 든 글자는 제목이 아니다. */
@@ -414,6 +427,8 @@ internal class BaeminPlaces {
 
         /** 「장바구니」 제목. 「장바구니 1」, 「장바구니(2)」처럼 담은 개수가 붙을 수 있다. 보내도 되는 글자에는 넣지 않는다. */
         private val CART_TITLE = Regex("""장바구니\s*(?:\d{1,3}개?|\(\s*\d{1,3}개?\s*\))?""")
+        private val CHECKOUT_TITLES = setOf("결제", "결제화면", "결제정보", "결제방법", "주문/결제", "주문·결제", "주문및결제")
+        private val CHECKOUT_ACTION = Regex("""결제하기|[0-9,]+원결제(?:하기)?""")
         const val REACH = 3
         val PLACE_GUIDE = Regex("""현재\s*위치를\s*변경""")
         private val SEARCH_BUTTON = Regex("""^검색\s*버튼(?:\s*,|$)""")

@@ -17,6 +17,7 @@ import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.LocalDate
 
 class KorailTrialTest {
     private val target = buildJsonObject {
@@ -24,7 +25,7 @@ class KorailTrialTest {
         put("task", "book_ticket")
         putJsonObject("slots") { put("arrival","대전"); put("date","2026-12-24") }
     }
-    private fun route() = requireNotNull(KorailTrial.create(KorailV6.map, target))
+    private fun route() = requireNotNull(KorailTrial.create(KorailV6.map, target) { LocalDate.of(2026, 12, 23) })
     private fun frame(ui: List<UiText>) = RailTargets(1, PixelBox(0,0,1080,2400), emptyList(),
         labels = ui.mapIndexed { i, item ->
             LocalLabel(item.text, PixelBox(2,i*42,220,i*42+38).takeIf { item.role == "BUTTON" })
@@ -290,6 +291,20 @@ class KorailTrialTest {
         assertEquals(listOf(passengerSeat), r.next(car)?.choices)
         assertEquals(listOf(nextCarSeat), r.next(car.copy(choices = RailChoices(seats = listOf(nextCarSeat))))?.choices)
         assertNull(r.next(frame(payment).copy(choices = offered)))
+    }
+
+    @Test fun offlineBannerRequiresAUsableLocalStep() {
+        val display = RailDisplay(RecordingHighlight(), GuideSpeech({ _, _, _ -> }, {})) { KorailV6.map }
+        assertTrue(display.start(target))
+        val known = frame(home())
+        display.render(known)
+        assertEquals(listOf(known.labels.single { it.text == "열차 조회" }.button?.area()), display.offlineGuideAreas)
+
+        display.render(frame(listOf(t("가상 화면"))))
+        assertNull(display.offlineGuideAreas)
+
+        display.render(frame(seats.map { if (it.text == "예매") b("예매") else it }))
+        assertNull(display.offlineGuideAreas)
     }
 
     @Test fun trainSearchClickHidesHomeUntilTheListCanBeReadInTheSameWindow() {

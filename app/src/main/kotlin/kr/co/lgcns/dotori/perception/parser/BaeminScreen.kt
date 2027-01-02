@@ -3,6 +3,7 @@ package kr.co.lgcns.dotori.perception.parser
 import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
+import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import kr.co.lgcns.dotori.perception.privacy.BaeminLabel
 import kr.co.lgcns.dotori.perception.privacy.BaeminOrderNotice
 import kr.co.lgcns.dotori.perception.resolver.BaeminCandidate
@@ -24,6 +25,14 @@ internal data class BaeminNode(
     val requiredOptionLabel: Boolean = false,
     val minimumOrderLabel: Boolean = false,
     val addToCartLabel: Boolean = false,
+    /** 세로로 더 스크롤할 수 있는 방향. 세로 목록이 아니면 둘 다 false. */
+    val scrollUp: Boolean = false,
+    val scrollDown: Boolean = false,
+    /** 잘리기 전 원래 크기(접근성 boundsInParent의 너비 · 높이). 모르면 null. */
+    val fullWidth: Int? = null,
+    val fullHeight: Int? = null,
+    /** 보이는 글자의 지문(같음 비교 전용, 글자 자체는 두지 않음). 글자가 없으면 0. */
+    val labelKey: Int = 0,
     val label: BaeminLabel? = null,
     val scrollingCollection: Boolean = false,
     val textView: Boolean = false,
@@ -69,10 +78,16 @@ internal class BaeminScreen(
     fun guidePosition(target: C1Target, responseSnapshotId: String): Position =
         targets.guidePosition(target, responseSnapshotId)
 
-    fun matches(other: BaeminScreen): Boolean =
+    fun matches(other: BaeminScreen, compareCovers: Boolean = true): Boolean =
+        sameLayout(other) && (!compareCovers || covers == other.covers)
+
+    /** 가림 창은 현재 위치 판정에 반영하고, 목표가 여전히 같은지는 메뉴 자체로 확인한다. */
+    fun matchesForHighlight(other: BaeminScreen, targetIdx: Int): Boolean =
+        sameLayout(other) && sameLabel(targetIdx, other)
+
+    private fun sameLayout(other: BaeminScreen): Boolean =
         snapshotId == other.snapshotId && viewport == other.viewport &&
-            candidates == other.candidates && covers == other.covers && orderNotice == other.orderNotice &&
-            cartTitle == other.cartTitle
+            candidates == other.candidates && orderNotice == other.orderNotice && cartTitle == other.cartTitle
 
     /**
      * [idx]가 속한 버튼의 글자가 그대로인지 본다. 목록이 바뀌어도 줄의 위치는 같을 수 있다.
@@ -112,8 +127,14 @@ internal fun collectBaeminScreen(
     val owners = arrayOfNulls<Int>(nodes.size)
     val excluded = BooleanArray(nodes.size)
     val candidates = mutableListOf<BaeminCandidate>()
+    // 각 노드를 담은 가장 가까운 세로 목록(자기 자신이 목록이면 그 목록). 자식은 부모의 것을 이어받는다.
+    val lists = arrayOfNulls<ScrollArea>(nodes.size)
     for ((index, node) in nodes.withIndex()) {
         val parent = node.parentIndex
+        val outer = parent?.let { lists[it] }
+        lists[index] = if (node.scrollUp || node.scrollDown) {
+            ScrollArea(outer?.bounds?.intersect(node.bounds) ?: node.bounds, node.scrollUp, node.scrollDown)
+        } else outer
         excluded[index] = node.editable || !node.enabled || (parent != null && excluded[parent])
         val usable = node.visible && node.bounds.valid && viewport.contains(node.bounds)
         // 「품절」은 누를 수 없게 된 칸이나 버튼 밖에 따로 있을 때가 있다. 누를 수 없는 글자로만 넣는다.
@@ -131,7 +152,8 @@ internal fun collectBaeminScreen(
             val inPopup = popupMembership(index)
             candidates += BaeminCandidate(index, node.bounds, clickable = true, isPopup = inPopup,
                 coveredOnScreen = (popup != null && inPopup != true) ||
-                    optionFooter?.blocks(index, nodes) == true)
+                    optionFooter?.blocks(index, nodes) == true,
+                list = outer, cut = node.cut(), labelKey = node.labelKey)
             owners[index] = index
             continue
         }
@@ -142,9 +164,10 @@ internal fun collectBaeminScreen(
         if (owner != null && nodes[owner].bounds.contains(node.bounds)) {
             val inPopup = popupMembership(owner)
             candidates += BaeminCandidate(index, node.bounds, clickable = false, parentIdx = owner,
-                isPopup = inPopup)
+                isPopup = inPopup, labelKey = node.labelKey)
         } else if (owner == null && index == menuTitle) {
-            candidates += BaeminCandidate(index, node.bounds, clickable = false, isPopup = popupMembership(index))
+            candidates += BaeminCandidate(index, node.bounds, clickable = false, isPopup = popupMembership(index),
+                labelKey = node.labelKey)
         } else if (owner == null && (node.heading || node.timeSaleLabel || node.optionSheetTitle) &&
             popupMembership(index) == true
         ) {
@@ -157,6 +180,14 @@ internal fun collectBaeminScreen(
     val picks = nodes.withIndex().filter { it.value.visible && !it.value.editable }
         .mapNotNull { (index, node) -> node.picked?.let { index to it } }.toMap()
     return BaeminScreen(snapshotId, viewport, candidates.toList(), covers, labels, picks = picks)
+}
+
+/** 보이는 크기가 원래 크기보다 1px 넘게 작으면 잘린 것. 원래 크기를 모르면 null. */
+private fun BaeminNode.cut(): Boolean? {
+    val width = fullWidth ?: return null
+    val height = fullHeight ?: return null
+    if (width <= 0 || height <= 0) return null
+    return bounds.right - bounds.left < width - 1 || bounds.bottom - bounds.top < height - 1
 }
 
 private data class BaeminPopup(val container: Int, val dismiss: Int, val content: Int?) {

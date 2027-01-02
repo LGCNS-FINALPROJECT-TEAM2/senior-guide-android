@@ -78,7 +78,9 @@ internal fun DotoriApp(app: DotoriApplication, toriEntry: Int = 0) {
     }
     // 202에 들어갈 때마다 한 번 듣는다. 화면이 다시 만들어지면 같은 202를 다시 듣는다(실패로 세지 않음).
     LaunchedEffect(input.attempt) {
-        if (input.step !is InputStep.Listen || !app.canReadScreen || app.protecting) return@LaunchedEffect
+        val listening = input.step as? InputStep.Listen ?: return@LaunchedEffect
+        if (!app.canReadScreen || app.protecting) return@LaunchedEffect
+        voice = if (listening.retry) VoiceState.RETRY else VoiceState.READY
         app.menu?.silence()
         speech.listen { event ->
             if (input.step !is InputStep.Listen || app.activeSource == null) return@listen

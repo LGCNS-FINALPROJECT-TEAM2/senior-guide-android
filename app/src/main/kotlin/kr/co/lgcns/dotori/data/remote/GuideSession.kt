@@ -103,6 +103,14 @@ internal class GuideSession(
     private val scrollReportsEnabled: Boolean = false,
     private val onWait: () -> Unit = {},
     private val testClicks: BaeminTestClicks? = null,
+    private val defaultNetworkUnavailable: () -> Boolean = { false },
+    /**
+     * 406(3.4.2.3): 현재 요청의 통신이 실패하고 기기의 기본 네트워크가 없을 때 부른다.
+     * 인자가 true면 요청 중(intent), false면 안내 중(next)이다.
+     * true를 돌려주면 받는 쪽이 406을 띄운 것으로 보고 기존 오류 경로([failed])로 보내지 않는다.
+     * HTTP 응답 오류 · 응답 번호 불일치 · 연결된 상태의 통신 오류 · 지난 요청의 콜백은 기존 경로로 처리한다.
+     */
+    private val connectionLost: ((requesting: Boolean) -> Boolean)? = null,
 ) {
     private data class Pending(
         val kind: RetryKind, val key: String, val fields: JsonObject, val frame: RailFrame?,
@@ -435,6 +443,16 @@ internal class GuideSession(
                 val error = (it as? HttpFailure)?.error
                 if (error?.serverBusy == true && item.booking == null) {
                     return@receive offerRetry(item, waiting, error)
+                }
+                // 스크롤 보고의 응답 유실은 아래의 명시적 재전송 경로를 쓴다.
+                if (item.scrollStuck == null && it is IOException && it !is HttpFailure &&
+                    defaultNetworkUnavailable() &&
+                    connectionLost?.invoke(item.kind == RetryKind.INTENT) == true
+                ) {
+                    pending = null
+                    flow?.invalidate()
+                    retry.cancel()
+                    return@receive
                 }
                 // Lost response: retry only on explicit request, with the original IDs and frozen body.
                 if (item.scrollStuck != null && it is IOException && it !is HttpFailure) {

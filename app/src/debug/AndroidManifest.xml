@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <package android:name="com.korail.talk" />
@@ -22,6 +23,17 @@
             android:exported="true"
             android:label="313 시험"
             android:taskAffinity="kr.co.lgcns.dotori.lab313">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- debug 전용 「배민 시험」 화면(3.4.2.1). 배민 화면의 시험 후보 하나를 실제 좌표로 강조한다. -->
+        <activity
+            android:name=".BaeminLabActivity"
+            android:exported="true"
+            android:label="배민 시험"
+            android:taskAffinity="kr.co.lgcns.dotori.labbaemin">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
