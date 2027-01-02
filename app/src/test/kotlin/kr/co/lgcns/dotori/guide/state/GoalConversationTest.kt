@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /**
@@ -66,6 +67,32 @@ class GoalConversationTest {
         val next = chat.receive(intent("utt-3", extra = confirm))
         assertTrue(next is GoalStep.Confirm)
         assertEquals("gs_mock", chat.answer("네")?.sessionId)
+    }
+
+    // ---------- 되묻기 한도 ----------
+
+    @Test
+    fun clarifyLimitIsToldApartFromTheSameOrdinaryQuestion() {
+        val ask = ""","ask":{"type":"QUESTION","text":"어떤 앱을 도와드릴까요?","options":["코레일톡","배달의민족"]}"""
+        val ordinary = GoalConversation().receive(intent("utt-1", extra = ask)) as GoalStep.Question
+        val limited = GoalConversation()
+            .receive(intent("utt-1", extra = ""","reason":"CLARIFY_LIMIT"$ask""")) as GoalStep.Question
+
+        assertFalse(ordinary.limitReached)
+        assertTrue(limited.limitReached)
+        assertEquals("한도 표시 말고는 같은 질문이다", ordinary, limited.copy(limitReached = false))
+    }
+
+    @Test
+    fun clarifyLimitAcceptsOnlyAShownCandidateAndOnlyOnce() {
+        val ask = ""","ask":{"type":"QUESTION","text":"골라 주세요","options":["코레일톡","배달의민족","카카오톡"]}"""
+        val chat = GoalConversation()
+        chat.receive(intent("utt-1", extra = ""","reason":"CLARIFY_LIMIT"$ask"""))
+
+        assertNull("후보에 없는 말", chat.answer("유튜브"))
+        assertNull("버튼으로 보이지 않은 세 번째 후보", chat.answer("카카오톡"))
+        assertEquals(GoalAnswer("gs_mock", "utt-1", "배달의민족"), chat.answer("배달의민족"))
+        assertNull("두 번째 답", chat.answer("코레일톡"))
     }
 
     // ---------- 확인 거절 뒤 수정 질문 ----------
@@ -253,6 +280,23 @@ class GoalConversationTest {
         // 다음 응답도 확인 질문 뒤의 답으로 판정한다.
         chat.receive(intent("utt-3", status = "OPEN_APP", extra = ""","goal":$rail,"app":{"package":"com.korail.talk"}"""))
         assertEquals(AskKind.CONFIRM, (chat.log.last() as GoalLogLine.Received).judgement.asked)
+    }
+
+    @Test
+    fun noticeAfterALimitChoiceKeepsItAnsweredUntilANewQuestion() {
+        fun limit(first: String, second: String) =
+            ""","reason":"CLARIFY_LIMIT","ask":{"type":"QUESTION","text":"골라 주세요","options":["$first","$second"]}"""
+        val chat = GoalConversation()
+        chat.receive(intent("utt-1", extra = limit("코레일톡", "배달의민족")))
+        assertNotNull(chat.answer("코레일톡"))
+        notified(chat.receive(intent("utt-2", status = "GUIDE", extra = notices)))
+        assertNull("이미 고른 후보", chat.answer("코레일톡"))
+        assertNull("같은 질문의 다른 후보", chat.answer("배달의민족"))
+
+        chat.receive(intent("utt-3", extra = limit("부산", "대전")))
+        assertNotNull("새 질문", chat.answer("부산"))
+        assertNull(chat.answer("부산"))
+        assertEquals(2, chat.answersSent)
     }
 
     @Test
