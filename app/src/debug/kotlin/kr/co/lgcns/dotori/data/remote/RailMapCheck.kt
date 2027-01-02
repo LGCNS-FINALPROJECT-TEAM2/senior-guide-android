@@ -4,6 +4,7 @@ import java.io.IOException
 import java.util.UUID
 import kr.co.lgcns.dotori.BuildConfig
 import okhttp3.Call
+import okhttp3.HttpUrl
 import okhttp3.Request
 
 internal const val RAIL_PACKAGE = "com.korail.talk"
@@ -11,15 +12,23 @@ internal const val RAIL_PACKAGE = "com.korail.talk"
 // Only the comparison result leaves this check. Never install or persist a downloaded map.
 internal sealed interface MapResult {
     data class Match(val packageName: String, val installedVersion: String, val revision: Long,
-        val screens: Int, val edges: Int) : MapResult
+        val screens: Int, val edges: Int, val revalidated: Boolean = false) : MapResult
     data class HttpError(val code: Int, val file: Boolean) : MapResult
-    enum class Failure : MapResult { NO_APP, NO_MAP, INVALID, WRONG_REVISION, UNSUPPORTED, NETWORK, HEADERS, CANCELLED }
+    enum class Failure : MapResult { NO_APP, NO_MAP, INVALID, UNSUPPORTED, NETWORK, HEADERS, CANCELLED }
+}
+
+/** Holds only a verified comparison and its ETag, for repeat checks on the same test screen. */
+internal class RailMapCheckCache {
+    data class Checked(val indexUrl: HttpUrl, val result: MapResult.Match, val tag: String)
+
+    var checked: Checked? = null
 }
 
 internal class RailMapCheck(
     private val base: String,
     private val credential: String,
     private val calls: Call.Factory = GuideTransport.client,
+    private val cache: RailMapCheckCache = RailMapCheckCache(),
 ) {
     @Volatile private var active: Call? = null
     @Volatile private var cancelled = false
@@ -31,20 +40,42 @@ internal class RailMapCheck(
         active?.cancel()
     }
 
-    fun run(version: String?): MapResult {
+    fun run(version: String?): MapResult = synchronized(cache) { check(version) }
+
+    private fun check(version: String?): MapResult {
         if (cancelled) return MapResult.Failure.CANCELLED
         fileStage = false
-        if (version.isNullOrBlank()) return MapResult.Failure.NO_APP
-        if (!numericVersion(version)) return MapResult.Failure.UNSUPPORTED
+        if (version.isNullOrBlank() || !numericVersion(version)) {
+            cache.checked = null
+            return if (version.isNullOrBlank()) MapResult.Failure.NO_APP else MapResult.Failure.UNSUPPORTED
+        }
         return try {
-            val entry = indexRevision(fetch().body, version) ?: return MapResult.Failure.NO_MAP
+            val indexUrl = requireNotNull(endpoint(base, "/v1/maps"))
+            require(indexUrl.encodedPath == "/v1/maps" && base.trim().substringAfter("://").trimEnd('/').none { it == '/' })
+            val previous = cache.checked?.takeIf { it.indexUrl == indexUrl && it.result.installedVersion == version }
+            cache.checked = previous
+            validateMapIndex(fetch(indexUrl).body)
             fileStage = true
-            val file = fetch(version)
-            val result = verifyMap(file.body, version, entry)
-            if (result is MapResult.Match && file.tag != expectedTag(result)) throw InvalidHeader()
-            if (cancelled) MapResult.Failure.CANCELLED else result
+            // The list describes the latest release overall. Only this endpoint selects a release for the installed version.
+            val fileUrl = indexUrl.newBuilder().addPathSegment(RAIL_PACKAGE).addQueryParameter("appVersion", version).build()
+            val file = fetch(fileUrl, previous?.tag)
+            if (cancelled) return MapResult.Failure.CANCELLED
+            if (file.notModified) return requireNotNull(previous).result.copy(revalidated = true)
+
+            cache.checked = null
+            val result = verifyMap(file.body, version)
+            if (result is MapResult.Match) {
+                val tag = expectedTag(result)
+                if (file.tag != tag) throw InvalidHeader()
+                cache.checked = RailMapCheckCache.Checked(indexUrl, result, tag)
+            }
+            result
         } catch (e: HttpFailure) {
-            MapResult.HttpError(e.code, fileStage)
+            if (fileStage && e.code == 404) {
+                // No saved or bundled map may stand in for a withdrawn release.
+                cache.checked = null
+                MapResult.Failure.NO_MAP
+            } else MapResult.HttpError(e.code, fileStage)
         } catch (_: InvalidHeader) {
             MapResult.Failure.HEADERS
         } catch (_: java.nio.charset.CharacterCodingException) {
@@ -60,7 +91,7 @@ internal class RailMapCheck(
 
     private class HttpFailure(val code: Int) : IOException()
     private class InvalidHeader : IOException()
-    private data class Payload(val body: String, val tag: String?)
+    private data class Payload(val body: String, val tag: String?, val notModified: Boolean = false)
 
     // C3 encodes the raw version as UTF-8, preserving only RFC 3986 unreserved bytes.
     private fun expectedTag(result: MapResult.Match): String {
@@ -69,23 +100,26 @@ internal class RailMapCheck(
         return "\"$RAIL_PACKAGE-v${result.revision}-$version\""
     }
 
-    private fun fetch(version: String? = null): Payload {
-        val origin = requireNotNull(endpoint(base, "/v1/maps"))
-        require(origin.encodedPath == "/v1/maps" && base.trim().substringAfter("://").trimEnd('/').none { it == '/' })
-        val url = origin.newBuilder()
-        if (version != null) url.addPathSegment(RAIL_PACKAGE).addQueryParameter("appVersion", version)
+    private fun fetch(url: HttpUrl, previousTag: String? = null): Payload {
         val token = requireNotNull(bearer(credential))
-        val request = Request.Builder().url(url.build())
+        val request = Request.Builder().url(url)
             .header("Authorization", "Bearer $token")
             .header("X-App-Version", BuildConfig.VERSION_CODE.toString())
             .header("X-Trace-Id", UUID.randomUUID().toString())
             .header("Accept", "application/json")
             .header("Cache-Control", "no-store")
+            .apply { if (previousTag != null) header("If-None-Match", previousTag) }
             .build()
         val call = calls.newCall(request)
         active = call
         if (cancelled) throw IOException()
         return call.execute().use { response ->
+            if (response.code == 304 && previousTag != null) {
+                val tags = response.headers("ETag")
+                if (response.header("X-Trace-Id").isNullOrBlank() ||
+                    (tags.isNotEmpty() && tags.singleOrNull() != previousTag)) throw InvalidHeader()
+                return@use Payload("", previousTag, notModified = true)
+            }
             if (response.code != 200) throw HttpFailure(response.code)
             if (response.header("X-Trace-Id").isNullOrBlank()) throw InvalidHeader()
             val tag = response.headers("ETag").singleOrNull()

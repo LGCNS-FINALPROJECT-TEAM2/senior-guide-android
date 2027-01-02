@@ -11,9 +11,9 @@ import org.junit.Test
 
 class RailMapCheckTest {
     private val requests = mutableListOf<Request>()
-    private val index = """{"apps":[{"package":"com.korail.talk","category":"TRAVEL_AND_LOCAL","map_version":6}]}"""
+    private val index = """{"apps":[{"package":"com.korail.talk","name":"코레일톡","category":"TRAVEL_AND_LOCAL","map_version":8}]}"""
     private val file = """{
-      "package":"com.korail.talk","category":"TRAVEL_AND_LOCAL","schema_version":"c3/0.4.0","map_version":6,
+      "package":"com.korail.talk","category":"TRAVEL_AND_LOCAL","schema_version":"c3/0.5.0","map_version":7,
       "published_at":"2026-12-21T10:00:00Z","app_version_range":{"from":"7.1.5","to":"7.1.10"},
       "match_defaults":{"min_overlap":0.5,"min_margin":null},
       "features":[{"key":"book","name":"예매","route":["HOME"],"done":{"screen":"HOME"}}],
@@ -26,6 +26,7 @@ class RailMapCheckTest {
         listCode: Int = 200, fileCode: Int = 200, headers: Boolean = true,
         base: String = "https://example.org", cancel: Boolean = false, tag: Boolean = true,
         fileTag: String? = null,
+        cache: RailMapCheckCache = RailMapCheckCache(),
     ): MapResult {
         requests.clear()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -41,13 +42,13 @@ class RailMapCheckTest {
                         if (!first && tag) {
                             val encoded = java.net.URLEncoder.encode(version.orEmpty(), "UTF-8")
                                 .replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
-                            header("ETag", fileTag ?: "\"com.korail.talk-v6-$encoded\"")
+                            header("ETag", fileTag ?: "\"com.korail.talk-v7-$encoded\"")
                         }
                     }
                 }
                 .code(code).message("fixture").body((if (first) list else body).toResponseBody()).build()
         }.build()
-        val check = RailMapCheck(base, "a.b.c", client)
+        val check = RailMapCheck(base, "a.b.c", client, cache)
         if (cancel) check.cancel()
         return check.run(version)
     }
@@ -58,7 +59,7 @@ class RailMapCheckTest {
 
     private fun checkCategories(inList: String, inFile: String, accepted: Boolean) {
         val result = runCheck(list = index.replace(category, inList), body = file.replace(category, inFile))
-        val expected = if (accepted) MapResult.Match(RAIL_PACKAGE, "7.1.10", 6, 1, 0) else MapResult.Failure.INVALID
+        val expected = if (accepted) MapResult.Match(RAIL_PACKAGE, "7.1.10", 7, 1, 0) else MapResult.Failure.INVALID
         assertEquals(expected, result)
         assertEquals(if (inList == missing) 1 else 2, requests.size)
     }
@@ -81,12 +82,12 @@ class RailMapCheckTest {
             assertEquals(MapResult.Failure.INVALID, runCheck(body = file.replace(category, field)))
             assertEquals(2, requests.size)
         }
-        val mixed = index.replace("[{", """[{"package":"org.example","category":null,"map_version":null},{""")
+        val mixed = index.replace("[{", """[{"package":"org.example","name":"시험 앱","category":null,"map_version":null},{""")
         assertTrue(runCheck(list = mixed) is MapResult.Match)
     }
 
     @Test fun fetchesOnlyTheIndexAndMatchingRailFile() {
-        assertEquals(MapResult.Match(RAIL_PACKAGE, "7.1.10", 6, 1, 0), runCheck())
+        assertEquals(MapResult.Match(RAIL_PACKAGE, "7.1.10", 7, 1, 0), runCheck())
         assertTrue(requests.all { it.header("X-App-Version") == kr.co.lgcns.dotori.BuildConfig.VERSION_CODE.toString() })
         assertEquals(listOf("/v1/maps", "/v1/maps/com.korail.talk"), requests.map { it.url.encodedPath })
         assertNull(requests.first().url.query)
@@ -104,7 +105,7 @@ class RailMapCheckTest {
     }
 
     @Test fun enforcesServerVersionQueryLimitsBeforeAnyRequest() {
-        val atLimit = "7.1.5-" + "a".repeat(114)
+        val atLimit = "7.1.5-" + "a".repeat(94)
         assertTrue(runCheck(version = atLimit) is MapResult.Match)
         for (invalid in listOf(atLimit + "a", "7.1.5\tbeta", "7.1.5-beta\u007f")) {
             assertEquals(MapResult.Failure.UNSUPPORTED, runCheck(version = invalid))
@@ -116,26 +117,25 @@ class RailMapCheckTest {
         assertEquals(MapResult.HttpError(401, false), runCheck(listCode = 401))
         assertEquals(1, requests.size)
         val entry = index.substringAfter('[').substringBefore(']')
-        for (list in listOf("{}", """{"apps":[]}""", """{"apps":[$entry,$entry]}""",
-            index.replace(":6", ":null"), index.replace(":6", ":0"), index.replace(":6", ":6.1"),
-            index.replace(":6", """:6,"app_version_range":{"from":"8.0"}"""))) {
+        for (list in listOf("{}", """{"apps":[$entry,$entry]}""",
+            index.replace(":8", ":0"), index.replace(":8", ":8.1"))) {
             assertFalse(runCheck(list = list) is MapResult.Match)
             assertEquals(1, requests.size)
         }
     }
 
     @Test fun noFallbackSuccessOnHttpErrorsOrNetworkFailure() {
-        for (code in listOf(302, 304, 401, 404, 503)) {
+        for (code in listOf(302, 304, 401, 503)) {
             assertEquals(MapResult.HttpError(code, true), runCheck(fileCode = code))
             assertEquals(2, requests.size)
         }
+        assertEquals(MapResult.Failure.NO_MAP, runCheck(fileCode = 404))
         assertEquals(MapResult.Failure.NETWORK, runCheck(fileCode = 0))
     }
 
-    @Test fun checksRevisionPackageSchemaAndContents() {
-        assertEquals(MapResult.Failure.WRONG_REVISION, runCheck(list = index.replace(":6", ":7")))
+    @Test fun checksPackageSchemaAndContents() {
         for (bad in listOf("{", "[]", file.replace("com.korail.talk", "other"),
-            file.replace("0.4.0", "0.3.0"), file.replace("2026-12-21", "invalid"),
+            file.replace("0.5.0", "0.4.0"), file.replace("2026-12-21", "invalid"),
             file.replace("0.5", "2"), file.replace("NONE", "WAIT"),
             file.replace("[\"HOME\"]", "[\"UNKNOWN\"]"), file.replace("[]", "[{}]"))) {
             assertEquals(MapResult.Failure.INVALID, runCheck(bad))
@@ -145,22 +145,80 @@ class RailMapCheckTest {
     @Test fun comparesNumberSegmentsAndInclusiveBounds() {
         assertTrue(runCheck(version = "7.1.5") is MapResult.Match)
         assertTrue(runCheck(version = "7.1.9") is MapResult.Match)
-        assertTrue(runCheck(file.replace("\"7.1.10\"", "null"), "8.0") is MapResult.Match)
+        assertEquals(MapResult.Failure.INVALID, runCheck(file.replace("\"7.1.10\"", "null"), "8.0"))
+        assertEquals(MapResult.Failure.INVALID, runCheck(file.replace(",\"to\":\"7.1.10\"", "")))
+        assertEquals(MapResult.Failure.INVALID, runCheck(file.replace("\"7.1.10\"", "\"7.1.4\"")))
         assertEquals(MapResult.Failure.UNSUPPORTED, runCheck(version = "7.1.4"))
         assertEquals(MapResult.Failure.UNSUPPORTED, runCheck(version = "7.1.11"))
     }
 
+    @Test fun acceptsTheCompatibleV7EvenWhenTheIndexAdvertisesV8ForAnotherVersion() {
+        val latest = index.replace(":8", """:8,"app_version_range":{"from":"7.1.6","to":"7.1.6"}""")
+        val v7 = file.replace("7.1.10", "7.1.5")
+        assertEquals(MapResult.Match(RAIL_PACKAGE, "7.1.5", 7, 1, 0), runCheck(v7, "7.1.5", latest))
+        assertEquals("7.1.5", requests.last().url.queryParameter("appVersion"))
+        assertEquals(MapResult.Failure.UNSUPPORTED, runCheck(v7, "7.1.6", latest))
+    }
+
+    @Test fun indexWithoutAReleaseStillAsksTheInstalledVersionEndpoint() {
+        for (empty in listOf(index.replace(":8", ":null"), """{"apps":[]}""")) {
+            assertEquals(MapResult.Failure.NO_MAP, runCheck(list = empty, fileCode = 404))
+            assertEquals(2, requests.size)
+        }
+    }
+
+    @Test fun unchangedIndexRevalidatesAnd404PreventsAnyReuse() {
+        val cache = RailMapCheckCache()
+        val verified = MapResult.Match(RAIL_PACKAGE, "7.1.10", 7, 1, 0)
+        assertEquals(verified, runCheck(cache = cache))
+        assertEquals(verified.copy(revalidated = true), runCheck(fileCode = 304, tag = false, cache = cache))
+        val knownTag = "\"com.korail.talk-v7-7.1.10\""
+        assertEquals(knownTag, requests.last().header("If-None-Match"))
+        assertNull(requests.first().header("If-None-Match"))
+
+        assertEquals(MapResult.Failure.HEADERS, runCheck(fileCode = 304, fileTag = "\"different\"", cache = cache))
+        assertEquals(MapResult.Failure.NO_MAP, runCheck(fileCode = 404, cache = cache))
+        assertEquals(knownTag, requests.last().header("If-None-Match"))
+        assertEquals(MapResult.HttpError(503, true), runCheck(fileCode = 503, cache = cache))
+        assertNull(requests.last().header("If-None-Match"))
+        assertEquals(MapResult.Failure.NETWORK, runCheck(fileCode = 0, cache = cache))
+        assertNull(requests.last().header("If-None-Match"))
+        assertEquals(MapResult.HttpError(304, true), runCheck(fileCode = 304, cache = cache))
+        assertNull(requests.last().header("If-None-Match"))
+    }
+
+    @Test fun acceptsAReplacementAfterWithdrawalAndUsesItsTagOnTheNextCheck() {
+        val cache = RailMapCheckCache()
+        assertTrue(runCheck(cache = cache) is MapResult.Match)
+        assertEquals(MapResult.Failure.NO_MAP, runCheck(fileCode = 404, cache = cache))
+        val replacement = file.replace("\"map_version\":7", "\"map_version\":8")
+        val tag = "\"com.korail.talk-v8-7.1.10\""
+        val verified = MapResult.Match(RAIL_PACKAGE, "7.1.10", 8, 1, 0)
+        assertEquals(verified, runCheck(replacement, fileTag = tag, cache = cache))
+        assertNull(requests.last().header("If-None-Match"))
+        assertEquals(verified.copy(revalidated = true), runCheck(fileCode = 304, tag = false, cache = cache))
+        assertEquals(tag, requests.last().header("If-None-Match"))
+    }
+
+    @Test fun neverSendsThePreviousTagAfterAnInstalledVersionOrServerChange() {
+        val cache = RailMapCheckCache()
+        assertTrue(runCheck(cache = cache) is MapResult.Match)
+        // Raw version names go in the ETag, even when their numeric parts compare equal.
+        assertTrue(runCheck(version = "7.1.10.0", cache = cache) is MapResult.Match)
+        assertNull(requests.last().header("If-None-Match"))
+        assertTrue(runCheck(version = "7.1.10.0", base = "https://other.example.org", cache = cache) is MapResult.Match)
+        assertNull(requests.last().header("If-None-Match"))
+    }
+
     @Test fun keepsRawVersionAndSelectsRailOnly() {
-        val mixed = index.replace("[{", """[{"package":"org.example","category":"COMMUNICATION","map_version":1},{"name":"기차",""")
+        val mixed = index.replace("[{", """[{"package":"org.example","name":"시험 앱","category":"COMMUNICATION","map_version":1},{""")
         val raw = "7.1.5-beta +a%20"
         assertTrue(runCheck(version = raw, list = mixed) is MapResult.Match)
         assertEquals(raw, requests.last().url.queryParameter("appVersion"))
         assertTrue(runCheck(version = "7.1.5.0") is MapResult.Match)
     }
 
-    @Test fun rejectsConflictingMetadataAndMissingHeaders() {
-        val different = index.replace(":6", """:6,"app_version_range":{"from":"7.0"}""")
-        assertEquals(MapResult.Failure.INVALID, runCheck(list = different))
+    @Test fun rejectsMissingHeaders() {
         assertEquals(MapResult.Failure.HEADERS, runCheck(headers = false))
         assertEquals(1, requests.size)
         assertEquals(MapResult.Failure.HEADERS, runCheck(tag = false))
@@ -192,10 +250,18 @@ class RailMapCheckTest {
     }
 
     @Test fun acceptsConnectedScreensAndValidActions() {
-        assertEquals(MapResult.Match(RAIL_PACKAGE, "7.1.10", 6, 2, 1), runCheck(journey))
+        assertEquals(MapResult.Match(RAIL_PACKAGE, "7.1.10", 7, 2, 1), runCheck(journey))
         for (action in listOf(""""SCROLL","scroll":"NEXT"""", "\"WAIT\"", "\"PICK_BY_USER\"")) {
             assertTrue(runCheck(journey.replace("\"TAP\"", action)) is MapResult.Match)
         }
+    }
+
+    @Test fun acceptsV7EdgeHelpAndTargetSlotAndRejectsBrokenValues() {
+        val v7 = journey.replace("\"confirm\":true", "\"target_slot\":\"arrival\",\"help\":\"도착역을 고르세요\",\"confirm\":true")
+        assertTrue(runCheck(v7) is MapResult.Match)
+        assertTrue(runCheck(v7.replace("\"target_slot\":\"arrival\"", "\"target_slot\":null")) is MapResult.Match)
+        rejectChanges(v7, "\"target_slot\":\"arrival\"" to "\"target_slot\":\"departure\"",
+            "도착역을 고르세요" to " ", "도착역을 고르세요" to "가".repeat(121), "e-1" to "e".repeat(65))
     }
 
     @Test fun rejectsMalformedMatchValues() {
@@ -230,20 +296,21 @@ class RailMapCheckTest {
     }
 
     @Test fun checksIndexMetadataAndPartialRanges() {
-        for (extra in listOf(""""name":false""", """"app_version_range":{"from":"7.1.5","to":5}""")) {
-            assertFalse(runCheck(list = index.replace(":6", ":6,$extra")) is MapResult.Match)
+        for (bad in listOf(index.replace("\"코레일톡\"", "false"),
+            index.replace(":8", """:8,"app_version_range":{"from":"7.1.5","to":5}"""))) {
+            assertFalse(runCheck(list = bad) is MapResult.Match)
             assertEquals(1, requests.size)
         }
-        val partial = index.replace(":6", """:6,"app_version_range":{"to":"7.1.10"}""")
+        val partial = index.replace(":8", """:8,"app_version_range":{"to":"7.1.10"}""")
         assertTrue(runCheck(list = partial) is MapResult.Match)
     }
 
     @Test fun verifiesQuotedFileTagAgainstRequestedVersionAndRevision() {
-        for (wrong in listOf("\"com.korail.talk-v5-7.1.10\"", "\"com.korail.talk-v6-7.1.9\"", "\"other-v6-7.1.10\"")) {
+        for (wrong in listOf("\"com.korail.talk-v5-7.1.10\"", "\"com.korail.talk-v7-7.1.9\"", "\"other-v7-7.1.10\"")) {
             assertFalse(runCheck(fileTag = wrong) is MapResult.Match)
         }
         assertTrue(runCheck(version = "7.1.5-한글 *~%+",
-            fileTag = "\"com.korail.talk-v6-7.1.5-%ED%95%9C%EA%B8%80%20%2A~%25%2B\"") is MapResult.Match)
+            fileTag = "\"com.korail.talk-v7-7.1.5-%ED%95%9C%EA%B8%80%20%2A~%25%2B\"") is MapResult.Match)
     }
 
     @Test fun cancelledAndUnsafeOriginsNeverReachTransport() {
