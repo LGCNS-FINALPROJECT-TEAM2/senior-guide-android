@@ -5,6 +5,7 @@ import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.bounds.ScrollArea
 import kr.co.lgcns.dotori.perception.privacy.BaeminLabel
+import kr.co.lgcns.dotori.perception.privacy.BaeminOrderNotice
 import kr.co.lgcns.dotori.perception.resolver.BaeminCandidate
 import kr.co.lgcns.dotori.perception.resolver.BaeminTargets
 
@@ -35,6 +36,7 @@ internal data class BaeminNode(
     val label: BaeminLabel? = null,
     val scrollingCollection: Boolean = false,
     val textView: Boolean = false,
+    val soldOutLabel: Boolean = false,
 )
 
 internal class BaeminScreen(
@@ -45,10 +47,24 @@ internal class BaeminScreen(
     /** 후보 번호별 가린 글자. 글자가 없는 후보는 들어 있지 않다. */
     val labels: Map<Int, BaeminLabel> = emptyMap(),
     val localAvoid: List<PixelBox>? = null,
+    /** 가리기 전 글자로 판정한 주문 상태. null이면 주문을 막는 안내를 찾지 못했다. */
+    val orderNotice: BaeminOrderNotice? = null,
+    /** 가리기 전 글자에서 버튼 밖의 「장바구니」 제목을 확인했는지. */
+    val cartTitle: Boolean = false,
 ) {
     private val targets = BaeminTargets(snapshotId, viewport, candidates, covers = covers)
 
-    fun withLabels(masked: Map<Int, BaeminLabel>) = BaeminScreen(snapshotId, viewport, candidates, covers, masked, localAvoid)
+    /** [notices]는 버튼 밖의 상태 안내다. 누를 수 없는 글자로만 넣는다. */
+    fun withLabels(
+        masked: Map<Int, BaeminLabel>, orderNotice: BaeminOrderNotice? = null, notices: Map<Int, PixelBox> = emptyMap(),
+        cartTitle: Boolean = false,
+    ): BaeminScreen {
+        val added = notices.filter { (idx, box) -> box.valid && viewport.contains(box) && candidates.none { it.idx == idx } }
+            .map { (idx, box) -> BaeminCandidate(idx, box, clickable = false) }.take(MAX_CANDIDATES - candidates.size)
+        val all = if (added.isEmpty()) candidates else (candidates + added).sortedBy { it.idx }
+        val kept = all.map { it.idx }.toSet()
+        return BaeminScreen(snapshotId, viewport, all, covers, masked.filterKeys { it in kept }, localAvoid, orderNotice, cartTitle)
+    }
 
     fun onlyCandidate(candidate: BaeminCandidate, label: BaeminLabel) = BaeminScreen(
         snapshotId, viewport, listOf(candidate), covers, mapOf(candidate.idx to label),
@@ -60,7 +76,8 @@ internal class BaeminScreen(
 
     fun matches(other: BaeminScreen): Boolean =
         snapshotId == other.snapshotId && viewport == other.viewport &&
-            candidates == other.candidates && covers == other.covers
+            candidates == other.candidates && covers == other.covers && orderNotice == other.orderNotice &&
+            cartTitle == other.cartTitle
 
     /**
      * [idx]가 속한 버튼의 글자가 그대로인지 본다. 목록이 바뀌어도 줄의 위치는 같을 수 있다.
@@ -109,9 +126,16 @@ internal fun collectBaeminScreen(
             ScrollArea(outer?.bounds?.intersect(node.bounds) ?: node.bounds, node.scrollUp, node.scrollDown)
         } else outer
         excluded[index] = node.editable || !node.enabled || (parent != null && excluded[parent])
+        val usable = node.visible && node.bounds.valid && viewport.contains(node.bounds)
+        // 「품절」은 누를 수 없게 된 칸이나 버튼 밖에 따로 있을 때가 있다. 누를 수 없는 글자로만 넣는다.
+        if (node.soldOutLabel && !node.editable && usable && candidates.size < MAX_CANDIDATES &&
+            (excluded[index] || !node.clickable && parent?.let { owners[it] } == null)
+        ) {
+            candidates += BaeminCandidate(index, node.bounds, clickable = false, isPopup = popupMembership(index))
+            continue
+        }
         if (excluded[index]) continue
 
-        val usable = node.visible && node.bounds.valid && viewport.contains(node.bounds)
         if (node.clickable) {
             // A rejected click owner must not pass its labels to a more distant ancestor.
             if (!usable || node.bounds == viewport || candidates.size == MAX_CANDIDATES) continue

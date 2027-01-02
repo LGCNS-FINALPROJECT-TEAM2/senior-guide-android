@@ -222,15 +222,20 @@ internal open class DotoriApplication : Application() {
         if (handler != null) handler(effect)
         else if (effect is GuideEffect.OpenExplain) menu?.explainCurrent()
         else if (effect == GuideEffect.OpenEdit) {
-            goal = null
-            input.flow.begin(false, false)
-            input.moveTo(input.flow.chooseTyping())
-            menu?.stepChanged("203", getString(R.string.menu_input_help))
+            if (canEditRequest) {
+                goal = null
+                input.flow.begin(false, false)
+                input.moveTo(input.flow.chooseTyping())
+                menu?.stepChanged("203", getString(R.string.menu_input_help))
+            }
             MainActivity.openFromTori(this)
         }
         onMenuEffect(effect)
         if (effect == GuideEffect.Closed) closeGuide()
     }
+
+    /** 메뉴의 「수정하기」로 말하기 · 글자 입력을 다시 열어도 되는지. 되묻기 한도에 닿으면 후보 버튼만 받는다. */
+    protected open val canEditRequest: Boolean get() = true
 
     protected open fun onMenuEffect(effect: GuideEffect) {}
 

@@ -53,7 +53,7 @@ class BaeminLabActivity : Activity() {
 
     private fun highlightLater(wideRowsOnly: Boolean) {
         handler.removeCallbacksAndMessages(null)
-        val trial = trial() ?: run {
+        if (trial() == null) {
             log.text = "접근성 서비스가 꺼져 있어요. 도토리 접근성을 켜고 다시 해 주세요."
             return
         }
@@ -63,19 +63,23 @@ class BaeminLabActivity : Activity() {
             return
         }
         startActivity(baemin.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        handler.postDelayed({ attempt(trial, wideRowsOnly, RETRIES) }, DELAY_MS)
+        handler.postDelayed({ attempt(wideRowsOnly, RETRIES) }, DELAY_MS)
     }
 
     /** 지금 강조를 둔 채 배민을 앞으로 불러오고, 2초 뒤 대기 · 402로 바꾼다. */
     private fun switchLater(direct: Boolean) {
         handler.removeCallbacksAndMessages(null)
-        val trial = trial() ?: run {
+        if (trial() == null) {
             log.text = "접근성 서비스가 꺼져 있어요. 도토리 접근성을 켜고 다시 해 주세요."
             return
         }
         val baemin = packageManager.getLaunchIntentForPackage(SafeBaeminReader.BAEMIN) ?: return
         startActivity(baemin.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         handler.postDelayed({
+            val trial = trial() ?: run {
+                log.text = "접근성 서비스가 꺼져 있어요. 도토리 접근성을 켜고 다시 해 주세요."
+                return@postDelayed
+            }
             val result = trial.switchTo(direct)
             log.text = result
             Toast.makeText(applicationContext, result, Toast.LENGTH_SHORT).show()
@@ -83,10 +87,14 @@ class BaeminLabActivity : Activity() {
     }
 
     /** 배민을 연 직후에는 접근성 창 정보가 늦게 바뀔 수 있어 읽기 실패면 1초 간격으로 다시 읽는다. */
-    private fun attempt(trial: BaeminTrial, wideRowsOnly: Boolean, left: Int) {
+    private fun attempt(wideRowsOnly: Boolean, left: Int) {
+        val trial = trial() ?: run {
+            log.text = "접근성 서비스가 꺼져 있어요. 도토리 접근성을 켜고 다시 해 주세요."
+            return
+        }
         val result = trial.highlightNext(wideRowsOnly)
         if (result.startsWith(UNREAD) && left > 0) {
-            handler.postDelayed({ attempt(trial, wideRowsOnly, left - 1) }, RETRY_MS)
+            handler.postDelayed({ attempt(wideRowsOnly, left - 1) }, RETRY_MS)
             return
         }
         log.text = result

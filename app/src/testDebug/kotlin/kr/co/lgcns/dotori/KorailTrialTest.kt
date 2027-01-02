@@ -17,6 +17,7 @@ import kr.co.lgcns.dotori.perception.privacy.PrivacyGuard
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.LocalDate
 
 class KorailTrialTest {
     private val target = buildJsonObject {
@@ -24,7 +25,7 @@ class KorailTrialTest {
         put("task", "book_ticket")
         putJsonObject("slots") { put("arrival","대전"); put("date","2026-12-24") }
     }
-    private fun route() = requireNotNull(KorailTrial.create(KorailV6.map, target))
+    private fun route() = requireNotNull(KorailTrial.create(KorailV6.map, target) { LocalDate.of(2026, 12, 23) })
     private fun frame(ui: List<UiText>) = RailTargets(1, PixelBox(0,0,1080,2400), emptyList(),
         labels = ui.mapIndexed { i, item ->
             LocalLabel(item.text, PixelBox(2,i*42,220,i*42+38).takeIf { item.role == "BUTTON" })

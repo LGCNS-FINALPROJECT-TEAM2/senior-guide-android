@@ -1058,6 +1058,244 @@ class GuideSessionTest {
         assertTrue(session.guideNext(frame, env))
     }
 
+    private fun reachClarifyLimit() {
+        assertTrue(session.guideIntent("그거 해 줘", GuideInput.VOICE, supportedPackages))
+        sent.last().clarifyLimit()
+    }
+
+    private fun Sent.clarifyLimit() = reply("ASK") {
+        put("reason", "CLARIFY_LIMIT")
+        putJsonObject("ask") {
+            put("type", "QUESTION")
+            put("text", "눌러서 골라 주세요")
+            putJsonArray("options") { add("코레일톡"); add("배달의민족"); add("카카오톡") }
+        }
+    }
+
+    private fun pick(text: String, type: GuideInput = GuideInput.BUTTON) =
+        session.guideIntent(text, type, supportedPackages)
+
+    @Test fun clarifyLimitSendsOnlyAShownButton() {
+        reachClarifyLimit()
+        assertEquals(listOf("코레일톡", "배달의민족"), session.pickOptions)
+        assertFalse("말하기", pick("코레일톡", GuideInput.VOICE))
+        assertFalse("글자 쓰기", pick("코레일톡", GuideInput.TEXT))
+        assertFalse("없는 후보", pick("유튜브"))
+        assertFalse("보이지 않은 세 번째 후보", pick("카카오톡"))
+        assertEquals("막힌 답은 서버로 가지 않는다", 1, sent.size)
+
+        assertTrue(pick("배달의민족"))
+        val input = sent.last().body.getValue("input").jsonObject
+        assertEquals(JsonPrimitive("BUTTON"), input["type"])
+        assertEquals(JsonPrimitive("배달의민족"), input["value"])
+        assertEquals(JsonPrimitive("s"), sent.last().body["sessionId"])
+    }
+
+    @Test fun clarifyLimitChoiceIsSentOnceEvenAfterAnInterruption() {
+        reachClarifyLimit()
+        assertTrue(pick("코레일톡"))
+        assertFalse(pick("코레일톡"))
+        assertFalse(pick("배달의민족"))
+        session.interrupt()
+        assertTrue(session.resume())
+        assertEquals(emptyList<String>(), session.pickOptions)
+        assertFalse("서버가 이미 받았을 수 있다", pick("코레일톡"))
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun clarifyLimitButtonsSurviveAMenuVisitBeforeChoosing() {
+        reachClarifyLimit()
+        session.interrupt()
+        assertFalse(pick("코레일톡"))
+        assertTrue(session.resume())
+        assertFalse(pick("코레일톡", GuideInput.TEXT))
+        assertTrue(pick("코레일톡"))
+    }
+
+    @Test fun nextClarifyLimitQuestionCanBeAnsweredAgain() {
+        reachClarifyLimit()
+        assertTrue(pick("코레일톡"))
+        sent.last().clarifyLimit()
+        assertTrue(pick("배달의민족"))
+        assertEquals(3, sent.size)
+    }
+
+    private fun Sent.notice() = reply("GUIDE") {
+        putJsonArray("notices") { addJsonObject { put("reason", "DEVICE_SETTING"); put("text", "설정 안내") } }
+    }
+
+    @Test fun noticeAfterAChoiceNeverReopensTheSameButtons() {
+        reachClarifyLimit()
+        assertTrue(pick("코레일톡"))
+        sent.last().notice()
+        assertEquals("알림은 보여 준다", listOf("설정 안내"), (results.last().first as GuideAction.Notify).messages)
+        assertEquals(emptyList<String>(), session.pickOptions)
+        for (type in GuideInput.entries) assertFalse("같은 후보", pick("코레일톡", type))
+        assertFalse("다른 후보", pick("배달의민족"))
+        session.interrupt()
+        assertTrue(session.resume())
+        assertFalse("메뉴에서 돌아온 뒤", pick("코레일톡"))
+        assertEquals("알림 뒤 추가 요청 0건", 2, sent.size)
+
+        session.guideEnd()
+        assertEquals("안내는 끝낼 수 있다", 3, sent.size)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun newQuestionWithANoticeTakesOneChoice() {
+        reachClarifyLimit()
+        assertTrue(pick("코레일톡"))
+        sent.last().reply("ASK") {
+            put("reason", "CLARIFY_LIMIT")
+            putJsonArray("notices") { addJsonObject { put("reason", "DEVICE_SETTING"); put("text", "설정 안내") } }
+            putJsonObject("ask") {
+                put("type", "QUESTION"); put("text", "어디로 가세요?")
+                putJsonArray("options") { add("부산"); add("대전") }
+            }
+        }
+        assertEquals(listOf("부산", "대전"), session.pickOptions)
+        val before = sent.size
+        assertTrue(pick("부산"))
+        assertFalse(pick("부산"))
+        assertFalse(pick("대전"))
+        assertEquals("새 질문의 답 1건", before + 1, sent.size)
+        assertEquals(JsonPrimitive("부산"), sent.last().body.getValue("input").jsonObject["value"])
+    }
+
+    @Test fun clarifyLimitWithoutCandidatesEndsWithoutAnotherRequest() {
+        reachClarifyLimit()
+        assertTrue(pick("코레일톡"))
+        val last = sent.last()
+        last.reply("STOP") { put("reason", "CLARIFY_LIMIT"); put("say", "잘 알아듣지 못했어요") }
+
+        val stop = results.last().first as GuideAction.Stop
+        assertTrue(stop.limitReached)
+        assertEquals("잘 알아듣지 못했어요", stop.say)
+        assertNull(session.pendingQuestion)
+        assertNull(session.pickOptions)
+        for (type in GuideInput.entries) assertFalse(pick("코레일톡", type))
+        assertFalse(session.guideNext(frame, env))
+
+        val count = results.size
+        last.clarifyLimit()
+        assertEquals("늦게 다시 온 답은 쓰지 않는다", count, results.size)
+        session.guideEnd()
+        assertEquals("서버가 이미 끝낸 안내에 종료를 또 보내지 않는다", 2, sent.size)
+        assertTrue(errors.isEmpty())
+    }
+
+    private fun JsonObjectBuilder.trip(arrival: String, date: String? = "2026-12-30") = putJsonObject("goal") {
+        put("package", PrivacyGuard.RAIL)
+        put("task", "book_ticket")
+        putJsonObject("slots") {
+            put("departure", "서울"); put("arrival", arrival); put("passengers", 2)
+            if (date != null) put("date", date)
+        }
+    }
+
+    private fun Sent.askTrip(type: String, arrival: String, date: String? = "2026-12-30", limit: Boolean = false) = reply("ASK") {
+        if (limit) put("reason", "CLARIFY_LIMIT")
+        trip(arrival, date)
+        putJsonObject("ask") {
+            put("type", type); put("text", "질문")
+            if (limit) putJsonArray("options") { add("부산"); add("부산진") }
+        }
+    }
+
+    /** 서울에서 대전 가는 여정을 고치다가 되묻기 한도에 닿아 「부산」 버튼을 누른 상태 */
+    private fun pickBusanAtTheLimit() {
+        assertTrue(pick("대전 가는 표", GuideInput.VOICE))
+        sent.last().askTrip("CONFIRM", "대전")
+        assertTrue(pick("거기 말고", GuideInput.VOICE))
+        sent.last().askTrip("QUESTION", "대전", limit = true)
+        assertTrue(pick("부산"))
+    }
+
+    @Test fun pickedArrivalKeepsTheRestOfTheTrip() {
+        pickBusanAtTheLimit()
+        sent.last().askTrip("CONFIRM", "부산")
+        assertTrue(pick("YES"))
+        sent.last().reply("OPEN_APP") {
+            trip("부산")
+            putJsonObject("app") { put("package", PrivacyGuard.RAIL) }
+        }
+        assertEquals(mapOf("departure" to "서울", "arrival" to "부산", "date" to "2026-12-30", "passengers" to "2"),
+            session.currentGoal!!.getValue("slots").jsonObject.mapValues { it.value.jsonPrimitive.content })
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun pickedArrivalReplyThatDropsTheDateIsRefused() {
+        pickBusanAtTheLimit()
+        val shown = results.size
+        sent.last().askTrip("CONFIRM", "부산", date = null)
+        assertEquals("날짜가 사라진 목표는 보여 주지 않는다", shown, results.size)
+        assertEquals(1, errors.size)
+        assertNull(session.currentGoal)
+    }
+
+    @Test fun lateRepliesNeverReplaceThePickedAnswer() {
+        pickBusanAtTheLimit()
+        val question = sent[1]
+        val choice = sent.last()
+        val shown = results.size
+        question.askTrip("CONFIRM", "대전")
+        assertEquals("고른 뒤 늦게 온 옛 질문의 답", shown, results.size)
+
+        choice.waiting()
+        tick!!()
+        val poll = sent.last()
+        assertEquals(choice.body["utteranceId"], poll.body["utteranceId"])
+        choice.askTrip("CONFIRM", "대전")
+        assertEquals("다시 물은 뒤 늦게 온 첫 답", shown, results.size)
+
+        poll.askTrip("CONFIRM", "부산")
+        assertEquals(shown + 1, results.size)
+        question.askTrip("CONFIRM", "대전")
+        choice.askTrip("CONFIRM", "대전")
+        assertEquals("답이 정해진 뒤 온 옛 답", shown + 1, results.size)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun lateReplyAfterAnInterruptionIsDropped() {
+        pickBusanAtTheLimit()
+        val shown = results.size
+        session.interrupt()
+        sent.last().askTrip("CONFIRM", "대전")
+        assertTrue(session.resume())
+        sent.last().askTrip("CONFIRM", "대전")
+        assertEquals(shown, results.size)
+    }
+
+    // 폰의 대화 기억(APP-09-07)은 아직 없다. 기억을 거부한 때와 같이 지난 대화를 싣지 않는지 본다.
+    @Test fun newGuideNeverCarriesThePreviousConversation() {
+        pickBusanAtTheLimit()
+        session.guideEnd()
+        val before = sent.size
+
+        val fresh = testSession(enableScroll = true)
+        assertTrue(fresh.guideIntent("기차표", GuideInput.VOICE, supportedPackages))
+        assertEquals(before + 1, sent.size)
+        val body = sent.last().body
+        assertEquals(setOf("sessionId", "requestId", "utteranceId", "installedApps", "input"), body.keys)
+        assertEquals(JsonNull, body["sessionId"])
+        assertEquals(setOf("type", "text"), body.getValue("input").jsonObject.keys)
+        for (old in listOf("부산", "대전", "거기 말고")) assertFalse(old, body.toString().contains(old))
+        assertNull(fresh.currentGoal)
+        assertNull(fresh.pendingQuestion)
+    }
+
+    @Test fun ordinaryQuestionStillAcceptsVoiceAndText() {
+        assertTrue(pick("그거 해 줘", GuideInput.VOICE))
+        sent.last().reply("ASK") {
+            putJsonObject("ask") {
+                put("type", "QUESTION"); put("text", "어떤 앱인가요?")
+                putJsonArray("options") { add("코레일톡") }
+            }
+        }
+        assertNull(session.pickOptions)
+        assertTrue(pick("유튜브", GuideInput.TEXT))
+    }
+
     @Test fun noticeEchoingEditDoesNotCommitBeforeConfirmation() {
         confirmAndOpen()
         val previous = requireNotNull(session.currentGoal)

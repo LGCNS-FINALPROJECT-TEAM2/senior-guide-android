@@ -5,6 +5,7 @@ import kr.co.lgcns.dotori.guide.response.C1Target
 import kr.co.lgcns.dotori.guide.response.GuideAction
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.parser.BaeminScreen
+import kr.co.lgcns.dotori.perception.privacy.BaeminOrderNotice
 import kr.co.lgcns.dotori.perception.privacy.protectedLabel
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -40,6 +41,10 @@ internal data class MaplessElement(
 internal class MaplessScreen(
     val packageName: String, val snapshotId: String, val window: Int, val elements: List<MaplessElement>,
     val localAvoid: List<PixelBox>? = null,
+    /** 앱 안에서만 쓰는 주문 상태. 서버로 보내지 않는다. */
+    val orderNotice: BaeminOrderNotice? = null,
+    /** 가리기 전 글자에서 「장바구니」 제목을 확인했는지. 이것도 보내지 않는다. */
+    val cartTitle: Boolean = false,
 ) {
     /** 누를 수 있는 버튼. 글자 번호면 그 글자가 든 버튼을 찾는다. */
     private fun button(item: MaplessElement): MaplessElement? = when {
@@ -111,7 +116,7 @@ internal fun BaeminScreen.toMapless(packageName: String, window: Int) = MaplessS
             text = labels[it.idx]?.text, desc = labels[it.idx]?.desc,
             clickable = it.clickable, parentIdx = it.parentIdx, enabled = it.enabled, isPopup = it.isPopup,
         )
-    }, localAvoid,
+    }, localAvoid, orderNotice, cartTitle,
 )
 
 /** [screen]을 보고 받은 답. [firstLearning]은 이 안내에서 「익히는 중」을 알릴 첫 답에만 true다. */

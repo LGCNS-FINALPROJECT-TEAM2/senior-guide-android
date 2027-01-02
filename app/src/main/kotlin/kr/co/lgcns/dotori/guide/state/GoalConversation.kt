@@ -1,5 +1,6 @@
 package kr.co.lgcns.dotori.guide.state
 
+import kr.co.lgcns.dotori.guide.input.AnswerPrompt
 import kr.co.lgcns.dotori.guide.response.C1IntentResponse
 import kr.co.lgcns.dotori.guide.response.C1Notice
 import kr.co.lgcns.dotori.guide.response.GuideAction
@@ -21,9 +22,11 @@ sealed interface GoalStep {
     /**
      * 되묻기(07 앱 · 08 할 일 · 조건). 후보가 없으면 말하기 · 글자로 답한다.
      * [notices]는 질문과 같이 온 알림이다. 질문보다 먼저 한 번 읽는다.
+     * [limitReached]면 서버가 되묻기 한도에 닿았다고 알린 질문이다. 후보로만 답한다.
      */
     data class Question(
         val key: String, val text: String, val options: List<String>, val notices: List<C1Notice> = emptyList(),
+        val limitReached: Boolean = false,
     ) : GoalStep
 
     /** 단순 확인(네 · 아니요). 되묻기와 다르게 그린다. [notices]는 [Question]과 같다. */
@@ -89,7 +92,8 @@ class GoalConversation {
             shown = step
         } else if (step is GoalStep.PassOn && keeper.keepsQuestion(r, step.action, judgement.verdict)) {
             // 알림은 하던 것을 그대로 둔다. 기다리던 질문이 있으면 방금 한 말은 답이 아니었으므로 다시 답할 수 있다.
-            answeredKey = null
+            // 한도 질문은 말이 아니라 후보를 고른 것이라 답한 상태를 지킨다.
+            if ((shown as? GoalStep.Question)?.limitReached != true) answeredKey = null
         } else if (step is GoalStep.OpenApp || step is GoalStep.PassOn) {
             // 앱을 열거나 취소 · 중단 · 수정 결과로 넘긴 뒤에는 이전 질문에 답하지 않는다.
             shown = null
@@ -101,6 +105,7 @@ class GoalConversation {
     /**
      * 화면의 질문에 답한다. 후보 버튼 · 말 · 글자 모두 여기로 온다.
      * 질문 하나에 첫 답만 돌려주고, 같은 질문에 다시 답하면 null이다.
+     * 되묻기 한도에 닿은 질문은 보여 준 후보만 답으로 받는다.
      */
     @Synchronized
     fun answer(raw: String?): GoalAnswer? {
@@ -112,6 +117,8 @@ class GoalConversation {
         }
         if (answeredKey == key) return null
         val text = raw?.replace(Regex("\\s+"), " ")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val limited = (shown as? GoalStep.Question)?.takeIf { it.limitReached }
+        if (limited != null && text !in AnswerPrompt.limitOptions(limited.options)) return null
         answeredKey = key
         return GoalAnswer(sid, key, text).also { lines += GoalLogLine.Answered(it) }
     }
@@ -150,7 +157,7 @@ class GoalConversation {
         is GuideAction.Ask -> if (action.ask.type == CONFIRM) {
             GoalStep.Confirm(r.utteranceId, action.ask.text, r.notices)
         } else {
-            GoalStep.Question(r.utteranceId, action.ask.text, action.ask.options, r.notices)
+            GoalStep.Question(r.utteranceId, action.ask.text, action.ask.options, r.notices, action.limitReached)
         }
         is GuideAction.OpenApp -> GoalStep.OpenApp(action.packageName)
         else -> GoalStep.PassOn(action)

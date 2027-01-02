@@ -583,6 +583,41 @@ class MaplessGuideTest {
         }, Json.parseToJsonElement(clickLogs.single()))
     }
 
+    @Test fun clarifyChoiceAndMenuClickUseSeparateRecordsInTheSameSession() {
+        val foodChoice = "배민 주문 확인"
+        assertTrue(session.guideIntent("가상 주문", GuideInput.TEXT, supportedPackages))
+        sent.last().reply("ASK") {
+            put("reason", "CLARIFY_LIMIT")
+            putJsonObject("ask") {
+                put("type", "QUESTION")
+                put("text", "눌러서 골라 주세요")
+                putJsonArray("options") { add(foodChoice); add("배민 주문 취소") }
+            }
+        }
+        assertEquals(listOf(foodChoice, "배민 주문 취소"), session.pickOptions)
+        assertFalse(session.guideIntent(foodChoice, GuideInput.TEXT, supportedPackages))
+        assertTrue(session.guideIntent(foodChoice, GuideInput.BUTTON, supportedPackages))
+        assertFalse(session.guideIntent(foodChoice, GuideInput.BUTTON, supportedPackages))
+        assertEquals(2, sent.size)
+        assertTrue(clickLogs.isEmpty())
+        sent.last().reply("OPEN_APP") {
+            putJsonObject("app") { put("package", FOOD) }
+            putJsonObject("goal") { put("package", FOOD); put("task", "order_food") }
+        }
+        assertTrue(check())
+        sent.last().support("LEARNING")
+        assertTrue(ask())
+        val firstTrace = "0123456789abcdef"
+        sent.last().reply("WAIT", firstTrace) { put("reason", "AI_PENDING"); put("retryAfterMs", 300) }
+        tick!!()
+        sent.last().guide(idx = 2, traceId = "1111222233334444")
+
+        clicks.clicked(1, clickedAt, menu.elements[1].bounds, null)
+        val recorded = Json.parseToJsonElement(clickLogs.single()).jsonObject
+        assertEquals(JsonPrimitive(firstTrace), recorded["trace_id"])
+        assertEquals(JsonPrimitive(1), recorded["tapped_idx"])
+    }
+
     @Test fun ambiguousClickAndMissingFirstHeaderStayUnknownAndNull() {
         learning()
         val option = button(1, "옵션", 200)
