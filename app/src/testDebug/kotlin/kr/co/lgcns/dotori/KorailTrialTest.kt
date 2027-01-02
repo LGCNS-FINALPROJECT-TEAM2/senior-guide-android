@@ -1,6 +1,9 @@
 package kr.co.lgcns.dotori
 
 import kr.co.lgcns.dotori.data.route.*
+import kr.co.lgcns.dotori.guide.menu.GuideLine
+import kr.co.lgcns.dotori.guide.menu.GuideMenuSession
+import kr.co.lgcns.dotori.guide.menu.RecordingMenu
 import kr.co.lgcns.dotori.guide.menu.ScrollDirection
 import kr.co.lgcns.dotori.guide.highlight.HighlightCommand
 import kr.co.lgcns.dotori.guide.highlight.HighlightDisplay
@@ -159,6 +162,39 @@ class KorailTrialTest {
         unshown.next(frame(date))
         assertFalse(unshown.offTrack)
     }
+    @Test fun leavingTheRouteClearsTheBorderAndNotifiesOnce() {
+        val overlay = RecordingHighlight()
+        val spoken = mutableListOf<String>()
+        val display = RailDisplay(overlay, GuideSpeech({ text, started, _ -> spoken += text; started() }, {})) { KorailV6.map }
+        val ui = RecordingMenu()
+        val menu = GuideMenuSession(ui, ui, { true }) {}
+        // 메뉴는 안드로이드 서비스를 받는 생성자로만 연결된다. 앱 코드를 바꾸지 않으려고 시험에서만 넣는다.
+        RailDisplay::class.java.getDeclaredField("menu").apply { isAccessible = true }.set(display, { menu })
+        assertTrue(display.start(target))
+
+        display.render(frame(home("부산", other)))
+        assertEquals("e03b-arrival", overlay.shown?.step)
+        assertEquals(1, spoken.size)
+        assertTrue(ui.notices.isEmpty())
+
+        // 도착역을 짚었는데 날짜 화면이 열렸다.
+        display.render(frame(date))
+        assertNull("옛 테두리", overlay.shown)
+        assertEquals(listOf(GuideLine.OFF_TRACK_FIRST), ui.notices)
+        assertEquals(1, ui.spoken.size)
+
+        // 같은 화면을 다시 읽어도 알림, 음성, 끝내기 카드가 늘지 않는다.
+        repeat(3) { display.render(frame(date)) }
+        assertNull(overlay.shown)
+        assertEquals(1, ui.notices.size)
+        assertEquals(1, ui.spoken.size)
+        assertNull(ui.card)
+        assertEquals(1, spoken.size)
+
+        display.render(frame(home("부산", other)))
+        assertEquals("돌아오면 다시 안내한다", "e03b-arrival", overlay.shown?.step)
+    }
+
     @Test fun departureFirstAndNoQuickBooking() {
         val data = buildJsonObject { put("departure","부산"); put("arrival","대전"); put("date","2026-12-24") }
         val r = requireNotNull(KorailTrial.create(KorailV6.map, JsonObject(target + ("slots" to data))))
