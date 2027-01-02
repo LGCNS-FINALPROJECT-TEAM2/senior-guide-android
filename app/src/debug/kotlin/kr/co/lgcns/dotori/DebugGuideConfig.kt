@@ -295,6 +295,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         setGuideWaiting(false)
         armed = null
         railReader?.localGuide = false
+        offlineBanner?.hide()
         display?.hide()
         baemin?.stop()
         menu?.invalidateHighlight()
@@ -863,7 +864,8 @@ internal class DebugGuideConfig : DotoriApplication() {
         setGuideWaiting(false)
         handler.removeCallbacks(reread)
         display?.hide()
-        offlineBanner?.hide()
+        // A window event from the banner itself can arrive while the same rail window is active.
+        if (railReader?.currentWindow()?.let { it == trackedRailWindow } != true) offlineBanner?.hide()
         baemin?.leave()
         menu?.invalidateHighlight()
         firstHome.invalidate()
