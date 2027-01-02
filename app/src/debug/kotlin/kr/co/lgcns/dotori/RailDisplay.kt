@@ -247,15 +247,19 @@ internal class RailDisplay(
 }
 
 // One engine for the embedded route. No screen is sent via /next in this mode.
-internal class KorailTrial private constructor(map: Connectome, private val slots: Map<String, String>) {
+internal class KorailTrial private constructor(
+    map: Connectome,
+    private val slots: Map<String, String>,
+    today: () -> LocalDate,
+) {
     companion object {
-        fun create(map: Connectome?, goal: JsonObject?): KorailTrial? {
+        fun create(map: Connectome?, goal: JsonObject?, today: () -> LocalDate = { LocalDate.now() }): KorailTrial? {
             if (map == null || goal?.string("package") != PrivacyGuard.RAIL ||
                 goal.string("task") != "book_ticket") return null
             val data = goal["slots"] as? JsonObject ?: return null
             val values = data.keys.mapNotNull { key -> data.string(key)?.let { key to it } }.toMap()
             if ((data["arrival"] as? JsonPrimitive)?.isString != true || values["arrival"].isNullOrBlank()) return null
-            return KorailTrial(map, KorailDate.fill(values, LocalDate.now()))
+            return KorailTrial(map, KorailDate.fill(values, today()), today)
         }
     }
     data class Display(
@@ -267,7 +271,7 @@ internal class KorailTrial private constructor(map: Connectome, private val slot
     ) {
         val isArrival get() = id == "e03b-arrival"
     }
-    private val engine = ContinuousGuide { map }.apply { start("book_ticket", slots) }
+    private val engine = ContinuousGuide(today = today) { map }.apply { start("book_ticket", slots) }
     private val stationDirection = StationDirection()
     val onHome get() = engine.screen == "K1_MAIN"
     val onSeats get() = engine.screen == "K6_RESERVE"
