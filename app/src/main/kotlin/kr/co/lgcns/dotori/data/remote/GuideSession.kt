@@ -87,18 +87,6 @@ internal fun httpSender(
     }
 }
 
-/**
- * 인터넷 단절로 볼 수 있는 실패인지(406, 3.4.2.3). 서버가 답한 HTTP 오류([HttpFailure])와 연결된 채 응답이 늦은
- * 시간 초과([java.io.InterruptedIOException])는 단절이 아니다. 주소를 못 찾거나(DNS) 망에 닿지 못한 경우만 단절로 본다.
- * 서버가 연결을 거부한 경우(ConnectException)는 서버 문제일 수 있어 넣지 않는다.
- */
-internal fun isConnectionLoss(error: Throwable): Boolean = when (error) {
-    is HttpFailure, is java.io.InterruptedIOException -> false
-    is java.net.UnknownHostException, is java.net.NoRouteToHostException -> true
-    is java.net.SocketException -> error.message.orEmpty().let { "ENETUNREACH" in it || "Network is unreachable" in it }
-    else -> false
-}
-
 /** One server instruction. Identity also distinguishes an old callback from a later instruction. */
 internal class ScrollTurn(val snapshotId: String, val requestId: String, val window: Int)
 
@@ -115,10 +103,12 @@ internal class GuideSession(
     private val scrollReportsEnabled: Boolean = false,
     private val onWait: () -> Unit = {},
     private val testClicks: BaeminTestClicks? = null,
+    private val defaultNetworkUnavailable: () -> Boolean = { false },
     /**
-     * 406(3.4.2.3): 지금 요청이 인터넷 단절로 실패했을 때만 부른다. [requesting]이면 요청 중(intent), 아니면 안내 중(next).
+     * 406(3.4.2.3): 현재 요청의 통신이 실패하고 기기의 기본 네트워크가 없을 때 부른다.
+     * 인자가 true면 요청 중(intent), false면 안내 중(next)이다.
      * true를 돌려주면 받는 쪽이 406을 띄운 것으로 보고 기존 오류 경로([failed])로 보내지 않는다.
-     * 서버 오류(HttpFailure) · 응답 번호 불일치 · 연결된 채 응답 지연(시간 초과) · 지난 요청의 콜백은 부르지 않는다.
+     * HTTP 응답 오류 · 응답 번호 불일치 · 연결된 상태의 통신 오류 · 지난 요청의 콜백은 기존 경로로 처리한다.
      */
     private val connectionLost: ((requesting: Boolean) -> Boolean)? = null,
 ) {
@@ -454,8 +444,9 @@ internal class GuideSession(
                 if (error?.serverBusy == true && item.booking == null) {
                     return@receive offerRetry(item, waiting, error)
                 }
-                // 406: 인터넷 단절이면 기존 오류 대신 연결 복구 화면으로 넘긴다. 스크롤 보고의 응답 유실은 아래의 재전송 경로를 그대로 쓴다.
-                if (item.scrollStuck == null && isConnectionLoss(it) &&
+                // 스크롤 보고의 응답 유실은 아래의 명시적 재전송 경로를 쓴다.
+                if (item.scrollStuck == null && it is IOException && it !is HttpFailure &&
+                    defaultNetworkUnavailable() &&
                     connectionLost?.invoke(item.kind == RetryKind.INTENT) == true
                 ) {
                     pending = null

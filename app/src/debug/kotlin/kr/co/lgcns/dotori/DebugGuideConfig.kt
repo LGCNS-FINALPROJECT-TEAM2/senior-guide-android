@@ -1,6 +1,7 @@
 package kr.co.lgcns.dotori
 
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import kr.co.lgcns.dotori.guide.start.*
 import kr.co.lgcns.dotori.guide.baemin.BaeminGuideFlow
 import kr.co.lgcns.dotori.guide.engine.GuideTurn
@@ -204,6 +205,9 @@ internal class DebugGuideConfig : DotoriApplication() {
             ended = { ok -> if (!ok && activeSource == null) {
                 android.widget.Toast.makeText(this, "서버 종료 미확인", android.widget.Toast.LENGTH_SHORT).show()
             } },
+            defaultNetworkUnavailable = {
+                getSystemService(ConnectivityManager::class.java)?.let { it.activeNetwork == null } == true
+            },
             connectionLost = ::onConnectionLost,
             retryAvailable = { ready ->
                 canRetry = ready

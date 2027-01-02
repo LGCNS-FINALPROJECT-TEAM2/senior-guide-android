@@ -2629,7 +2629,7 @@ class GuideSessionTest {
 
     // 3.4.2.3 406: 인터넷 단절만 연결 복구로 넘긴다(12/30 석주님 #105 리뷰).
     private val losses = mutableListOf<Boolean>()
-    private fun lossSession() = GuideSession(
+    private fun lossSession(defaultNetworkUnavailable: Boolean = true) = GuideSession(
         GuideTransport.Connection.create("https://example.test", "a.b.c")!!,
         GuideSender { request, callback ->
             val item = Sent(request, callback)
@@ -2639,6 +2639,7 @@ class GuideSessionTest {
         RetryTimer { ms, task -> delayMs = ms; tick = task; Cancelable { tick = null } },
         { a, f -> results.add(a to f) }, { errors.add(it) }, { ended.add(it) },
         retryAvailable = { canRetry = it },
+        defaultNetworkUnavailable = { defaultNetworkUnavailable },
         connectionLost = { requesting -> losses.add(requesting); true },
     )
 
@@ -2655,33 +2656,35 @@ class GuideSessionTest {
         assertTrue(guide.guideIntent("기차표 예매", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
         sent.last().reply("OPEN_APP") { putJsonObject("app") { put("package", PrivacyGuard.RAIL) } }
         assertTrue(guide.guideNext(frame, env))
-        sent.last().callback(Result.failure(java.net.UnknownHostException("example.test")))
+        sent.last().callback(Result.failure(java.net.ConnectException("Failed to connect")))
         assertEquals(listOf(false), losses)
         assertEquals(emptyList<GuideHttpError?>(), errors)
     }
 
-    @Test fun serverErrorTimeoutAndRefusedConnectionKeepTheExistingErrorPath() {
+    @Test fun connectedFailuresKeepTheExistingErrorPath() {
         for (failure in listOf(
             HttpFailure(GuideHttpError(500, null, null)),
             java.net.SocketTimeoutException(),
-            java.io.InterruptedIOException("timeout"),
             java.net.ConnectException("refused"),
-            java.io.IOException("unexpected end of stream"),
-        )) {
-            assertFalse(isConnectionLoss(failure))
-        }
-        for (failure in listOf(
             java.net.UnknownHostException("example.test"),
             java.net.NoRouteToHostException(),
-            java.net.SocketException("connect failed: ENETUNREACH (Network is unreachable)"),
         )) {
-            assertTrue(isConnectionLoss(failure))
+            val guide = lossSession(defaultNetworkUnavailable = false)
+            assertTrue(guide.guideIntent("기차표 예매", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
+            val errorCount = errors.size
+            sent.last().callback(Result.failure(failure))
+            assertEquals(emptyList<Boolean>(), losses)
+            assertEquals(errorCount + 1, errors.size)
+            assertEquals((failure as? HttpFailure)?.error?.status, errors.last()?.status)
         }
+    }
+
+    @Test fun serverResponseErrorRemainsAnHttpErrorIfTheNetworkHasSinceDisconnected() {
         val guide = lossSession()
         assertTrue(guide.guideIntent("기차표 예매", GuideInput.TEXT, setOf(PrivacyGuard.RAIL)))
-        sent.last().callback(Result.failure(java.net.SocketTimeoutException()))
+        sent.last().callback(Result.failure(HttpFailure(GuideHttpError(500, null, null))))
         assertEquals(emptyList<Boolean>(), losses)
-        assertEquals(1, errors.size)
+        assertEquals(500, errors.single()?.status)
     }
 
     @Test fun lateCallbackOfAFinishedRequestIsIgnored() {

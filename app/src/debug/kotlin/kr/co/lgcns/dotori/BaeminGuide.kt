@@ -86,7 +86,7 @@ internal class BaeminGuide(
     private val flow: BaeminGuideFlow? = null,
 ) {
     enum class Event { CLICK, SCROLL, CONTENT, WINDOW }
-    private enum class State { OFF, SETTLING, ASKED, GUIDING, HALTED }
+    private enum class State { OFF, SETTLING, ASKED, GUIDING, HALTED, CONNECTION_LOST }
 
     private var state = State.OFF
     private var task: Cancelable? = null
@@ -129,7 +129,7 @@ internal class BaeminGuide(
     fun pause() {
         if (state == State.OFF) return
         output.cancelRequest()
-        drop(State.HALTED)
+        drop(State.CONNECTION_LOST)
     }
 
     /** 요청이 실패했다. 사용자가 배민을 누르거나 [start]를 부를 때까지 묻지 않는다. */
@@ -182,7 +182,7 @@ internal class BaeminGuide(
     }
 
     fun event(kind: Event) {
-        if (state == State.OFF) return
+        if (state == State.OFF || state == State.CONNECTION_LOST) return
         if (kind == Event.CLICK) {
             tapped = true
             output.cancelRequest()
@@ -207,7 +207,7 @@ internal class BaeminGuide(
             } else if (kind == Event.SCROLL && halted == BaeminNotice.UNSTABLE && scrolls < MAX_SCROLLED && task == null) {
                 schedule(SETTLE_MS, ::resumeIfMoved)
             }
-            State.OFF -> Unit
+            State.OFF, State.CONNECTION_LOST -> Unit
         }
     }
 

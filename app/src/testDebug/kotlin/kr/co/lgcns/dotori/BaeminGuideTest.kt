@@ -551,9 +551,9 @@ class BaeminGuideTest {
     }
 
     @Test fun connectionLossDropsHighlightAndRetryAsksOnceWithNewScreen() {
-        begin()
+        begin(page("담기" to 2000))
         advance(1_000)
-        next.single().tap(2, "주문하기")
+        next.single().tap(2, "담기")
         assertNotNull(visible?.target)
         // 사용자가 다른 화면으로 옮긴 뒤 요청이 나간 사이 인터넷이 끊겼다(406).
         event(BaeminGuide.Event.CLICK)
@@ -565,9 +565,11 @@ class BaeminGuideTest {
         val before = next.size
         nodes = page("다른메뉴" to 1500)
         repeat(3) { event(BaeminGuide.Event.CONTENT); advance(1_000) }
-        assertEquals("끊긴 동안에는 묻지 않는다", before, next.size)
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        assertEquals("406에서 다시 해 보기를 고르기 전에는 메뉴를 눌러도 묻지 않는다", before, next.size)
         // 늦게 온 이전 응답은 보이지 않는다.
-        lost.tap(2, "주문하기")
+        lost.tap(2, "담기")
         assertNull(visible)
         // 「다시 해 보기」: 바뀐 화면을 새로 읽어 한 번 묻는다.
         guide.start()
@@ -576,7 +578,7 @@ class BaeminGuideTest {
         val retry = next.last()
         assertNotEquals(lost.body["snapshotId"], retry.body["snapshotId"])
         assertNotEquals(lost.body["requestId"], retry.body["requestId"])
-        assertFalse("이전 화면을 보내지 않는다", retry.body.toString().contains("주문하기"))
+        assertFalse("이전 화면을 보내지 않는다", retry.body.toString().contains("담기"))
         retry.tap(2, "다른메뉴")
         assertEquals(Box(0f, 1500f, 1080f, 1620f), visible?.target)
     }
