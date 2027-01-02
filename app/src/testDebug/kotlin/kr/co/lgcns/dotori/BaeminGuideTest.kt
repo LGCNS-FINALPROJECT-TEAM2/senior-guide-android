@@ -495,9 +495,10 @@ class BaeminGuideTest {
 
     /** 강조를 받은 뒤 다음 화면에서 서버가 WAIT를 주면 테두리 없이 대기 말풍선만 남는다(3.4.2.2). */
     private fun guideThenWait() {
-        begin()
+        // 「주문하기」 안내 뒤에는 결제 차단이 적용되므로 일반 메뉴 후보로 전환을 확인한다.
+        begin(page("가상 메뉴" to 2000))
         advance(1_000)
-        next.single().tap(2, "주문하기")
+        next.single().tap(2, "가상 메뉴")
         assertNotNull(visible?.target)
         event(BaeminGuide.Event.CLICK)
         advance(1_000)
@@ -527,9 +528,9 @@ class BaeminGuideTest {
     }
 
     @Test fun pickAfterGuideClearsBorderAndShowsNoCandidate() {
-        begin()
+        begin(page("가상 메뉴" to 2000))
         advance(1_000)
-        next.single().tap(2, "주문하기")
+        next.single().tap(2, "가상 메뉴")
         assertNotNull(visible?.target)
         event(BaeminGuide.Event.CLICK)
         advance(1_000)
@@ -545,7 +546,7 @@ class BaeminGuideTest {
         // 다시 GUIDE를 받으면 지금 화면에서 확인한 대상만 강조한다.
         event(BaeminGuide.Event.CLICK)
         advance(1_000)
-        next.last().tap(2, "주문하기")
+        next.last().tap(2, "가상 메뉴")
         assertEquals(Box(0f, 2000f, 1080f, 2120f), visible?.target)
     }
 
