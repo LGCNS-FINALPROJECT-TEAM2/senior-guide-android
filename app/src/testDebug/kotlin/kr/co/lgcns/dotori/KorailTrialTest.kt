@@ -293,6 +293,20 @@ class KorailTrialTest {
         assertNull(r.next(frame(payment).copy(choices = offered)))
     }
 
+    @Test fun offlineBannerRequiresAUsableLocalStep() {
+        val display = RailDisplay(RecordingHighlight(), GuideSpeech({ _, _, _ -> }, {})) { KorailV6.map }
+        assertTrue(display.start(target))
+        val known = frame(home())
+        display.render(known)
+        assertEquals(listOf(known.labels.single { it.text == "열차 조회" }.button?.area()), display.offlineGuideAreas)
+
+        display.render(frame(listOf(t("가상 화면"))))
+        assertNull(display.offlineGuideAreas)
+
+        display.render(frame(seats.map { if (it.text == "예매") b("예매") else it }))
+        assertNull(display.offlineGuideAreas)
+    }
+
     @Test fun trainSearchClickHidesHomeUntilTheListCanBeReadInTheSameWindow() {
         val overlay = RecordingHighlight()
         val spoken = mutableListOf<String>()

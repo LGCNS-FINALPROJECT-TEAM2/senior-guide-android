@@ -62,6 +62,8 @@ internal class RailDisplay(
     private var trainSearch: TrainSearch? = null
     val watchingTrainSearch get() = trainSearch != null
     val awaitingTrainList get() = trainSearch == TrainSearch.LOADING
+    var offlineGuideAreas: List<Box>? = null
+        private set
     private data class SeatFrame(val window: Int, val car: Int?, val choices: List<PixelBox>)
     private var shownSeats: SeatFrame? = null
     private var tappedSeats: SeatFrame? = null
@@ -127,6 +129,7 @@ internal class RailDisplay(
     fun discardChoices() { scan = null }
 
     fun hide() {
+        offlineGuideAreas = null
         discardChoices()
         clearTap()
         presenter.hide()
@@ -134,6 +137,7 @@ internal class RailDisplay(
     }
 
     fun render(screen: RailTargets?): GuideTurn? {
+        offlineGuideAreas = null
         val current = trial ?: return null
         if (screen == null || screen.scrolling || screen.labels.isEmpty()) {
             if (watchingTrainSearch) trainSearch = TrainSearch.LOADING
@@ -242,6 +246,7 @@ internal class RailDisplay(
                 if (label != null) tapTarget = display.target to UiText("BUTTON", label.text)
             }
         }
+        if (display != null) offlineGuideAreas = listOfNotNull(display.target?.area()) + display.choices.map { it.area() }
         return current.event
     }
 }

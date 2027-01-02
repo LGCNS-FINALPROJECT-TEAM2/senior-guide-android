@@ -252,11 +252,22 @@ internal open class DotoriApplication : Application() {
     /** 202 · 203 입력 단계. Activity가 다시 만들어져도 남도록 여기에 둔다. */
     val input = InputSession()
 
-    fun submitGoal(text: String, mode: InputMode): Boolean {
+    open fun submitGoal(text: String, mode: InputMode): Boolean {
         if (!canReadScreen || menu?.waiting == true || goal != null) return false
         goal = Goal(text, mode)
         menu?.stepChanged("request", getString(R.string.guide_ready))
         return true
+    }
+
+    protected fun reopenVoiceInput() {
+        cancelListening?.invoke()
+        goal = null
+        val micGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val next = input.flow.begin(micGranted, kr.co.lgcns.dotori.interaction.voice.SpeechInput(this).isAvailable())
+        input.moveTo(next)
+        if (next is InputStep.Listen) menu?.stepChanged("202", getString(R.string.text_hint))
+        else menu?.stepChanged("203", getString(R.string.menu_input_help))
     }
 
     open fun closeGuide() {
