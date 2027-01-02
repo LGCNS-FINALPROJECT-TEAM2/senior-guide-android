@@ -76,4 +76,8 @@
     <string name="menu_ended_title">안내를 끝냈어요</string>
     <string name="menu_ended_body">하던 일은 남겨 둘게요</string>
     <string name="answer_limit_end">잘 알아듣지 못했어요</string>
+    <string name="connection_stop_request">그만하기</string>
+    <string name="connection_speak_again">다시 말하기</string>
+    <string name="connection_end">끝내기</string>
+    <string name="connection_try_again">다시 해 보기</string>
 </resources>

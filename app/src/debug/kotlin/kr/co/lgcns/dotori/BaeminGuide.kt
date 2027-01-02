@@ -86,7 +86,7 @@ internal class BaeminGuide(
     private val flow: BaeminGuideFlow? = null,
 ) {
     enum class Event { CLICK, SCROLL, CONTENT, WINDOW }
-    private enum class State { OFF, SETTLING, ASKED, GUIDING, HALTED }
+    private enum class State { OFF, SETTLING, ASKED, GUIDING, HALTED, CONNECTION_LOST }
 
     private var state = State.OFF
     private var task: Cancelable? = null
@@ -120,6 +120,17 @@ internal class BaeminGuide(
 
     /** 더 안내하지 않는다. [start]로만 다시 시작한다. */
     fun stop() = drop(State.OFF)
+
+    /**
+     * 인터넷이 끊겼다(406). 강조 · 말풍선을 지우고 읽어 둔 화면 · 좌표 · 보낸 요청을 버린다.
+     * 멈춤 알림은 띄우지 않는다(406 카드 · 배너가 알린다). 늦게 온 이전 응답은 보이지 않는다.
+     * 「다시 해 보기」의 [start]가 지금 화면을 새로 읽어 새 snapshotId로 한 번 묻는다.
+     */
+    fun pause() {
+        if (state == State.OFF) return
+        output.cancelRequest()
+        drop(State.CONNECTION_LOST)
+    }
 
     /** 요청이 실패했다. 사용자가 배민을 누르거나 [start]를 부를 때까지 묻지 않는다. */
     fun halt() {
@@ -171,7 +182,7 @@ internal class BaeminGuide(
     }
 
     fun event(kind: Event) {
-        if (state == State.OFF) return
+        if (state == State.OFF || state == State.CONNECTION_LOST) return
         if (kind == Event.CLICK) {
             tapped = true
             output.cancelRequest()
@@ -196,7 +207,7 @@ internal class BaeminGuide(
             } else if (kind == Event.SCROLL && halted == BaeminNotice.UNSTABLE && scrolls < MAX_SCROLLED && task == null) {
                 schedule(SETTLE_MS, ::resumeIfMoved)
             }
-            State.OFF -> Unit
+            State.OFF, State.CONNECTION_LOST -> Unit
         }
     }
 

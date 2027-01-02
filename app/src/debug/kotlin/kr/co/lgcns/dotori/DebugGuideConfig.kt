@@ -1,9 +1,12 @@
 package kr.co.lgcns.dotori
 
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import kr.co.lgcns.dotori.guide.start.*
 import kr.co.lgcns.dotori.guide.baemin.BaeminGuideFlow
 import kr.co.lgcns.dotori.guide.engine.GuideTurn
+import kr.co.lgcns.dotori.guide.input.InputMode
 import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.resolver.RailTargets
@@ -51,6 +54,44 @@ internal class DebugGuideConfig : DotoriApplication() {
         Cancelable { handler.removeCallbacks(task) }
     }
     private val speech = DebugGuideSpeech(this, handler).let { GuideSpeech(it::read, it::cancel) }
+    private var speakingAgain = false
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private var localNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var offlineBanner: OfflineGuideBanner? = null
+    private var offlineAnnounced = false
+
+    private fun watchLocalNetwork() {
+        if (localNetworkCallback != null) return
+        val manager = connectivity ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = refresh()
+            override fun onLost(network: Network) = refresh()
+            private fun refresh() {
+                handler.post { if (localNetworkCallback === this) updateOfflineBanner() }
+            }
+        }
+        manager.registerDefaultNetworkCallback(callback)
+        localNetworkCallback = callback
+    }
+
+    private fun updateOfflineBanner() {
+        val service = guideService as? DotoriAccessibilityService
+        val areas = display?.offlineGuideAreas
+        val offline = connectivity?.let { it.activeNetwork == null } == true
+        if (!offline) offlineAnnounced = false
+        if (service == null || areas == null || !offline || !canReadScreen || protecting ||
+            railReader?.localGuide != true || menu?.canGuide == false || lossCard != null ||
+            session?.isProtected == true || railReader?.currentWindow() == null
+        ) {
+            offlineBanner?.hide()
+            return
+        }
+        val banner = offlineBanner ?: OfflineGuideBanner(service).also { offlineBanner = it }
+        if (banner.show(areas) && !offlineAnnounced && soundOn) {
+            offlineAnnounced = true
+            speech.read(ConnectionLossFlow.BANNER) {}
+        }
+    }
     private var session: GuideSession? = null
     override var baeminTestClicks: BaeminTestClicks? = null
         private set
@@ -97,13 +138,38 @@ internal class DebugGuideConfig : DotoriApplication() {
     private var baeminLab: BaeminTrial? = null
     private var baeminLabService: DotoriAccessibilityService? = null
 
+    /** 시험기를 새로 만든 횟수. 접근성 서비스가 다시 연결될 때만 늘어야 한다(진단용). */
+    var baeminLabGeneration = 0
+        private set
+
+    /** 시험기에 붙인 접근성 서비스 객체 번호(진단용). 바뀌면 서비스 객체가 새로 만들어진 것이다. */
+    val baeminLabServiceId: Int? get() = baeminLabService?.let(System::identityHashCode)
+
+    /** 접근성 서비스 연결 · 해제 기록(최근 40건). 「배민 시험」 adb 명령 service_log로 읽는다. */
+    private val lifecycle = ArrayDeque<String>()
+
+    override fun serviceLifecycle(event: String, service: Any) {
+        val time = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ROOT).format(java.util.Date())
+        lifecycle.addLast("$time $event 서비스 ${System.identityHashCode(service)}")
+        while (lifecycle.size > 40) lifecycle.removeFirst()
+    }
+
+    fun serviceLog(): String = lifecycle.joinToString(" | ").ifEmpty { "기록 없음" }
+
+    fun clearServiceLog() = lifecycle.clear()
+
+    /** 406 시험 상태. 시험기를 새로 만들어도 이어 간다. */
+    private val baeminConnection = kr.co.lgcns.dotori.guide.wait.ConnectionLossFlow(soundOn = { false })
+
     /** debug 「배민 시험」(3.4.2.1)이 쓰는 강조 시험기. 접근성 서비스가 없으면 null. */
     fun baeminTrial(): BaeminTrial? {
         val service = guideService as? DotoriAccessibilityService
+        // 접근성을 껐다 켜면 서비스 객체가 바뀐다. 예전 서비스로 만든 시험 객체는 화면을 읽지도 그리지도 못하니 새로 만든다.
         if (baeminLabService === service) return baeminLab
         runCatching { baeminLab?.hide() }
         baeminLabService = service
-        baeminLab = service?.let(::BaeminTrial)
+        baeminLab = service?.let { BaeminTrial(it, baeminConnection) }
+        if (baeminLab != null) baeminLabGeneration++
         return baeminLab
     }
     private fun renderer(): RailDisplay? {
@@ -136,6 +202,10 @@ internal class DebugGuideConfig : DotoriApplication() {
     private var openRail by mutableStateOf(false)
     private var cardValues by mutableStateOf<String?>(null)
     private var canRetry by mutableStateOf(false)
+
+    /** 서버 시험 경로의 406(3.4.2.3). 실제 인터넷 단절로 요청이 실패했을 때만 연다. */
+    private val serverLoss = kr.co.lgcns.dotori.guide.wait.ConnectionLossFlow { soundOn }
+    private var lossCard by mutableStateOf<kr.co.lgcns.dotori.guide.wait.ConnectionEffect.Card?>(null)
 
     @Suppress("DEPRECATION")
     private fun installed(name: String) = try {
@@ -175,6 +245,10 @@ internal class DebugGuideConfig : DotoriApplication() {
             ended = { ok -> if (!ok && activeSource == null) {
                 android.widget.Toast.makeText(this, "서버 종료 미확인", android.widget.Toast.LENGTH_SHORT).show()
             } },
+            defaultNetworkUnavailable = {
+                connectivity?.let { it.activeNetwork == null } == true
+            },
+            connectionLost = ::onConnectionLost,
             retryAvailable = { ready ->
                 canRetry = ready
                 if (ready) message = if (baemin != null) "다시 시도를 누르고 배민으로 돌아가면 안내를 계속합니다."
@@ -184,6 +258,15 @@ internal class DebugGuideConfig : DotoriApplication() {
             },
             testClicks = baeminTestClicks,
         )
+        return true
+    }
+
+    override fun submitGoal(text: String, mode: InputMode): Boolean {
+        if (!super.submitGoal(text, mode)) return false
+        if (speakingAgain) {
+            speakingAgain = false
+            submitGoal(text, GuideInput.valueOf(mode.name))
+        }
         return true
     }
 
@@ -212,6 +295,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         setGuideWaiting(false)
         armed = null
         railReader?.localGuide = false
+        offlineBanner?.hide()
         display?.hide()
         baemin?.stop()
         menu?.invalidateHighlight()
@@ -530,6 +614,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         // 끝난다고 알리는 중에는 메뉴의 「수정하기」로 입력을 다시 열지 않는다.
         if (ending || !super.requestMenu()) return false
         display?.hide()
+        updateOfflineBanner()
         baemin?.menuOpened()
         suspendBooking()
         return true
@@ -547,6 +632,7 @@ internal class DebugGuideConfig : DotoriApplication() {
                 setGuideWaiting(false)
                 armed = null
                 display?.hide()
+                updateOfflineBanner()
                 speech.cancel()
                 handler.removeCallbacks(refreshBooking)
                 booking?.close()
@@ -655,6 +741,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         setGuideWaiting(false)
         armed = null
         display?.hide()
+        offlineBanner?.hide()
         baemin?.stop()
         speech.cancel()
         booking?.close()
@@ -702,6 +789,7 @@ internal class DebugGuideConfig : DotoriApplication() {
         if (railReader?.localGuide != true || menu?.canGuide == false) return
         if (targets == null) {
             display?.render(null)
+            updateOfflineBanner()
             menu?.invalidateHighlight()
             watchTrainSearch()
             return
@@ -720,6 +808,7 @@ internal class DebugGuideConfig : DotoriApplication() {
             }
             else -> Unit
         }
+        updateOfflineBanner()
         watchTrainSearch()
     }
 
@@ -775,6 +864,8 @@ internal class DebugGuideConfig : DotoriApplication() {
         setGuideWaiting(false)
         handler.removeCallbacks(reread)
         display?.hide()
+        // A window event from the banner itself can arrive while the same rail window is active.
+        if (railReader?.currentWindow()?.let { it == trackedRailWindow } != true) offlineBanner?.hide()
         baemin?.leave()
         menu?.invalidateHighlight()
         firstHome.invalidate()
@@ -791,6 +882,60 @@ internal class DebugGuideConfig : DotoriApplication() {
         val bounds = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
         return RailEnvironment(info.versionName.orEmpty(), info.longVersionCode,
             service.resources.configuration.fontScale, bounds.width(), bounds.height())
+    }
+
+    /** [GuideSession]이 인터넷 단절을 알렸다. 요청 중 · 안내 중을 나눠 406으로 넘긴다. */
+    private fun onConnectionLost(requesting: Boolean): Boolean {
+        setGuideWaiting(false)
+        resetHome()
+        // 안내 중이면 떠 있던 강조의 좌표를 버린다. 복구 뒤에도 다시 쓰지 않는다.
+        if (!requesting) serverLoss.highlightShown()
+        val phase = if (requesting) kr.co.lgcns.dotori.guide.wait.ConnectionPhase.REQUESTING
+        else kr.co.lgcns.dotori.guide.wait.ConnectionPhase.GUIDING
+        applyLoss(serverLoss.lost(phase, canContinue = false))
+        return true
+    }
+
+    private fun chooseLoss(key: Int, choice: kr.co.lgcns.dotori.guide.wait.ConnectionChoice) =
+        applyLoss(serverLoss.choose(key, choice))
+
+    private fun applyLoss(effects: List<kr.co.lgcns.dotori.guide.wait.ConnectionEffect>) {
+        for (effect in effects) when (effect) {
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.ForgetHighlight -> {
+                display?.hide()
+                // 배민 안내 중이면 읽어 둔 화면 · 좌표 · 보낸 요청을 버리고 「다시 해 보기」까지 묻지 않는다.
+                baemin?.pause()
+                menu?.invalidateHighlight()
+            }
+            is kr.co.lgcns.dotori.guide.wait.ConnectionEffect.Card -> {
+                offlineBanner?.hide()
+                lossCard = effect
+                message = listOfNotNull(effect.title, effect.body).joinToString("\n")
+            }
+            is kr.co.lgcns.dotori.guide.wait.ConnectionEffect.Banner -> message = effect.line
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.Hide -> lossCard = null
+            is kr.co.lgcns.dotori.guide.wait.ConnectionEffect.Speak -> speech.read(effect.line) {}
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.StopRequest -> {
+                accepting = true
+                message = "요청을 그만했어요."
+            }
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.SpeakAgain -> {
+                accepting = true
+                speakingAgain = true
+                speech.cancel()
+                reopenVoiceInput()
+            }
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.EndGuide -> closeGuide()
+            // 「다시 해 보기」: 세션은 이어 가고, 지금 화면을 새로 읽어 새 snapshotId · requestId로 묻는다.
+            kr.co.lgcns.dotori.guide.wait.ConnectionEffect.RereadAndAsk -> {
+                session?.screenChanged()
+                resetHome()
+                message = "지금 화면으로 다시 물어볼게요."
+                // 배민 안내 중이면 #86의 배민 화면 읽기 · 요청 경로로 잇는다. 아니면 코레일톡 홈을 다시 읽는다.
+                val food = baemin
+                if (food != null) food.start() else firstHome.start()
+            }
+        }
     }
 
     private fun retryGuide() {
@@ -817,6 +962,12 @@ internal class DebugGuideConfig : DotoriApplication() {
     @Composable
     override fun GuideControls() {
         val request = goal ?: return
+        lossCard?.let { card ->
+            androidx.compose.ui.window.Dialog(onDismissRequest = {}) {
+                kr.co.lgcns.dotori.ui.connection.ConnectionLossCardView(card, onChoice = ::chooseLoss)
+            }
+            return
+        }
         GuidePanel(useMap, { useMap = it; reportScroll = false }, reportScroll, { reportScroll = it },
             message, accepting, options, buttonsOnly, cards.card.takeIf { openRail },
             if (baeminGoal) "음식 주문" else "기차표 예매", if (baeminGoal) "배민" else "코레일톡", cardValues, request, session == null,
@@ -850,7 +1001,10 @@ internal class DebugGuideConfig : DotoriApplication() {
                 } else if (cards.openApp() != StartStep.Opening) return@launch
                 openRail = false
                 if (foodGuide != null) foodGuide.start()
-                else if (useMap) railReader?.localGuide = true else firstHome.start()
+                else if (useMap) {
+                    railReader?.localGuide = true
+                    watchLocalNetwork()
+                } else firstHome.start()
                 if (!confirm) startActivity(requireNotNull(intent).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 if (!food) handler.postDelayed(launchCheck, 300L)
             })
@@ -875,6 +1029,14 @@ internal class DebugGuideConfig : DotoriApplication() {
         speech.cancel()
         resetHome()
         canRetry = false
+        serverLoss.close()
+        lossCard = null
+        speakingAgain = false
+        localNetworkCallback?.let { connectivity?.unregisterNetworkCallback(it) }
+        localNetworkCallback = null
+        offlineBanner?.hide()
+        offlineBanner = null
+        offlineAnnounced = false
         session?.guideEnd()
         session = null
         baeminTestClicks = null

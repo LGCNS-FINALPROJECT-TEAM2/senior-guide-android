@@ -92,10 +92,12 @@ class BaeminGuideTest {
             return before.first == current.first && before.second.matches(current.second)
         }
         override fun locate(target: C1Target, snapshotId: String): Position {
-            if (!unchanged(snapshotId)) return Position.Hold.STALE
-            val current = capture(snapshotId)!!.second
-            if (!last!!.second.sameLabel(target.idx, current)) return Position.Hold.STALE
-            return current.guidePosition(target, snapshotId)
+            val before = last?.takeIf { it.second.snapshotId == snapshotId } ?: return Position.Hold.STALE
+            val current = capture(snapshotId) ?: return Position.Hold.STALE
+            if (before.first != current.first || !before.second.matchesForHighlight(current.second, target.idx)) {
+                return Position.Hold.STALE
+            }
+            return current.second.guidePosition(target, snapshotId)
         }
     }
     private fun page(vararg rows: Pair<String, Int>, ad: String = "광고 가") =
@@ -467,15 +469,33 @@ class BaeminGuideTest {
 
     @Test fun coveredTargetIsNotHighlightedUntilCoverLeaves() {
         covers = listOf(PixelBox(0, 1900, 1080, 2400))
-        begin()
+        begin(page("가상 메뉴" to 2000))
         advance(1_000)
-        next.single().tap(2, "주문하기")
+        next.single().tap(2, "가상 메뉴")
         assertNull(visible)
         covers = emptyList()
         event(BaeminGuide.Event.WINDOW)
         advance(2_000)
-        next.last().tap(2, "주문하기")
-        assertNotNull(visible)
+        assertEquals(1, next.size)
+        assertEquals(Box(0f, 2000f, 1080f, 2120f), visible?.target)
+    }
+
+    @Test fun menuChangeWhileCoverLeavesRequiresNewRequest() {
+        covers = listOf(PixelBox(0, 1900, 1080, 2400))
+        begin(page("가상 메뉴" to 2000))
+        advance(1_000)
+        next.single().tap(2, "가상 메뉴")
+        assertNull(visible)
+
+        nodes = page("바뀐 메뉴" to 2000)
+        covers = emptyList()
+        event(BaeminGuide.Event.WINDOW)
+        advance(2_000)
+        assertNull(visible)
+        assertEquals(2, next.size)
+        assertNotEquals(next.first().body["snapshotId"], next.last().body["snapshotId"])
+        next.last().tap(2, "바뀐 메뉴")
+        assertEquals(Box(0f, 2000f, 1080f, 2120f), visible?.target)
     }
 
     @Test fun pickShowsBubbleAndFallsBackToVoiceOnce() {
@@ -548,6 +568,39 @@ class BaeminGuideTest {
         advance(1_000)
         next.last().tap(2, "가상 메뉴")
         assertEquals(Box(0f, 2000f, 1080f, 2120f), visible?.target)
+    }
+
+    @Test fun connectionLossDropsHighlightAndRetryAsksOnceWithNewScreen() {
+        begin(page("담기" to 2000))
+        advance(1_000)
+        next.single().tap(2, "담기")
+        assertNotNull(visible?.target)
+        // 사용자가 다른 화면으로 옮긴 뒤 요청이 나간 사이 인터넷이 끊겼다(406).
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        val lost = next.last()
+        guide.pause()
+        assertNull("이전 대상의 강조 0건", visible)
+        assertTrue("406이 알리므로 멈춤 알림은 띄우지 않는다", notices.isEmpty())
+        val before = next.size
+        nodes = page("다른메뉴" to 1500)
+        repeat(3) { event(BaeminGuide.Event.CONTENT); advance(1_000) }
+        event(BaeminGuide.Event.CLICK)
+        advance(1_000)
+        assertEquals("406에서 다시 해 보기를 고르기 전에는 메뉴를 눌러도 묻지 않는다", before, next.size)
+        // 늦게 온 이전 응답은 보이지 않는다.
+        lost.tap(2, "담기")
+        assertNull(visible)
+        // 「다시 해 보기」: 바뀐 화면을 새로 읽어 한 번 묻는다.
+        guide.start()
+        advance(1_000)
+        assertEquals("새 요청 1건", before + 1, next.size)
+        val retry = next.last()
+        assertNotEquals(lost.body["snapshotId"], retry.body["snapshotId"])
+        assertNotEquals(lost.body["requestId"], retry.body["requestId"])
+        assertFalse("이전 화면을 보내지 않는다", retry.body.toString().contains("담기"))
+        retry.tap(2, "다른메뉴")
+        assertEquals(Box(0f, 1500f, 1080f, 1620f), visible?.target)
     }
 
     @Test fun soundOffShowsWithoutSpeech() {

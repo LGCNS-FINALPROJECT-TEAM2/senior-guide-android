@@ -12,6 +12,10 @@ import kr.co.lgcns.dotori.guide.highlight.BaeminHighlight
 import kr.co.lgcns.dotori.guide.highlight.HighlightPresenter
 import kr.co.lgcns.dotori.guide.highlight.planBaeminHighlight
 import kr.co.lgcns.dotori.guide.response.C1Target
+import kr.co.lgcns.dotori.guide.wait.ConnectionChoice
+import kr.co.lgcns.dotori.guide.wait.ConnectionEffect
+import kr.co.lgcns.dotori.guide.wait.ConnectionLossFlow
+import kr.co.lgcns.dotori.guide.wait.ConnectionPhase
 import kr.co.lgcns.dotori.interaction.overlay.HighlightOverlay
 import kr.co.lgcns.dotori.perception.DotoriAccessibilityService
 import kr.co.lgcns.dotori.perception.privacy.SafeBaeminReader
@@ -27,7 +31,13 @@ import kr.co.lgcns.dotori.perception.resolver.BaeminCandidate
  * 강조한 동안에는 [WATCH_MS]마다 화면을 다시 읽어, 가게에 들어가 화면이 바뀌거나 스크롤로 대상이 움직이거나 가려지면
  * 테두리를 바로 지운다(12/29 석주님 리뷰). 2분 감시가 끝날 때도 지운다. 지운 뒤에는 엉뚱한 곳을 강조하지 않도록 스스로 다시 그리지 않는다.
  */
-internal class BaeminTrial(private val service: DotoriAccessibilityService) {
+/**
+ * [connection]은 시험기 밖(앱)에서 받는다. 시험기를 새로 만들어도(서비스 재연결) 열린 406 카드 · 배너 기억이 남게 한다.
+ */
+internal class BaeminTrial(
+    private val service: DotoriAccessibilityService,
+    private val connection: ConnectionLossFlow,
+) {
     private val reader = SafeBaeminReader(service, toriWindowId = { null }) { true }
     private val presenter = HighlightPresenter(
         HighlightOverlay(service, service.getSystemService(WindowManager::class.java), service::avoid),
@@ -73,22 +83,28 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
             highlighted = false
             return "이 화면에는 시험할 후보가 없어요."
         }
-        val pick = pool[next % pool.size]
-        next++
-        val position = (next - 1) % pool.size + 1
-        return when (val plan = planBaeminHighlight(screen, C1Target(pick.idx), snapshot)) {
-            is BaeminHighlight.Show -> {
-                val shown = presenter.show(plan.step, plan.target, "여기를 눌러 보세요", plan.neighbors, plan.keepClear)
-                highlighted = shown
-                if (shown) startWatch(Watch(pick.idx, plan.target, screen.candidates, reader.lastWindowId(), SystemClock.uptimeMillis() + WATCH_LIMIT_MS))
-                if (shown) "후보 ${pick.idx} 강조 ($position/${pool.size})" else "후보 ${pick.idx}: 강조를 그리지 못했어요"
-            }
-            is BaeminHighlight.Hold -> {
-                presenter.hide()
-                highlighted = false
-                "후보 ${pick.idx} 보류: ${plan.reason} ($position/${pool.size})"
+        // 가려진(COVERED) 줄은 보류하고 다음 줄로 넘어가 그릴 수 있는 줄을 찾는다(한 바퀴까지).
+        val held = mutableListOf<String>()
+        repeat(pool.size) {
+            val pick = pool[next % pool.size]
+            next++
+            val position = (next - 1) % pool.size + 1
+            when (val plan = planBaeminHighlight(screen, C1Target(pick.idx), snapshot)) {
+                is BaeminHighlight.Show -> {
+                    val shown = presenter.show(plan.step, plan.target, "여기를 눌러 보세요", plan.neighbors, plan.keepClear)
+                    highlighted = shown
+                    if (!shown) return "후보 ${pick.idx}: 강조를 그리지 못했어요"
+                    startWatch(Watch(pick.idx, plan.target, screen.candidates, reader.lastWindowId(), SystemClock.uptimeMillis() + WATCH_LIMIT_MS))
+                    connection.highlightShown()
+                    val skipped = if (held.isEmpty()) "" else " · 보류 ${held.joinToString()}"
+                    return "후보 ${pick.idx} 강조 ($position/${pool.size}) 위치 ${plan.target.left.toInt()},${plan.target.top.toInt()},${plan.target.right.toInt()},${plan.target.bottom.toInt()}$skipped"
+                }
+                is BaeminHighlight.Hold -> held += "${pick.idx} ${plan.reason}"
             }
         }
+        presenter.hide()
+        highlighted = false
+        return "모든 후보 보류: ${held.joinToString()}"
     }
 
     /** 3.4.2.2 대기 · 402로 바꿔 본다. 이전 강조가 지워지고 말풍선 한 줄만 남는지 본다(읽기는 하지 않는다). */
@@ -111,6 +127,44 @@ internal class BaeminTrial(private val service: DotoriAccessibilityService) {
             else -> Unit
         }
         return notes.joinToString(" → ")
+    }
+
+    /** 3.4.2.3 406 시험. 이전 강조는 끊길 때 지우고 복구 뒤에도 다시 쓰지 않는다(읽기는 하지 않는다). */
+
+    /** 결과 한 줄과, 카드가 떴으면 그 카드. */
+    /** [card]는 새로 띄울 카드, [closed]는 떠 있던 카드 · 배너를 닫았는지. 둘 다 아니면 시험 화면의 카드를 그대로 둔다. */
+    class ConnectionResult(
+        val note: String, val card: ConnectionEffect.Card?, val reread: Boolean = false, val closed: Boolean = false,
+    )
+
+    fun loseConnection(phase: ConnectionPhase, canContinue: Boolean): ConnectionResult =
+        applyConnection(connection.lost(phase, canContinue))
+
+    fun chooseConnection(key: Int, choice: ConnectionChoice): ConnectionResult = applyConnection(connection.choose(key, choice))
+
+    fun restoreConnection(): ConnectionResult = applyConnection(connection.restored())
+
+    private fun applyConnection(effects: List<ConnectionEffect>): ConnectionResult {
+        if (effects.isEmpty()) return ConnectionResult("바뀐 것이 없어요(같은 끊김 · 지난 카드 누름은 무시).", null)
+        val notes = mutableListOf<String>()
+        var card: ConnectionEffect.Card? = null
+        var reread = false
+        var closed = false
+        for (effect in effects) when (effect) {
+            ConnectionEffect.ForgetHighlight -> { hide(); notes += "이전 강조 지움 · 좌표 버림" }
+            is ConnectionEffect.Card -> { card = effect; notes += "406 카드 「${effect.title}」" }
+            is ConnectionEffect.Banner -> {
+                val drawn = presenter.showBubble("baemin-banner", effect.line)
+                notes += "배너 「${effect.line}」" + if (drawn) " 그림" else " 못 그림"
+            }
+            ConnectionEffect.Hide -> { presenter.hide(); closed = true; notes += "카드 · 배너 지움" }
+            ConnectionEffect.StopRequest -> notes += "요청 그만하기"
+            ConnectionEffect.SpeakAgain -> notes += "다시 말하기"
+            ConnectionEffect.EndGuide -> notes += "안내 끝내기"
+            ConnectionEffect.RereadAndAsk -> { reread = true; notes += "지금 화면 새로 읽기" }
+            is ConnectionEffect.Speak -> Unit
+        }
+        return ConnectionResult(notes.joinToString(" → "), card, reread, closed)
     }
 
     /** 테두리를 지우고 화면 감시도 멈춘다. 이 뒤에는 저절로 다시 그리지 않는다. */
