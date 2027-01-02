@@ -70,6 +70,7 @@ class BaeminGuideTest {
     private var nodes: List<BaeminNode>? = null
     private var covers = emptyList<PixelBox>()
     private var window = 7
+    private var cartTitle = false // [page]로 만든 화면에 버튼 밖의 「장바구니」 제목이 있는지
     private var last: Pair<Int, BaeminScreen>? = null
     private val replayPlaces = BaeminPlaces()
     private var replayRaw: List<RawBaeminLabel?>? = null
@@ -77,7 +78,7 @@ class BaeminGuideTest {
         collectBaeminScreen(id, PixelBox(0, 0, 1080, 2400), it, covers)
     }?.let { screen ->
         val raw = replayRaw
-        if (raw == null) screen else replayPlaces.forRequest(screen, requireNotNull(nodes), raw)
+        if (raw == null) screen.withLabels(screen.labels, cartTitle = cartTitle) else replayPlaces.forRequest(screen, requireNotNull(nodes), raw)
     }?.let { window to it }
     private val source = object : BaeminSource {
         override fun window() = window.takeIf { front }
@@ -137,6 +138,7 @@ class BaeminGuideTest {
     private var confirmed = true
     private val others = mutableListOf<GuideAction>()
     private val statuses = mutableListOf<BaeminStatus>()
+    private val wrong = mutableListOf<BaeminMisjudge>()
     private var front = true
     private val notices = mutableListOf<BaeminNotice>()
     private val env = RailEnvironment("16.33.1", 26001179, 1.3f, 1080, 2400)
@@ -152,6 +154,7 @@ class BaeminGuideTest {
         override fun hide() = display.hide()
         override fun other(action: GuideAction) { others += action }
         override fun status(value: BaeminStatus) { statuses += value }
+        override fun misjudged(value: BaeminMisjudge) { wrong += value }
         override val canNotify get() = confirmed && front
         override fun notice(value: BaeminNotice) {
             notices += value
@@ -368,7 +371,8 @@ class BaeminGuideTest {
     }
 
     @Test fun highlightLeavesWithScreenAndReturnsAfterNewRead() {
-        begin()
+        cartTitle = true
+        begin(page("주문하기" to 2000, "수량 늘리기" to 900))
         advance(1_000)
         next.single().tap(2, "주문하기")
         nodes = null
@@ -382,14 +386,15 @@ class BaeminGuideTest {
         assertTrue("기다리는 동안 타이머를 돌리지 않는다", timers.isEmpty())
         assertTrue("다른 앱 위에는 멈춤 알림을 띄우지 않는다", notices.isEmpty())
         front = true
-        nodes = page("주문하기" to 2000)
+        nodes = page("주문하기" to 2000, "수량 늘리기" to 900)
         event(BaeminGuide.Event.WINDOW)
         advance(1_000)
         assertEquals(2, next.size)
     }
 
     @Test fun tapAlwaysAsksAgainEvenWhenLayoutLooksTheSame() {
-        begin()
+        cartTitle = true
+        begin(page("주문하기" to 2000, "수량 늘리기" to 900))
         advance(1_000)
         next.single().tap(2, "주문하기", say = "눌러 주세요")
         event(BaeminGuide.Event.CLICK)
@@ -490,9 +495,10 @@ class BaeminGuideTest {
 
     /** 강조를 받은 뒤 다음 화면에서 서버가 WAIT를 주면 테두리 없이 대기 말풍선만 남는다(3.4.2.2). */
     private fun guideThenWait() {
-        begin()
+        // 「주문하기」 안내 뒤에는 결제 차단이 적용되므로 일반 메뉴 후보로 전환을 확인한다.
+        begin(page("가상 메뉴" to 2000))
         advance(1_000)
-        next.single().tap(2, "주문하기")
+        next.single().tap(2, "가상 메뉴")
         assertNotNull(visible?.target)
         event(BaeminGuide.Event.CLICK)
         advance(1_000)
@@ -522,9 +528,9 @@ class BaeminGuideTest {
     }
 
     @Test fun pickAfterGuideClearsBorderAndShowsNoCandidate() {
-        begin()
+        begin(page("가상 메뉴" to 2000))
         advance(1_000)
-        next.single().tap(2, "주문하기")
+        next.single().tap(2, "가상 메뉴")
         assertNotNull(visible?.target)
         event(BaeminGuide.Event.CLICK)
         advance(1_000)
@@ -540,7 +546,7 @@ class BaeminGuideTest {
         // 다시 GUIDE를 받으면 지금 화면에서 확인한 대상만 강조한다.
         event(BaeminGuide.Event.CLICK)
         advance(1_000)
-        next.last().tap(2, "주문하기")
+        next.last().tap(2, "가상 메뉴")
         assertEquals(Box(0f, 2000f, 1080f, 2120f), visible?.target)
     }
 
@@ -620,7 +626,7 @@ class BaeminGuideTest {
 
     @Test fun stopAndDoneClearScreenAndNeverAskAgain() {
         for (status in listOf("STOP", "DONE")) BaeminGuideTest().run {
-            begin()
+            begin(page("담기" to 2000)) // 주문 전 화면의 DONE은 따로 본다.
             advance(1_000)
             next.single().reply(status) { if (status == "STOP") put("reason", "AI_LIMIT") }
             assertEquals(1, others.size)
@@ -821,6 +827,371 @@ class BaeminGuideTest {
         assertEquals("통신 next HTTP=200 추적번호=4c1477f9a60948c0", BaeminTrialLog.response("/v1/guide/next", 200, "4c1477f9a60948c0"))
         assertEquals("통신 next HTTP=응답없음 추적번호=없음", BaeminTrialLog.response("/v1/guide/next", null, null))
         assertEquals("통신 next HTTP=200 추적번호=형식다름", BaeminTrialLog.response("/v1/guide/next", 200, "a b"))
+    }
+
+    // 「주문하기」 앞뒤. 화면 글자와 서버 응답은 모두 가상 값이다. 실제 장바구니와 결제 화면은 확인하지 않았다.
+    private fun change(vararg rows: Pair<String, Int>, kind: BaeminGuide.Event = BaeminGuide.Event.CONTENT) {
+        nodes = page(*rows)
+        event(kind)
+        advance(2_000)
+    }
+
+    @Test fun orderIsNeverHighlightedWhenItCannotBePlaced() {
+        for ((label, line) in listOf(
+            "품절" to "품절된 메뉴가 있어", "영업 종료" to "가게 영업이 끝나",
+            "7,800원 더 담으면 주문 가능" to "최소 주문 금액이 모자라", "최소 주문 금액 미달" to "최소 주문 금액이 모자라",
+        )) BaeminGuideTest().run {
+            begin(page(label to 900, "주문하기" to 2000))
+            advance(1_000)
+            next.last().tap(3, "주문하기")
+            assertTrue(label, shown.none { it.target != null })
+            assertTrue(label, visible!!.message.startsWith(line))
+            assertTrue(label, spoken.none { "눌러" in it })
+            change("주문하기" to 2000, kind = BaeminGuide.Event.CLICK)
+            next.last().tap(2, "주문하기")
+            assertNotNull("풀리면 안내한다", visible?.target)
+        }
+    }
+
+    @Test fun soldOutOutsideButtonsBlocksTheOrderHint() {
+        for (enabled in listOf(true, false)) BaeminGuideTest().run {
+            begin(page("주문하기" to 2000) + BaeminNode(0, PixelBox(0, 900, 1080, 1000), hasLabel = true, enabled = enabled,
+                label = BaeminLabel("품절", null), soldOutLabel = true))
+            advance(1_000)
+            assertTrue("품절" in next.last().body.toString())
+            next.last().tap(2, "주문하기")
+            assertTrue(shown.none { it.target != null })
+            assertTrue(visible!!.message.startsWith("품절된 메뉴가 있어"))
+        }
+    }
+
+    /** 가리기 전 글자부터 읽는 가상 장바구니. [inside]는 버튼 안, [outside]는 버튼 밖의 글자다. 주문 버튼은 2번이다. */
+    private fun openCart(inside: List<String> = emptyList(), outside: List<String> = emptyList()) {
+        val rows = listOf("장바구니" to false, "주문하기" to true, "수량 늘리기" to true) +
+            inside.map { it to true } + outside.map { it to false }
+        val boxes = rows.indices.map { PixelBox(0, 100 + it * 200, 1080, 220 + it * 200) }
+        nodes = listOf(BaeminNode(null, PixelBox(0, 0, 1080, 2400))) + rows.mapIndexed { i, (text, button) ->
+            BaeminNode(0, boxes[i], clickable = button, hasLabel = true, soldOutLabel = BaeminPlaces.isSoldOut(text))
+        }
+        replayRaw = listOf(null) + rows.mapIndexed { i, (text, _) -> RawBaeminLabel(boxes[i], text, null) }
+        event(BaeminGuide.Event.CLICK)
+        advance(2_000)
+    }
+
+    @Test fun cartWithOnlyMenuNamesHiddenKeepsGuiding() {
+        // 「마요」, 「안 받기」처럼 안내 문장과 비슷한 글자도 정상 장바구니에 나온다.
+        for (name in listOf("가상 콩빵", "참치마요", "치즈마요 덮밥", "족발 중", "쉼표 라떼", "수저 포크 안 받기", "메뉴 추가", "요청사항")) BaeminGuideTest().run {
+            replayHome()
+            openCart(inside = listOf(name, "12,000원"))
+            val body = next.last().body.toString()
+            assertTrue(name, "[가림]" in body)
+            assertFalse(name, name in body)
+            next.last().tap(2, "주문하기")
+            assertEquals(name, 300f, visible?.target?.top)
+        }
+    }
+
+    @Test fun cartStateIsJudgedBeforeHidingAndBlocksTheOrderHint() {
+        for ((labels, sent, line) in listOf(
+            Triple(listOf("오늘 장사 끝났어요", "영업이 끝났어요", "가게가 문을 닫았어요", "영업이 종료되었습니다.", "지금은 영업시간이 아니에요", "오늘 휴무입니다", "영업 준비 중"),
+                "영업 종료", "가게 영업이 끝나"),
+            Triple(listOf("품절", "가상 콩빵 품절"), "품절", "품절된 메뉴가 있어"),
+            Triple(listOf("7,800원만 더 담으면 주문할 수 있습니다", "최소 주문 금액이 모자라요"), "최소 주문 금액 미달", "최소 주문 금액이 모자라"),
+        )) for (label in labels) for (button in listOf(true, false)) BaeminGuideTest().run {
+            replayHome()
+            val hints = shown.count { it.target != null }
+            openCart(listOf("가상 콩빵") + listOfNotNull(label.takeIf { button }), listOfNotNull(label.takeIf { !button }))
+            val body = next.last().body.toString()
+            assertTrue("$label 고정 문구", "\"$sent\"" in body)
+            if (label != sent) assertFalse("$label 원문", label in body)
+            next.last().tap(2, "주문하기")
+            assertEquals("$label 강조", hints, shown.count { it.target != null })
+            assertTrue(label, visible!!.message.startsWith(line))
+        }
+    }
+
+    @Test fun unknownCartNoticeHoldsTheOrderHintWithoutLeaking() {
+        for (label in listOf("가게 사정으로 잠시 쉬어 갑니다", "주문이 밀려 접수를 멈췄어요", "영업 종료 30분 전", "재료 소진", "일시품절",
+            "배달 불가 지역이에요", "잠시 후 다시 주문해 주세요", "내일 문을 닫아요", "알 수 없는 안내"))
+            for (button in listOf(true, false)) {
+                // 상태를 알리는 말이 없는 글자는 버튼 안에 있으면 메뉴 이름과 구분할 수 없다.
+                if (button && label == "알 수 없는 안내") continue
+                BaeminGuideTest().run {
+                    replayHome()
+                    val hints = shown.count { it.target != null }
+                    openCart(listOf("가상 콩빵") + listOfNotNull(label.takeIf { button }), listOfNotNull(label.takeIf { !button }))
+                    assertFalse(label, label in next.last().body.toString())
+                    next.last().tap(2, "주문하기")
+                    assertEquals("$label 강조", hints, shown.count { it.target != null })
+                    assertTrue(label, visible!!.message.startsWith("주문할 수 있는지 확인하지 못했어요"))
+                }
+            }
+    }
+
+    @Test fun cartNoticeAppearingAfterTheHintRemovesIt() {
+        for (label in listOf("오늘 장사 끝났어요", "알 수 없는 안내")) BaeminGuideTest().run {
+            replayHome()
+            openCart(inside = listOf("가상 콩빵"))
+            next.last().tap(2, "주문하기")
+            assertNotNull(visible?.target)
+            openCart(inside = listOf("가상 콩빵"), outside = listOf(label))
+            assertNull(visible?.target)
+            next.last().tap(2, "주문하기")
+            assertNull("$label 강조", visible?.target)
+        }
+    }
+
+    @Test fun ordinaryLabelsDoNotBlockOrder() {
+        for (label in listOf("최소주문금액 12,000원", "영업 종료 22:00", "품절 시 요청사항", "3,000원 더 담으면 무료배달")) {
+            BaeminGuideTest().run {
+                begin(page(label to 900, "주문하기" to 2000))
+                advance(1_000)
+                next.last().tap(3, "주문하기")
+                assertNotNull(label, visible?.target)
+            }
+        }
+    }
+
+    @Test fun soldOutMenuDoesNotBlockOtherButtons() {
+        begin(page("품절" to 900, "다른 메뉴" to 1200))
+        advance(1_000)
+        next.last().tap(3, "다른 메뉴")
+        assertNotNull(visible?.target)
+    }
+
+    /** [payment]가 null이면 앱이 읽지 않는 화면이다. */
+    private fun stopsAfterOrder(paymentWindow: Int, payment: List<BaeminNode>?, first: BaeminGuide.Event) {
+        cartTitle = true
+        begin(page("수량 늘리기" to 900, "한집배달 주문하기" to 2000))
+        advance(1_000)
+        next.last().tap(3, "한집배달 주문하기")
+        assertEquals(2000f, visible?.target?.top)
+        val asks = next.size
+        val hints = shown.size
+        window = paymentWindow
+        nodes = payment
+        cartTitle = false
+        event(first)
+        advance(10_000)
+        repeat(5) { for (kind in BaeminGuide.Event.entries) { event(kind); advance(10_000) } }
+        assertEquals("추가 요청", asks, next.size)
+        assertEquals("추가 강조", hints, shown.size)
+        assertNull(visible)
+        assertEquals(BaeminStatus.ORDER_GUIDED, statuses.last())
+        assertTrue(notices.isEmpty())
+        assertTrue(others.isEmpty())
+        window = 7
+        cartTitle = true
+        change("수량 늘리기" to 900, "한집배달 주문하기" to 2000)
+        assertEquals("장바구니로 돌아오면 이어 간다", asks + 1, next.size)
+        next.last().tap(3, "한집배달 주문하기")
+        assertNotNull(visible?.target)
+    }
+
+    @Test fun paymentNeverAsksOrHighlightsAfterOrderHint() {
+        for (window in listOf(7, 9)) for (first in BaeminGuide.Event.entries) {
+            for (payment in listOf(page("가상 결제 화면" to 500), page("가상 결제 수단" to 900, "가상 다음 단계" to 2000), null))
+                BaeminGuideTest().stopsAfterOrder(window, payment, first)
+        }
+    }
+
+    @Test fun paymentThatAlsoHasAnOrderButtonStopsTheGuide() {
+        for (first in BaeminGuide.Event.entries) for (top in listOf(2000, 1500)) BaeminGuideTest().run {
+            cartTitle = true
+            begin(page("수량 늘리기" to 900, "주문하기" to 2000))
+            advance(1_000)
+            next.last().tap(3, "주문하기")
+            val asks = next.size
+            val hints = shown.count { it.target != null }
+            nodes = page("가상 결제 화면" to 900, "주문하기" to top)
+            cartTitle = false
+            event(first)
+            advance(2_000)
+            // 다시 물으면 모의 서버가 결제 화면의 「주문하기」를 가리킨다.
+            if (next.size > asks) next.last().tap(3, "주문하기")
+            advance(10_000)
+            assertEquals("$first 추가 요청", asks, next.size)
+            assertEquals("$first 추가 강조", hints, shown.count { it.target != null })
+            if (first == BaeminGuide.Event.CLICK || top != 2000) assertNull("$first 기존 테두리", visible)
+            cartTitle = true
+            change("수량 늘리기" to 900, "주문하기" to 2000, kind = BaeminGuide.Event.CLICK)
+            assertEquals("장바구니로 돌아오면 이어 간다", asks + 1, next.size)
+        }
+    }
+
+    @Test fun paymentReadFromRawLabelsStopsTheGuideAndClearsTheBorder() {
+        // 칸 배치까지 같고 글자만 결제로 바뀐 경우다. 누름 알림도 오지 않는다.
+        for (kind in listOf(BaeminGuide.Event.CONTENT, BaeminGuide.Event.CLICK)) BaeminGuideTest().run {
+            replayHome()
+            openCart(inside = listOf("12,000원"))
+            next.last().tap(2, "주문하기")
+            assertNotNull(visible?.target)
+            val asks = next.size
+            val hints = shown.count { it.target != null }
+            replayRaw = replayRaw!!.map { label ->
+                val text = when (label?.text) { "장바구니" -> "가상 결제 화면"; "수량 늘리기" -> "확인"; else -> label?.text }
+                label?.let { RawBaeminLabel(it.bounds, text, null) }
+            }
+            event(kind)
+            advance(10_000)
+            assertNull("$kind 기존 테두리", visible)
+            assertEquals("$kind 추가 요청", asks, next.size)
+            assertEquals("$kind 추가 강조", hints, shown.count { it.target != null })
+        }
+    }
+
+    @Test fun paymentThatAlsoHasQuantityButtonsStopsTheGuide() {
+        // 「장바구니」 제목만 사라지고 「수량 늘리기」와 「주문하기」가 남는 가상 결제 화면이다.
+        for (kind in BaeminGuide.Event.entries) for (moved in listOf(0, 300)) BaeminGuideTest().run {
+            replayHome()
+            openCart(inside = listOf("12,000원"))
+            next.last().tap(2, "주문하기")
+            assertNotNull(visible?.target)
+            val asks = next.size
+            val hints = shown.count { it.target != null }
+            val cart = nodes to replayRaw
+            fun PixelBox.down() = PixelBox(left, top + moved, right, bottom + moved)
+            nodes = nodes!!.mapIndexed { i, node -> if (i == 0) node else node.copy(bounds = node.bounds.down()) }
+            replayRaw = replayRaw!!.map { label ->
+                label?.let { RawBaeminLabel(it.bounds.down(), if (it.text == "장바구니") "가상 결제 화면" else it.text, null) }
+            }
+            event(kind)
+            advance(2_000)
+            // 다시 물으면 모의 서버가 결제 화면의 「주문하기」를 가리킨다.
+            if (next.size > asks) next.last().tap(2, "주문하기")
+            advance(10_000)
+            assertEquals("$kind $moved 추가 요청", asks, next.size)
+            assertEquals("$kind $moved 추가 강조", hints, shown.count { it.target != null })
+            assertNull("$kind $moved 기존 테두리", visible)
+            assertEquals(BaeminStatus.ORDER_GUIDED, statuses.last())
+            nodes = cart.first
+            replayRaw = cart.second
+            event(BaeminGuide.Event.CLICK)
+            advance(2_000)
+            assertEquals("장바구니로 돌아오면 이어 간다", asks + 1, next.size)
+        }
+    }
+
+    @Test fun paymentThatStillShowsTheCartTitleDoesNotSendOrHighlight() {
+        for ((label, button) in listOf("주문/결제" to false, "15,000원 결제하기" to true))
+            for (kind in BaeminGuide.Event.entries) stopsAtCheckoutWithCartTitle(label, button, kind)
+    }
+
+    private fun stopsAtCheckoutWithCartTitle(label: String, button: Boolean, kind: BaeminGuide.Event) {
+        BaeminGuideTest().run {
+            replayHome()
+            openCart(inside = listOf("12,000원"), outside = listOf("총 결제 금액"))
+            next.last().tap(2, "주문하기")
+            assertNotNull(visible?.target)
+            val asks = next.size
+            val hints = shown.count { it.target != null }
+            val cartNodes = requireNotNull(nodes)
+            val cartLabels = requireNotNull(replayRaw)
+            val paymentLabel = PixelBox(0, 1100, 1080, 1220)
+            nodes = cartNodes + BaeminNode(0, paymentLabel, clickable = button, hasLabel = true, heading = !button)
+            replayRaw = cartLabels + RawBaeminLabel(paymentLabel, label, null)
+
+            event(kind)
+            advance(2_000)
+            if (next.size > asks) next.last().tap(2, "주문하기")
+            advance(3_000)
+
+            assertEquals("$kind $label 결제 화면 추가 요청", asks, next.size)
+            assertEquals("$kind $label 결제 화면 추가 강조", hints, shown.count { it.target != null })
+            assertNull("$kind $label 기존 테두리", visible)
+            assertEquals(BaeminStatus.ORDER_GUIDED, statuses.last())
+
+            nodes = cartNodes
+            replayRaw = cartLabels
+            event(BaeminGuide.Event.CONTENT)
+            advance(2_000)
+            assertEquals("$kind $label 장바구니로 돌아오면 다시 묻는다", asks + 1, next.size)
+        }
+    }
+
+    @Test fun cartTitleWithCountKeepsGuidingAfterOrderHint() {
+        for (title in listOf("장바구니 1", "장바구니(2)", "장바구니 3개", " 장바구니 ")) BaeminGuideTest().run {
+            replayHome()
+            fun cart(price: String) {
+                openCart(inside = listOf(price))
+                replayRaw = replayRaw!!.map { if (it?.text == "장바구니") RawBaeminLabel(it.bounds, title, null) else it }
+                event(BaeminGuide.Event.CLICK)
+                advance(2_000)
+            }
+            cart("12,000원")
+            next.last().tap(2, "주문하기")
+            assertNotNull("$title 첫 안내", visible?.target)
+            val asks = next.size
+            replayRaw = replayRaw!!.map { if (it?.text == "12,000원") RawBaeminLabel(it.bounds, "24,000원", null) else it }
+            event(BaeminGuide.Event.CLICK)
+            advance(2_000)
+            assertEquals("$title 수량을 바꾼 뒤", asks + 1, next.size)
+            next.last().tap(2, "주문하기")
+            assertNotNull("$title 이어진 안내", visible?.target)
+        }
+    }
+
+    @Test fun unknownSentenceInsideButtonsHoldsTheOrderHint() {
+        for (label in listOf("지금은 받지 않아요", "오늘은 어렵습니다", "라이더가 없음", "브레이크타임", "임시 휴점", "주문 폭주", "시스템 점검 중", "포장만 됩니다",
+            "주문을 받지 않는 시간", "주문 안 받음", "배달원 배정 지연", "오픈 전", "잠시 쉼", "주문하지 마요")) BaeminGuideTest().run {
+            replayHome()
+            val hints = shown.count { it.target != null }
+            openCart(inside = listOf("가상 콩빵", label))
+            val body = next.last().body.toString()
+            assertFalse(label, label in body)
+            assertFalse("콩빵" in body)
+            next.last().tap(2, "주문하기")
+            assertEquals("$label 강조", hints, shown.count { it.target != null })
+            assertTrue(label, visible!!.message.startsWith("주문할 수 있는지 확인하지 못했어요"))
+        }
+    }
+
+    @Test fun doneBeforeOrderingIsRecordedAsMisjudgedAndNeverAnnounced() {
+        begin(page("수량 늘리기" to 900, "주문하기" to 2000))
+        advance(1_000)
+        next.single().reply("DONE") { put("say", "주문이 끝났어요") }
+        assertEquals(listOf(BaeminMisjudge.DONE_BEFORE_ORDER), wrong)
+        assertEquals(listOf(BaeminNotice.FAILED), notices)
+        assertTrue("완료로 넘기지 않는다", others.isEmpty())
+        assertTrue("완료라고 말하지 않는다", spoken.none { "끝났" in it })
+        advance(60_000)
+        assertEquals(1, next.size)
+    }
+
+    @Test fun userCancelBeforeOrderingStillEnds() {
+        begin(page("수량 늘리기" to 900, "주문하기" to 2000))
+        advance(1_000)
+        next.last().reply("DONE") { put("reason", "USER_CANCELLED") }
+        assertTrue(wrong.isEmpty())
+        assertEquals(1, others.size)
+        assertNull(visible)
+    }
+
+    @Test fun resumeKeepsStoppedOnPaymentButChangedRequestGuidesAgain() {
+        for (paymentWindow in listOf(7, 9)) for (fresh in listOf(false, true)) BaeminGuideTest().run {
+            begin()
+            advance(1_000)
+            next.last().tap(2, "주문하기")
+            window = paymentWindow
+            change("가상 다음 화면" to 500, kind = BaeminGuide.Event.CLICK)
+            session.interrupt()
+            guide.stop()
+            assertTrue(session.resume())
+            guide.start(fresh)
+            advance(5_000)
+            assertEquals("요청을 바꿨을 때만 다시 묻는다", if (fresh) 2 else 1, next.size)
+        }
+    }
+
+    @Test fun quantityChangeInCartStillContinuesAfterOrderHint() {
+        cartTitle = true
+        begin(page("수량 1개" to 900, "주문하기" to 2000, "수량 늘리기" to 1200))
+        advance(1_000)
+        next.last().tap(3, "주문하기")
+        change("수량 2개" to 900, "주문하기" to 2000, "수량 늘리기" to 1200, kind = BaeminGuide.Event.CLICK)
+        assertEquals(2, next.size)
+        next.last().tap(3, "주문하기")
+        assertNotNull(visible?.target)
     }
 
     @Test fun stoppedGuideIgnoresEverything() {

@@ -165,7 +165,7 @@ internal class SafeBaeminReader(
                 heading = node.isHeading,
                 requiredOptionLabel = labels.any { it.toString().trim() in listOf("필수", "필수 선택") },
                 minimumOrderLabel = labels.any { "최소주문금액" in it.filterNot(Char::isWhitespace) },
-                addToCartLabel = labels.any { it.toString().trim() == "담기" },
+                addToCartLabel = labels.any(::isBaeminOptionFooterAddLabel),
                 scrollUp = scrollUp,
                 scrollDown = scrollDown,
                 fullWidth = full.width().takeIf { it > 0 },
@@ -174,6 +174,7 @@ internal class SafeBaeminReader(
                 labelKey = labels.joinToString("\u0000").hashCode(),
                 scrollingCollection = node.isScrollable && node.collectionInfo != null,
                 textView = node.className?.toString() == "android.widget.TextView",
+                soldOutLabel = labels.any { BaeminPlaces.isSoldOut(it.toString()) },
             )
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i)
@@ -240,4 +241,9 @@ internal class SafeBaeminReader(
     companion object {
         const val BAEMIN = "com.sampleapp"
     }
+}
+
+internal fun isBaeminOptionFooterAddLabel(label: CharSequence): Boolean = when (label.toString().trim()) {
+    "담기", "장바구니 담기" -> true
+    else -> false
 }

@@ -22,6 +22,7 @@ import kr.co.lgcns.dotori.guide.response.GuideResponseInterpreter
 import kr.co.lgcns.dotori.perception.bounds.PixelBox
 import kr.co.lgcns.dotori.perception.bounds.Position
 import kr.co.lgcns.dotori.perception.privacy.BaeminLabel
+import kr.co.lgcns.dotori.perception.privacy.isBaeminOptionFooterAddLabel
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -295,6 +296,28 @@ class BaeminScreenTest {
         assertEquals(Position.Highlight(addButton), reply(visible, 7))
         assertEquals(Position.Hold.COVERED, reply(unknown, 4))
         assertNull(unknown.candidates.single { it.idx == 4 }.isPopup)
+    }
+
+    @Test fun cartAddButtonInFixedFooterLeavesUncoveredRequiredOptionsSelectable() {
+        val clearOption = PixelBox(0, 1500, 1080, 1650)
+        val coveredOption = PixelBox(0, 2010, 1080, 2160)
+        val addButton = PixelBox(380, 2040, 1052, 2170)
+        val nodes = listOf(
+            BaeminNode(null, viewport),
+            BaeminNode(0, viewport),
+            BaeminNode(1, PixelBox(944, 1420, 1001, 1470), requiredOptionLabel = true),
+            BaeminNode(1, clearOption, clickable = true),
+            BaeminNode(1, coveredOption, clickable = true),
+            BaeminNode(0, PixelBox(0, 2000, 1080, 2205)),
+            BaeminNode(5, PixelBox(45, 2056, 278, 2107), minimumOrderLabel = true),
+        )
+        val buttonWithLabel = BaeminNode(5, addButton, clickable = true,
+            addToCartLabel = isBaeminOptionFooterAddLabel("장바구니 담기"))
+        val visible = screen("cart-add-footer", nodes + buttonWithLabel)
+
+        assertEquals(Position.Highlight(clearOption), reply(visible, 3))
+        assertEquals(Position.Hold.COVERED, reply(visible, 4))
+        assertFalse(isBaeminOptionFooterAddLabel("장바구니 보기"))
     }
 
     @Test fun malformedParentsAndCandidatesBeyondTheContractLimitNeverResolve() {

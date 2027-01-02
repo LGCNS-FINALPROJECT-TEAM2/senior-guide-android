@@ -75,6 +75,36 @@ class AnswerPromptTest {
         assertEquals("한도 도달 뒤에는 앞의 두 후보만", listOf("코레일톡", "카카오톡"), p.options)
     }
 
+    @Test fun serverLimitSignalReachesTheScreenRule() {
+        val body = requireNotNull(javaClass.getResource("/c1/korail/ok36-intent-clarify-limit-buttons.response.json")).readText()
+        val action = GuideResponseInterpreter.intent(body)
+        val p = requireNotNull(AnswerPrompt.from(action.action as GuideAction.Ask, action.key))
+        assertTrue(p.limitReached)
+        assertEquals(AnswerView.PICK_ONLY, p.view)
+        assertEquals(listOf("코레일톡", "배달의민족"), p.options)
+    }
+
+    @Test fun otherReasonsAndConfirmationsAreNotTheLimit() {
+        fun limit(type: String, reason: String?) =
+            GuideAction.Ask(C1Ask(type, "질문", listOf("가", "나")), null, reason).limitReached
+        assertTrue(limit("QUESTION", "CLARIFY_LIMIT"))
+        assertFalse(limit("QUESTION", null))
+        assertFalse(limit("QUESTION", "AI_UNSURE"))
+        assertFalse("확인 질문은 한도 신호를 쓰지 않는다", limit("CONFIRM", "CLARIFY_LIMIT"))
+    }
+
+    @Test fun requestEndsOnlyWhenTheLimitLeavesNothingToChoose() {
+        fun korail(name: String) = GuideResponseInterpreter.intent(
+            requireNotNull(javaClass.getResource("/c1/korail/$name.response.json")).readText()).action
+        assertTrue(AnswerPrompt.endsRequest(korail("ok37-intent-clarify-limit-stop")))
+        assertFalse(AnswerPrompt.endsRequest(korail("ok36-intent-clarify-limit-buttons")))
+        fun ask(reason: String?, vararg options: String) =
+            GuideAction.Ask(C1Ask("QUESTION", "질문", options.toList()), null, reason)
+        assertTrue("누를 버튼이 없는 한도 질문", AnswerPrompt.endsRequest(ask("CLARIFY_LIMIT", " ")))
+        assertFalse("평소 질문은 후보가 없어도 말로 답한다", AnswerPrompt.endsRequest(ask(null)))
+        assertFalse("다른 이유의 중단", AnswerPrompt.endsRequest(GuideAction.Stop("OUT_OF_SCOPE", null, null)))
+    }
+
     @Test fun limitReachedWithoutCandidatesEnds() {
         assertEquals(AnswerView.END, AnswerPrompt("k", "어떤 앱을 도와드릴까요?", emptyList(), limitReached = true).view)
     }
